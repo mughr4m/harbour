@@ -19,6 +19,7 @@ import (
 	"github.com/mughr4m/harbour/internal/engine"
 	"github.com/mughr4m/harbour/internal/gate"
 	"github.com/mughr4m/harbour/internal/guest"
+	"github.com/mughr4m/harbour/internal/junit"
 	"github.com/mughr4m/harbour/internal/recipe"
 	"github.com/mughr4m/harbour/internal/source"
 )
@@ -53,6 +54,8 @@ type Result struct {
 	Started       time.Time       `json:"started"`
 	Milliseconds  int64           `json:"milliseconds"`
 	Steps         []StepResult    `json:"steps,omitempty"`
+	Tests         *Tests          `json:"tests,omitempty"`
+	Files         []File          `json:"files,omitempty"`
 	Folder        string          `json:"folder,omitempty"`
 }
 
@@ -65,6 +68,7 @@ type StepResult struct {
 	Sent         int64          `json:"bytes_sent"`
 	Received     int64          `json:"bytes_received"`
 	Blocked      []gate.Blocked `json:"blocked,omitempty"`
+	Tests        *Tests         `json:"tests,omitempty"`
 }
 
 // Options say what to run and where.
@@ -81,6 +85,7 @@ const (
 	work       = "/work"
 	proxy      = "127.0.0.1:3128"
 	keepRuns   = 100
+	keepBytes  = 5 << 30 // For all saved runs together.
 	diskEvery  = time.Second
 	setupTime  = 5 * time.Minute
 	removeTime = 30 * time.Second
@@ -107,6 +112,10 @@ type runner struct {
 	log    *journal
 	result *Result
 	recipe *recipe.Recipe
+
+	tests     []junit.Test
+	keptFiles int
+	keptBytes int64
 }
 
 // Run tests a project and always returns a result.

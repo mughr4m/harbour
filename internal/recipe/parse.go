@@ -16,12 +16,15 @@ import (
 	"time"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/mughr4m/harbour/internal/pick"
 )
 
 const (
 	maxSize  = 256 << 10
 	maxSteps = 100
 	maxSites = 100
+	maxFiles = 50 // Patterns in one list.
 
 	// A reader needs the first mistakes, not thousands of them.
 	maxProblems = 50
@@ -30,12 +33,12 @@ const (
 var (
 	recipeKeys = []string{"version", "name", "image", "tools", "limits", "env", "network", "steps"}
 	limitKeys  = []string{"cpus", "memory", "disk", "time"}
-	stepKeys   = []string{"name", "run", "dir", "network", "env", "root", "time"}
+	stepKeys   = []string{"name", "run", "dir", "network", "env", "root", "time", "keep", "reports"}
 
 	// Reserved keys have a planned meaning. Naming them in an error is more
 	// helpful than calling them unknown, and it keeps them free.
-	reservedKeys = []string{"arch", "background", "cache", "defaults", "groups", "if", "inputs", "keep",
-		"matrix", "needs", "outputs", "reports", "retry", "schedule", "secrets", "services", "shell", "use", "versions"}
+	reservedKeys = []string{"arch", "background", "cache", "defaults", "groups", "if", "inputs",
+		"matrix", "needs", "outputs", "retry", "schedule", "secrets", "services", "shell", "use", "versions"}
 
 	// Each tool has an official image that contains it.
 	toolImages = map[string]string{
@@ -363,9 +366,36 @@ func (p *parser) steps(recipe, node *yaml.Node, env map[string]string, network [
 		if n := fields["time"]; n != nil {
 			step.Time = p.duration(n)
 		}
+		if n := fields["keep"]; n != nil {
+			step.Keep = p.files(n, step.Dir)
+		}
+		if n := fields["reports"]; n != nil {
+			step.Reports = p.files(n, step.Dir)
+		}
 		steps = append(steps, step)
 	}
 	return steps
+}
+
+// files reads patterns, which start in the folder of their step.
+func (p *parser) files(node *yaml.Node, dir string) []string {
+	if node.Kind != yaml.SequenceNode || len(node.Content) == 0 || len(node.Content) > maxFiles {
+		p.add(node, "wrong-type", fmt.Sprintf("this must be a list of 1 to %d files or folders", maxFiles), "Example: [dist/*.whl, coverage]")
+		return nil
+	}
+	patterns := make([]string, 0, len(node.Content))
+	for _, item := range node.Content {
+		value := p.line(item, "the file")
+		if value == "" {
+			continue
+		}
+		if err := pick.Check(value); err != nil {
+			p.add(item, "wrong-file", fmt.Sprintf("%q cannot be used here: %v", value, err), "Use a path inside the project, such as dist/*.whl or **/junit.xml.")
+			continue
+		}
+		patterns = append(patterns, path.Join(dir, value))
+	}
+	return patterns
 }
 
 func (p *parser) dir(node *yaml.Node) string {

@@ -38,6 +38,8 @@ steps:
 | `dir` | no | A folder inside the project in which the command starts |
 | `network` | no | The sites that this step may reach. It replaces the recipe's list, and `[]` closes the network |
 | `env` | no | More variables for this step |
+| `keep` | no | Files and folders to save after the step. See [Kept files](#kept-files) |
+| `reports` | no | Test reports in the JUnit XML format. See [Test reports](#test-reports) |
 | `time` | no | The most time this step may take, such as `90s` or `10m` |
 | `root` | no | `true` runs the command as the administrator of the virtual machine, for example to install system packages |
 
@@ -65,6 +67,47 @@ Addresses made of numbers cannot be named. A name that leads to this computer or
 Harbour sees the name of a site and not what is sent, because the connection is encrypted. A step can send anything it can read to a site that it may reach. Whoever can change the recipe chooses these sites, so review a change to it like a change to code.
 
 When a step ends, Harbour stops every process it left behind, so that the process cannot use the sites of the next step. A step with `root: true` has more ways to get around this, so treat a recipe with such a step as if all its steps shared one list of sites.
+
+## Kept files
+
+The machine is removed after a run. Files that you want to have later must be named with `keep`.
+
+```yaml
+  - name: Build
+    run: python -m build
+    keep: [dist/*.whl, docs/site]
+```
+
+A path starts in the folder of the step. `*` stands for part of a name, `?` for one character and `**` for any number of folders. A folder includes everything in it.
+
+- The step fails if one of the paths matches no file. Files are also saved when the command fails, which helps with screenshots and logs.
+- Links are left out, and the log names them. The step fails if a path includes a `.git` folder, because Git can start programs from there.
+- A run can keep 1000 files and 1 GB. Harbour stores the last 100 runs, up to 5 GB, and then removes the oldest.
+
+`harbour files` lists the files of the latest run. `harbour files --to folder` copies them to a new or empty folder and tests their checksums. The files come from the project's code, so open them with the same care.
+
+## Test reports
+
+Most test tools can write their results in the JUnit XML format. When a step names such a file, Harbour lists the failed tests and counts the others.
+
+```yaml
+  - name: Test
+    run: pytest --junitxml=junit.xml
+    reports: [junit.xml]
+```
+
+| Tool | Command |
+|---|---|
+| pytest | `pytest --junitxml=junit.xml` |
+| Node | `node --test --test-reporter=junit --test-reporter-destination=junit.xml` |
+| Vitest | `npx vitest run --reporter=junit --outputFile=junit.xml` |
+| Jest, with the package `jest-junit` | `npx jest --reporters=jest-junit` |
+
+- The step fails if the report is missing or contains no tests, because a test command that finds nothing to run would look like a success.
+- The step also fails if the report shows a failed test and the command ends without an error.
+- Harbour removes files that match `reports` from the machine before the step starts, so an old report cannot be read by mistake.
+
+The tested code writes the report, so a report shows what the tests said and does not prove that they ran.
 
 ## Inside the machine
 

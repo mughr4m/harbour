@@ -6,7 +6,9 @@ package run
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
@@ -138,6 +140,15 @@ func (r *runner) save() error {
 	if r.result.Folder == "" {
 		return nil
 	}
+	if len(r.tests) > 0 {
+		tests, err := json.Marshal(r.tests)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(r.result.Folder, "tests.json"), append(tests, '\n'), 0o600); err != nil {
+			return err
+		}
+	}
 	data, err := json.MarshalIndent(r.result, "", "  ")
 	if err != nil {
 		return err
@@ -145,15 +156,37 @@ func (r *runner) save() error {
 	if err := os.WriteFile(filepath.Join(r.result.Folder, "result.json"), append(data, '\n'), 0o600); err != nil {
 		return err
 	}
-	return prune(filepath.Dir(r.result.Folder), keepRuns)
+	return prune(filepath.Dir(r.result.Folder), keepRuns, keepBytes)
 }
 
-// prune keeps the newest finished runs. Names start with the time, so their
-// order is the order of the runs.
-func prune(folder string, keep int) error {
-	entries, err := os.ReadDir(folder)
+// prune removes the oldest finished runs until both limits are met. The newest
+// run always stays.
+func prune(folder string, most int, bytes int64) error {
+	finished, err := finishedRuns(folder)
 	if err != nil {
 		return err
+	}
+	sizes := make([]int64, len(finished))
+	var total int64
+	for i, run := range finished {
+		sizes[i] = size(run)
+		total += sizes[i]
+	}
+	for i := 0; i < len(finished)-1 && (len(finished)-i > most || total > bytes); i++ {
+		if err := os.RemoveAll(finished[i]); err != nil {
+			return err
+		}
+		total -= sizes[i]
+	}
+	return nil
+}
+
+// finishedRuns lists the folders of runs that have a result, oldest first. Names
+// start with the time, so their order is the order of the runs.
+func finishedRuns(folder string) ([]string, error) {
+	entries, err := os.ReadDir(folder)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
 	}
 	var finished []string
 	for _, entry := range entries {
@@ -162,11 +195,17 @@ func prune(folder string, keep int) error {
 			finished = append(finished, full)
 		}
 	}
-	for len(finished) > keep {
-		if err := os.RemoveAll(finished[0]); err != nil {
-			return err
+	return finished, nil
+}
+
+func size(folder string) (total int64) {
+	_ = filepath.WalkDir(folder, func(_ string, entry fs.DirEntry, err error) error {
+		if err == nil && entry.Type().IsRegular() {
+			if info, err := entry.Info(); err == nil {
+				total += info.Size()
+			}
 		}
-		finished = finished[1:]
-	}
-	return nil
+		return nil
+	})
+	return total
 }

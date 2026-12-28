@@ -26,6 +26,8 @@ type fake struct {
 	destroyed int
 	disk      int64
 	startErr  error
+	sent      []byte // What "collect" returns.
+	endless   bool
 }
 
 func (f *fake) Prepare(context.Context) error { return nil }
@@ -68,6 +70,8 @@ func (f *fake) Exec(ctx context.Context, c engine.Command) (int, error) {
 	case "unpack":
 		_, err := io.Copy(io.Discard, c.Stdin)
 		return 0, err
+	case "collect":
+		return 0, f.send(c.Stdout)
 	case "step":
 		switch script := c.Args[3]; script {
 		case "fail":
@@ -217,7 +221,7 @@ func TestPrune(t *testing.T) {
 			}
 		}
 	}
-	if err := prune(folder, 2); err != nil {
+	if err := prune(folder, 2, 1<<30); err != nil {
 		t.Fatal(err)
 	}
 	left, _ := filepath.Glob(filepath.Join(folder, "*"))

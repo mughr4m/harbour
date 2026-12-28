@@ -29,9 +29,13 @@ const usage = `Harbour tests a project in a throwaway virtual machine.
 Usage:
   harbour run [--json] [folder]            Run the recipe of a project
   harbour check [--json] [--plan] [folder] Check the recipe without running it
+  harbour show [--json] [--log] [run]      Show a finished run, or its whole log
+  harbour files [--json] [--to folder] [run]
+                                           List or copy the files that a run kept
   harbour version                          Show the version
 
-The recipe is the file harbour.yml in the project's root folder.
+The recipe is the file harbour.yml in the project's root folder. A run is named
+by its number, or by the start of it. Without one, the latest run is used.
 
 Exit codes:
   0  passed
@@ -71,6 +75,10 @@ func command(args []string, stdout, stderr io.Writer) int {
 		return runCommand(args[1:], stdout, stderr)
 	case "check":
 		return checkCommand(args[1:], stdout, stderr)
+	case "show":
+		return showCommand(args[1:], stdout, stderr)
+	case "files":
+		return filesCommand(args[1:], stdout, stderr)
 	case "version", "--version":
 		fmt.Fprintln(stdout, "harbour", version)
 		return exitPassed
@@ -82,8 +90,8 @@ func command(args []string, stdout, stderr io.Writer) int {
 	return exitMistake
 }
 
-// folder reads the options and the one optional argument of a command.
-func folder(flags *flag.FlagSet, args []string, stdout, stderr io.Writer) (name string, code int, ok bool) {
+// argument reads the options and the one optional argument of a command.
+func argument(flags *flag.FlagSet, args []string, stdout, stderr io.Writer) (name string, code int, ok bool) {
 	flags.SetOutput(io.Discard)
 	flags.Usage = func() {}
 	err := flags.Parse(args)
@@ -95,18 +103,18 @@ func folder(flags *flag.FlagSet, args []string, stdout, stderr io.Writer) (name 
 		fmt.Fprintf(stderr, "harbour: %v. Try: harbour help\n", err)
 		return "", exitMistake, false
 	case flags.NArg() > 1:
-		fmt.Fprintln(stderr, "harbour: name one folder, after the options. Try: harbour help")
+		fmt.Fprintln(stderr, "harbour: this command takes one name, after the options. Try: harbour help")
 		return "", exitMistake, false
 	case flags.NArg() == 1:
 		return flags.Arg(0), 0, true
 	}
-	return ".", 0, true
+	return "", 0, true
 }
 
 func runCommand(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("run", flag.ContinueOnError)
 	asJSON := flags.Bool("json", false, "")
-	project, code, ok := folder(flags, args, stdout, stderr)
+	project, code, ok := argument(flags, args, stdout, stderr)
 	if !ok {
 		return code
 	}
@@ -149,7 +157,7 @@ func checkCommand(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("check", flag.ContinueOnError)
 	asJSON := flags.Bool("json", false, "")
 	plan := flags.Bool("plan", false, "")
-	start, code, ok := folder(flags, args, stdout, stderr)
+	start, code, ok := argument(flags, args, stdout, stderr)
 	if !ok {
 		return code
 	}
