@@ -11,8 +11,8 @@ This file lists the changes that users will notice. The format follows [Keep a C
 
 ### Changed
 
-- Planned design: test runs need no approval, and the first release also covers parallel steps, several versions, shared recipe parts and schedules
-- Planned design: new sites are approved by severity, a run above the owner's limits waits for one click, and a run that shows signs of an attack is paused
+- Planned design: the first versions have no approval system. A step reaches only the sites that its recipe names, and approval rules are planned for after the first stable release
+- Roadmap: the first release also covers parallel steps, several versions, shared recipe parts and schedules
 - Roadmap: Windows is planned before Linux as a host system
 
 [Unreleased]: https://github.com/mughr4m/harbour/commits/main
