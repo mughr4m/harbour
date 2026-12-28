@@ -22,9 +22,10 @@ Harbour runs code that it treats as hostile. These are security problems:
 
 - code that escapes its virtual machine or reaches the host's files
 - a run that reaches a site or local address that was not approved
-- a deployment key or GitHub token that a test can read
-- a user or program that gains administrator actions without admin rights
-- a run that leaves something behind for a later run
+- a deployment key, GitHub token or other stored secret that a test can read
+- a user, program or AI agent that performs or approves an action without permission
+- a run that affects another project or a more trusted run
+- a run that leaves something behind for a later run, other than a cache or saved state that the project allows
 
 ## Supported versions
 
