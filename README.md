@@ -17,7 +17,7 @@ CI/CD tools test code whenever it changes and publish the versions that pass. Mo
 - Every run has limits on CPU, memory, disk, log size and time.
 - Several projects can run in parallel within a total limit that you set. Other work waits in a queue.
 - AI agents will have their own identities and permissions. Your rules decide what an agent may approve and what needs a person.
-- Approvals are given once, before a run starts, so a run never stops halfway to ask.
+- Approvals are given before a run starts, so a run never stops halfway to ask. Harbour remembers what you approved and asks again only for something new or for a deployment.
 - Everything can be done from the terminal. A local dashboard will show live runs, logs and statistics, and let you cancel, rerun and approve.
 - Harbour will contain no telemetry and will not need an account.
 
