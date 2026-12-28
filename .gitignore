@@ -1,0 +1,40 @@
+# Private notes and assistant files
+/documents/
+.claude/
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+GEMINI.md
+.cursor/
+.cursorrules
+*.local.md
+*.pdf
+
+# Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Build output
+/bin/
+/dist/
+/build/
+node_modules/
+*.test
+*.out
+coverage.*
+
+# Local data
+*.db
+*.sqlite
+*.log
+*.qcow2
+
+# Editors and systems
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
