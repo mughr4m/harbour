@@ -1,0 +1,83 @@
+// SPDX-FileCopyrightText: 2026 Ahmed Mughram
+// SPDX-License-Identifier: GPL-3.0-only
+
+package main
+
+import (
+	"archive/tar"
+	"bytes"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestInactive(t *testing.T) {
+	for stat, want := range map[string]bool{
+		"7 (sleep) S 1 7 7 0":     false,
+		"7 (sleep) Z 1 7 7 0":     true,
+		"9 (kworker/0:1) I 2 0 0": true,
+		"7 (a) Z 2 (b) R 1 7 7 0": false, // The name imitates a finished process.
+		"":                        false,
+		"7 (cut":                  false,
+	} {
+		if got := inactive(stat); got != want {
+			t.Errorf("%q: %v", stat, got)
+		}
+	}
+}
+
+func TestHasID(t *testing.T) {
+	text := "root:x:0:0:root:/root:/bin/sh\nnode:x:1000:1000::/home/node:/bin/bash"
+	if !hasID(text, "1000") || hasID(text, "100") || hasID("", "0") {
+		t.Error("wrong answer")
+	}
+}
+
+func nobody(*os.Root, string) error { return nil } // Only root can give files away.
+
+func TestExtract(t *testing.T) {
+	var archive bytes.Buffer
+	w := tar.NewWriter(&archive)
+	_ = w.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: "a/b/run.sh", Mode: 0o755, Size: 2})
+	_, _ = w.Write([]byte("hi"))
+	_ = w.WriteHeader(&tar.Header{Typeflag: tar.TypeSymlink, Name: "link", Linkname: "a/b/run.sh"})
+	_ = w.Close()
+	folder := t.TempDir()
+	if err := extract(folder, &archive, nobody); err != nil {
+		t.Fatal(err)
+	}
+	text, err := os.ReadFile(filepath.Join(folder, "link"))
+	if err != nil || string(text) != "hi" {
+		t.Errorf("%q, %v", text, err)
+	}
+	if info, err := os.Stat(filepath.Join(folder, "a/b/run.sh")); err != nil || info.Mode().Perm() != 0o755 {
+		t.Errorf("%v, %v", info, err)
+	}
+}
+
+func TestExtractStaysInside(t *testing.T) {
+	for _, name := range []string{"../out.txt", "/out.txt", "..", "a/../../out.txt", "link/out.txt"} {
+		var archive bytes.Buffer
+		w := tar.NewWriter(&archive)
+		_ = w.WriteHeader(&tar.Header{Typeflag: tar.TypeSymlink, Name: "link", Linkname: ".."})
+		_ = w.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: name, Mode: 0o644, Size: 1})
+		_, _ = w.Write([]byte("x"))
+		if err := w.Close(); err != nil {
+			t.Fatalf("%s: the test archive is not complete: %v", name, err)
+		}
+		parent := t.TempDir()
+		folder := filepath.Join(parent, "work")
+		if err := os.Mkdir(folder, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := extract(folder, &archive, nobody); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+		if _, err := os.Lstat(filepath.Join(folder, "link")); err != nil {
+			t.Errorf("%s: the archive was refused before its second entry: %v", name, err)
+		}
+		if _, err := os.Stat(filepath.Join(parent, "out.txt")); err == nil {
+			t.Errorf("%s was written outside the folder", name)
+		}
+	}
+}

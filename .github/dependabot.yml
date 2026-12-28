@@ -10,3 +10,13 @@ updates:
     commit-message:
       prefix: ci
     labels: [dependencies]
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      go:
+        patterns: ["*"]
+    commit-message:
+      prefix: build
+    labels: [dependencies]

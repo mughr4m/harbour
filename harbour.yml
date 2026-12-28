@@ -1,0 +1,15 @@
+# Harbour tests itself with this recipe. Run "harbour run" in this folder.
+version: 1
+name: Harbour
+tools:
+  go: "1.27"
+env:
+  GOFLAGS: -buildvcs=false
+steps:
+  - name: Download modules
+    network: [proxy.golang.org, sum.golang.org]
+    run: go mod download
+  - name: Check
+    run: make check
+  - name: Test
+    run: make test

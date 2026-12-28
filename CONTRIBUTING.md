@@ -25,6 +25,8 @@ Invitations are the maintainer's decision and usually follow helpful issues or d
 
 Pull requests are squashed into one commit, and the branch is deleted after the merge. Nobody pushes to `main` directly.
 
+`make check` and `make test` run the same code checks as GitHub. `make test-vm` starts real virtual machines, so it needs a Mac. Run it after a change to the engine, the gate, the helper or the steps.
+
 Start each new source file with these two lines, written as comments:
 
 ```text

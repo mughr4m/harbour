@@ -1,0 +1,262 @@
+// SPDX-FileCopyrightText: 2026 Ahmed Mughram
+// SPDX-License-Identifier: GPL-3.0-only
+
+// Package source takes a fixed copy of a project, with its uncommitted changes.
+// It reads the project as data and never starts a program that the project
+// configures.
+package source
+
+import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+const (
+	maxFiles = 200_000
+	maxBytes = 2 << 30
+)
+
+// Copy describes a copy that was written.
+type Copy struct {
+	Files    int      `json:"files"`
+	Bytes    int64    `json:"bytes"`
+	Checksum string   `json:"checksum"`
+	Commit   string   `json:"commit,omitempty"`
+	Branch   string   `json:"branch,omitempty"`
+	Secrets  []string `json:"left_out_secrets,omitempty"`
+	Folders  []string `json:"left_out_folders,omitempty"`
+}
+
+// FindRoot walks up from a folder to the first one that contains a file.
+func FindRoot(start, file string) (string, error) {
+	folder, err := filepath.Abs(start)
+	if err != nil {
+		return "", err
+	}
+	for {
+		info, err := os.Lstat(filepath.Join(folder, file))
+		if err == nil && info.Mode().IsRegular() {
+			return folder, nil
+		}
+		parent := filepath.Dir(folder)
+		if parent == folder {
+			return "", fmt.Errorf("no %s in this folder or above it: %w", file, fs.ErrNotExist)
+		}
+		folder = parent
+	}
+}
+
+// Write copies the project into a tar stream. Files that Git ignores and files
+// that look like secrets are left out.
+func Write(ctx context.Context, folder string, out io.Writer) (*Copy, error) {
+	names, inGit, err := list(ctx, folder)
+	if err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(folder)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+
+	result := &Copy{}
+	if inGit {
+		result.Commit = git1(ctx, folder, "rev-parse", "--verify", "--quiet", "HEAD")
+		result.Branch = git1(ctx, folder, "symbolic-ref", "--quiet", "--short", "HEAD")
+	}
+	archive := tar.NewWriter(out)
+	sum := sha256.New()
+	for _, name := range names {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if looksSecret(name) {
+			result.Secrets = append(result.Secrets, name)
+			continue
+		}
+		info, err := root.Lstat(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // Git still lists a file that was deleted.
+		}
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case info.Mode().IsRegular():
+			err = result.file(root, name, archive, sum)
+		case info.Mode()&fs.ModeSymlink != 0:
+			err = result.link(root, name, archive, sum)
+		case info.IsDir():
+			result.Folders = append(result.Folders, name)
+		default:
+			err = fmt.Errorf("%s is neither a file, a folder nor a link", name)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if result.Files > maxFiles || result.Bytes > maxBytes {
+			return nil, fmt.Errorf("the project is larger than %d files or %d GB. Add large folders to .gitignore", maxFiles, maxBytes>>30)
+		}
+	}
+	result.Checksum = "sha256:" + hex.EncodeToString(sum.Sum(nil))
+	return result, archive.Close()
+}
+
+func (c *Copy) file(root *os.Root, name string, archive *tar.Writer, sum io.Writer) error {
+	file, err := root.Open(name)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%s changed while it was read", name)
+	}
+	mode := int64(0o644)
+	if info.Mode()&0o100 != 0 {
+		mode = 0o755
+	}
+	header := &tar.Header{Typeflag: tar.TypeReg, Name: name, Mode: mode, Size: info.Size(), ModTime: info.ModTime(), Format: tar.FormatPAX}
+	if err := archive.WriteHeader(header); err != nil {
+		return err
+	}
+	content := sha256.New()
+	if _, err := io.CopyN(io.MultiWriter(archive, content), file, info.Size()); err != nil {
+		return fmt.Errorf("%s changed while it was read: %w", name, err)
+	}
+	fmt.Fprintf(sum, "file\x00%s\x00%o\x00%x\n", name, mode, content.Sum(nil))
+	c.Files++
+	c.Bytes += info.Size()
+	return nil
+}
+
+func (c *Copy) link(root *os.Root, name string, archive *tar.Writer, sum io.Writer) error {
+	target, err := root.Readlink(name)
+	if err != nil {
+		return err
+	}
+	if path.IsAbs(target) || !filepath.IsLocal(filepath.Join(path.Dir(name), target)) {
+		return fmt.Errorf("the link %s points outside the project, to %s. Remove it or replace it with the file", name, target)
+	}
+	fmt.Fprintf(sum, "link\x00%s\x00%s\n", name, target)
+	c.Files++
+	return archive.WriteHeader(&tar.Header{Typeflag: tar.TypeSymlink, Name: name, Linkname: target, Mode: 0o777, Format: tar.FormatPAX})
+}
+
+// list names the files to copy, relative to the folder, with forward slashes.
+func list(ctx context.Context, folder string) (names []string, inGit bool, err error) {
+	if hasGit(folder) {
+		out, err := git(ctx, folder, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+		if err != nil {
+			return nil, true, fmt.Errorf("git cannot list the files of the project: %w", err)
+		}
+		for name := range strings.SplitSeq(string(out), "\x00") {
+			if name != "" {
+				names = append(names, strings.TrimSuffix(name, "/"))
+			}
+		}
+		slices.Sort(names)
+		return slices.Compact(names), true, nil // A file in a merge conflict is listed several times.
+	}
+	err = filepath.WalkDir(folder, func(full string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		name, err := filepath.Rel(folder, full)
+		if err != nil {
+			return err
+		}
+		if len(names) >= maxFiles {
+			return fmt.Errorf("the project has more than %d files", maxFiles)
+		}
+		names = append(names, filepath.ToSlash(name))
+		return nil
+	})
+	slices.Sort(names)
+	return names, false, err
+}
+
+func hasGit(folder string) bool {
+	for {
+		if _, err := os.Lstat(filepath.Join(folder, ".git")); err == nil {
+			return true
+		}
+		parent := filepath.Dir(folder)
+		if parent == folder {
+			return false
+		}
+		folder = parent
+	}
+}
+
+// git runs one of the few read-only commands that Harbour needs. The options
+// turn off the settings with which a repository can start a program. Commands
+// that compare file contents, such as "git status", are not used, because they
+// can start filters.
+func git(ctx context.Context, folder string, args ...string) ([]byte, error) {
+	safe := []string{"--no-pager", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", folder}
+	command := exec.CommandContext(ctx, "git", append(safe, args...)...)
+	for _, variable := range os.Environ() {
+		if !strings.HasPrefix(variable, "GIT_") {
+			command.Env = append(command.Env, variable)
+		}
+	}
+	command.Env = append(command.Env, "GIT_TERMINAL_PROMPT=0", "GIT_NO_LAZY_FETCH=1")
+	var stderr bytes.Buffer
+	command.Stderr = &stderr
+	out, err := command.Output()
+	if err != nil && stderr.Len() > 0 {
+		return nil, errors.New(strings.TrimSpace(stderr.String()))
+	}
+	return out, err
+}
+
+// git1 returns one line, or nothing if the repository has no answer, for
+// example before its first commit.
+func git1(ctx context.Context, folder string, args ...string) string {
+	out, err := git(ctx, folder, args...)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+var (
+	secretNames    = []string{".env", ".envrc", ".netrc", ".pypirc", ".pgpass", ".git-credentials", "credentials.json", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"}
+	secretEndings  = []string{".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".kdbx", ".mobileprovision"}
+	exampleEndings = []string{".example", ".sample", ".template", ".dist"}
+)
+
+// looksSecret judges a file by its name only. It protects against accidents and
+// does not find every secret.
+func looksSecret(name string) bool {
+	base := strings.ToLower(path.Base(name))
+	for _, ending := range exampleEndings {
+		if strings.HasSuffix(base, ending) {
+			return false
+		}
+	}
+	if slices.Contains(secretNames, base) || strings.HasPrefix(base, ".env.") {
+		return true
+	}
+	return slices.ContainsFunc(secretEndings, func(ending string) bool { return strings.HasSuffix(base, ending) })
+}

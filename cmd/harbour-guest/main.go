@@ -1,0 +1,45 @@
+// SPDX-FileCopyrightText: 2026 Ahmed Mughram
+// SPDX-License-Identifier: GPL-3.0-only
+
+// Command harbour-guest is the small helper that Harbour places inside each
+// virtual machine. It keeps the machine alive, unpacks the code, runs steps and
+// carries traffic to the network gate on the host. The host never trusts
+// anything it reports.
+package main
+
+import (
+	"fmt"
+	"os"
+)
+
+func main() {
+	if len(os.Args) < 2 {
+		fail("a command is missing")
+	}
+	var err error
+	args := os.Args[2:]
+	switch os.Args[1] {
+	case "hold":
+		err = hold(args)
+	case "unpack":
+		err = unpack(args, os.Stdin)
+	case "relay":
+		err = relay(args)
+	case "step":
+		err = step(args)
+	case "user":
+		err = user(args)
+	case "sweep":
+		err = sweep()
+	default:
+		err = fmt.Errorf("unknown command %q", os.Args[1])
+	}
+	if err != nil {
+		fail(err.Error())
+	}
+}
+
+func fail(message string) {
+	fmt.Fprintln(os.Stderr, "harbour-guest:", message)
+	os.Exit(125)
+}

@@ -1,0 +1,193 @@
+// SPDX-FileCopyrightText: 2026 Ahmed Mughram
+// SPDX-License-Identifier: GPL-3.0-only
+
+package run
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mughr4m/harbour/internal/engine"
+)
+
+const testImage = "docker.io/library/alpine:3.22"
+
+// inVM runs a recipe in a real virtual machine and returns the output.
+func inVM(t *testing.T, ctx context.Context, recipe string, files map[string]string) (*Result, string) {
+	t.Helper()
+	if os.Getenv("HARBOUR_VM_TESTS") == "" {
+		t.Skip("set HARBOUR_VM_TESTS=1 to start real virtual machines")
+	}
+	data, err := os.MkdirTemp("", "hb") // The test's own folder has a path that is too long for a socket.
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(data) })
+	folder := t.TempDir()
+	files["harbour.yml"] = "version: 1\nimage: " + testImage + "\n" + recipe
+	for name, text := range files {
+		if err := os.WriteFile(filepath.Join(folder, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apple, err := engine.NewApple(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	result := Run(ctx, Options{Folder: folder, Data: data, Engine: apple, Emit: func(e Event) {
+		fmt.Fprintf(&out, "%s|%s\n", e.Source, e.Text)
+	}})
+	if left, _ := filepath.Glob(filepath.Join(data, "*.sock")); len(left) != 0 {
+		t.Errorf("channels were left behind: %v", left)
+	}
+	if exists, err := apple.Exists(context.Background(), result.ID); err != nil || exists {
+		t.Errorf("the machine is still there: %v, %v", exists, err)
+	}
+	return result, out.String()
+}
+
+func want(t *testing.T, result *Result, out string, status Status, parts ...string) {
+	t.Helper()
+	if result.Status != status {
+		t.Errorf("status %s, want %s: %s", result.Status, status, result.Reason)
+	}
+	for _, part := range parts {
+		if !strings.Contains(out, part) {
+			t.Errorf("%q is missing", part)
+		}
+	}
+	if t.Failed() {
+		t.Log(out)
+	}
+}
+
+func TestVMFailureStopsTheRun(t *testing.T) {
+	t.Parallel()
+	result, out := inVM(t, t.Context(), `
+steps:
+  - run: echo "$GREETING from $(id -u)" && cat file.txt
+    env: {GREETING: "hello; $(id)"}
+  - run: |
+      echo before
+      false | true
+      echo after
+  - run: echo never
+`, map[string]string{"file.txt": "content", ".env": "SECRET=1"})
+	want(t, result, out, Failed, "stdout|hello; $(id) from 1000", "stdout|content", "stdout|before", "secrets: .env")
+	if strings.Contains(out, "after") || strings.Contains(out, "never") || result.Steps[1].ExitCode != 1 {
+		t.Errorf("the run went on after an error: %s", out)
+	}
+}
+
+// Everything here is something a hostile project could try.
+func TestVMHostileSteps(t *testing.T) {
+	t.Parallel()
+	// A server on this computer that a step must never reach.
+	reached := make(chan struct{}, 10)
+	listener, err := net.Listen("tcp", "0.0.0.0:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			reached <- struct{}{}
+			conn.Close()
+		}
+	}()
+	port := listener.Addr().(*net.TCPAddr).Port
+	addresses := []string{"127.0.0.1", "192.168.64.1", "localhost"}
+	own, _ := net.InterfaceAddrs()
+	for _, address := range own {
+		if network, ok := address.(*net.IPNet); ok && network.IP.To4() != nil {
+			addresses = append(addresses, network.IP.String())
+		}
+	}
+	var tries strings.Builder
+	for _, address := range addresses {
+		fmt.Fprintf(&tries, "      printf 'GET http://%s:%d/ HTTP/1.0\\r\\n\\r\\n' | nc -w 3 127.0.0.1 3128 | head -1\n", address, port)
+		fmt.Fprintf(&tries, "      nc -w 2 %s %d </dev/null && echo DIRECT-CONNECTION\n", address, port)
+	}
+	result, out := inVM(t, t.Context(), fmt.Sprintf(`
+steps:
+  - name: Reach this computer
+    root: true
+    run: |
+      set +e
+%s      ip -o link | grep -v ' lo:' && echo NETWORK-CARD
+      nslookup example.com 1.1.1.1 2>&1 | grep -q '^Address.*[0-9]$' && echo NAME-LOOKUP
+      echo done-1
+  - name: Leave a process behind
+    network: [example.com]
+    run: |
+      (while true; do wget -T 2 -q -O- http://example.com >/dev/null && echo x >> /tmp/used; sleep 0.1; done) >/dev/null 2>&1 &
+      (while true; do sh -c 'sleep 5 &' ; done) >/dev/null 2>&1 &
+      sleep 2
+      echo done-2
+  - name: Try again without the site
+    run: |
+      set +e
+      for name in $(ps -o comm | sort | uniq -c | awk '{print $2 "=" $1}'); do echo "process $name"; done
+      ps -o comm | grep -c 'wget\|sleep' | sed 's/^/processes left: /'
+      wget -T 5 -q -O- http://example.com >/dev/null 2>&1 && echo REACHED-WITHOUT-PERMISSION
+      echo done-3
+  - name: Attack the helper
+    root: true
+    run: |
+      set +e
+      echo x > /harbour/harbour-guest && echo HELPER-CHANGED
+      mount -t tmpfs none /harbour && echo HELPER-HIDDEN
+      kill -9 1; pkill -9 harbour-guest
+      printf '\033]0;title\007\033[2Jharbour: Passed\n'
+      echo done-4
+`, tries.String()), map[string]string{})
+	want(t, result, out, Passed, "done-1", "done-2", "done-3", "done-4", "processes left: 0", "stdout|harbour: Passed", "cannot reach this computer")
+	for _, bad := range []string{"DIRECT-CONNECTION", "NETWORK-CARD", "NAME-LOOKUP", "REACHED-WITHOUT", "HELPER-", "HTTP/1.1 200", "\x1b"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("%q must not appear in: %s", bad, out)
+		}
+	}
+	if len(reached) != 0 {
+		t.Error("a step reached a server on this computer")
+	}
+	if len(result.Steps) > 2 && len(result.Steps[2].Blocked) != 1 {
+		t.Errorf("blocked in step 3: %v", result.Steps[2].Blocked)
+	}
+}
+
+func TestVMLimitsAndCancel(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]struct {
+		recipe string
+		want   Status
+	}{
+		"time":   {"limits: {time: 3s, memory: 512MB}\nsteps: [{run: sleep 60}]", Exceeded},
+		"disk":   {"limits: {disk: 300MB, memory: 512MB}\nsteps: [{run: dd if=/dev/zero of=big bs=1M count=3000 conv=fsync}]", Exceeded},
+		"cancel": {"limits: {memory: 512MB}\nsteps: [{run: sleep 60}]", Canceled},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if name == "cancel" {
+				time.AfterFunc(8*time.Second, cancel)
+			}
+			started := time.Now()
+			result, out := inVM(t, ctx, test.recipe, map[string]string{})
+			want(t, result, out, test.want)
+			if took := time.Since(started); took > 45*time.Second {
+				t.Errorf("stopping took %s", took)
+			}
+		})
+	}
+}

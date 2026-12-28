@@ -21,6 +21,7 @@ GEMINI.md
 /bin/
 /dist/
 /build/
+/internal/guest/bin/harbour-guest-*
 node_modules/
 *.test
 *.out

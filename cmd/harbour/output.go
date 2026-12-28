@@ -1,0 +1,129 @@
+// SPDX-FileCopyrightText: 2026 Ahmed Mughram
+// SPDX-License-Identifier: GPL-3.0-only
+
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/mughr4m/harbour/internal/logsafe"
+	"github.com/mughr4m/harbour/internal/run"
+)
+
+// printer shows a run to a person or, as one JSON object per line, to a program.
+type printer struct {
+	out    io.Writer
+	asJSON bool
+	color  bool
+}
+
+func newPrinter(out io.Writer, asJSON bool) *printer {
+	p := &printer{out: out, asJSON: asJSON}
+	if file, ok := out.(*os.File); ok && !asJSON && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb" {
+		if info, err := file.Stat(); err == nil {
+			p.color = info.Mode()&os.ModeCharDevice != 0
+		}
+	}
+	return p
+}
+
+func (p *printer) paint(code, text string) string {
+	if !p.color {
+		return text
+	}
+	return "\x1b[" + code + "m" + text + "\x1b[0m"
+}
+
+func (p *printer) encode(kind string, value any) {
+	_ = json.NewEncoder(p.out).Encode(map[string]any{"version": 1, "type": kind, kind: value})
+}
+
+// event prints one line. Output of the project is always indented behind a bar,
+// so it cannot pass for a message of Harbour.
+func (p *printer) event(event run.Event) {
+	if p.asJSON {
+		p.encode("log", event)
+		return
+	}
+	text := event.Text
+	if !p.color {
+		text = logsafe.Plain(text)
+	}
+	switch event.Source {
+	case run.Begin:
+		fmt.Fprintf(p.out, "\n%s\n", p.paint("1", "● "+text))
+	case run.Harbour:
+		fmt.Fprintln(p.out, p.paint("36", "harbour: "+text))
+	default:
+		fmt.Fprintln(p.out, p.paint("2", "  │ ")+text)
+	}
+}
+
+func (p *printer) result(result *run.Result) {
+	if p.asJSON {
+		p.encode("result", result)
+		return
+	}
+	for _, problem := range result.Problems {
+		fmt.Fprintln(p.out, problem)
+	}
+	fmt.Fprintln(p.out)
+	for _, step := range result.Steps {
+		mark, color := "✗", "31"
+		switch step.Status {
+		case run.Passed:
+			mark, color = "✓", "32"
+		case run.Skipped:
+			mark, color = "-", "2"
+		}
+		line := fmt.Sprintf("%s %s", mark, step.Name)
+		if step.Status == run.Skipped {
+			line += " (not run)"
+		} else {
+			line += " " + seconds(step.Milliseconds)
+		}
+		fmt.Fprintln(p.out, p.paint(color, line))
+		if len(step.Blocked) > 0 {
+			sites := make([]string, len(step.Blocked))
+			for i, blocked := range step.Blocked {
+				sites[i] = blocked.Site
+			}
+			fmt.Fprintf(p.out, "  blocked sites: %s\n", strings.Join(sites, ", "))
+		}
+	}
+	if len(result.Steps) > 0 {
+		fmt.Fprintln(p.out)
+	}
+	total := seconds(result.Milliseconds)
+	if result.Status == run.Passed {
+		fmt.Fprintln(p.out, p.paint("1;32", "Passed")+" in "+total)
+	} else {
+		word := map[run.Status]string{
+			run.Failed: "Failed", run.Invalid: "Not started", run.Refused: "Not started",
+			run.Exceeded: "Stopped", run.Canceled: "Canceled", run.Broken: "Harbour had a problem",
+		}[result.Status]
+		fmt.Fprintf(p.out, "%s: %s (%s)\n", p.paint("1;31", word), logsafe.Plain(logsafe.Clean(result.Reason)), total)
+	}
+	if result.Folder != "" {
+		fmt.Fprintln(p.out, p.paint("2", "Log: "+result.Folder+"/log.jsonl"))
+	}
+}
+
+// problem reports an error from before the run.
+func (p *printer) problem(stderr io.Writer, err error) int {
+	if p.asJSON {
+		p.encode("result", &run.Result{Status: run.Broken, Reason: err.Error(), Started: time.Now().UTC()})
+	} else {
+		fmt.Fprintln(stderr, "harbour:", err)
+	}
+	return exitProblem
+}
+
+func seconds(milliseconds int64) string {
+	return (time.Duration(milliseconds) * time.Millisecond).Round(100 * time.Millisecond).String()
+}

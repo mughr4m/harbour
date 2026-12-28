@@ -1,0 +1,73 @@
+# The recipe format
+
+A recipe is a file named `harbour.yml` in the root folder of a project. It says which tools the project needs and which commands test it. This page describes version 1, which may still change before the first release of Harbour.
+
+```yaml
+version: 1
+tools:
+  python: "3.13"
+steps:
+  - name: Install
+    network: [pypi.org, files.pythonhosted.org]
+    run: pip install -e '.[dev]'
+  - name: Test
+    run: pytest
+```
+
+`harbour check` lists every mistake in a recipe, with its line and a suggested fix. An unknown key is a mistake.
+
+## Keys of a recipe
+
+| Key | Required | Meaning |
+|---|---|---|
+| `version` | yes | The version of this format. Always `1` |
+| `name` | no | A name for the project |
+| `tools` | one of the two | One tool and its version: `go`, `node`, `php`, `python`, `ruby` or `rust`. Harbour uses the official image of that tool. Put the version in quotes, because YAML reads `3.10` as the number 3.1 |
+| `image` | one of the two | A Linux image, such as `debian:13` or `ghcr.io/owner/name:tag`. A name without a site comes from Docker Hub |
+| `limits` | no | What one run may use. See below |
+| `env` | no | Variables for every step |
+| `network` | no | Sites for every step that does not have its own list |
+| `steps` | yes | The steps, in order |
+
+## Keys of a step
+
+| Key | Required | Meaning |
+|---|---|---|
+| `run` | yes | The command, which may have several lines. It stops at the first error, and a pipe fails if any part of it fails |
+| `name` | no | A name, which must be different for each step |
+| `dir` | no | A folder inside the project in which the command starts |
+| `network` | no | The sites that this step may reach. It replaces the recipe's list, and `[]` closes the network |
+| `env` | no | More variables for this step |
+| `time` | no | The most time this step may take, such as `90s` or `10m` |
+| `root` | no | `true` runs the command as the administrator of the virtual machine, for example to install system packages |
+
+## Limits
+
+| Key | Default | Meaning |
+|---|---|---|
+| `cpus` | `4` | Processors. The default is lower on a computer that has fewer |
+| `memory` | `4GB` | Memory. Harbour refuses more than half of the computer's memory |
+| `disk` | `10GB` | How much the disk of the virtual machine may grow |
+| `time` | `30m` | Time for all steps together, after the machine has started |
+
+Sizes are whole numbers with `MB` or `GB`. Harbour looks at the disk once a second, so a run can go past that limit for a moment.
+
+## Network
+
+The virtual machine has no network card. Programs reach the internet through a proxy, which Harbour runs outside the machine and sets with the usual variables, such as `HTTPS_PROXY`. A program that ignores those variables has no connection.
+
+- `pypi.org` allows that name, on ports 80 and 443.
+- `*.example.org` allows every name below `example.org`, and not `example.org` itself.
+- `example.org:8443` allows only that port.
+
+Addresses made of numbers cannot be named. A name that leads to this computer or to its local network is refused, even if the recipe allows it.
+
+Harbour sees the name of a site and not what is sent, because the connection is encrypted. A step can send anything it can read to a site that it may reach. Whoever can change the recipe chooses these sites, so review a change to it like a change to code.
+
+When a step ends, Harbour stops every process it left behind, so that the process cannot use the sites of the next step. A step with `root: true` has more ways to get around this, so treat a recipe with such a step as if all its steps shared one list of sites.
+
+## Inside the machine
+
+- The project is in `/work`, without its `.git` folder. The next step sees the files that a step changes there. Your own copy does not change.
+- Steps run as the user `harbour`, or as the image's own user with the ID 1000. The home folder is `/home/harbour`.
+- `CI` and `HARBOUR` are set to `true`. No variable of your own computer is passed on.

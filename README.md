@@ -3,11 +3,32 @@
 Harbour is a CI/CD server that runs on your own computer. People and AI agents will be able to send it code at any time. It will test that code in throwaway virtual machines and deploy only the versions that pass your rules.
 
 > [!NOTE]
-> Harbour is in the design stage. There is nothing to install yet, and the plans below may change.
+> Harbour is at an early stage. One command works, `harbour run`, and there is no release yet. The plans below may change.
 
 ## What it is for
 
 CI/CD tools test code whenever it changes and publish the versions that pass. Most hosted services see code only after it has been pushed, and a script written for one project rarely works for the next. Harbour is being built to test code before it is committed, on hardware you already own, with one small file per project that lists the steps.
+
+## Try it
+
+You need a Mac with Apple silicon and macOS 26 or later (tested on macOS 27), [Go](https://go.dev/) 1.27, and Apple's [container](https://github.com/apple/container) program, which runs the virtual machines.
+
+```sh
+brew install go container
+git clone https://github.com/mughr4m/harbour.git
+cd harbour
+make
+./bin/harbour run path/to/your/project
+```
+
+The project needs a `harbour.yml` file, which is described [below](#a-recipe). `harbour run` does the following:
+
+1. It copies the project with its uncommitted changes. Files that Git ignores stay behind, and so do files whose names look like secrets, such as `.env`.
+2. It starts a new Linux virtual machine without a network card and runs the steps in order. It stops at the first step that fails.
+3. It lists the sites that a step tried to reach without being allowed to.
+4. It removes the machine, and saves the log and the result.
+
+`harbour check` reads a recipe without running it. Both commands have a `--json` option for scripts, and `harbour help` lists the exit codes.
 
 ## Planned design
 
@@ -46,7 +67,7 @@ Ideas without a planned stage are in [Later](https://github.com/mughr4m/harbour/
 
 ## A recipe
 
-Each project will carry a `harbour.yml` file. The format may still change.
+Each project carries a `harbour.yml` file in its root folder. [The recipe format](docs/recipe.md) lists every key. It may still change before the first release.
 
 ```yaml
 version: 1
@@ -62,7 +83,7 @@ steps:
 
 ## Take part
 
-Anyone can [open an issue](https://github.com/mughr4m/harbour/issues) or [start a discussion](https://github.com/mughr4m/harbour/discussions). Comments on the [design issues](https://github.com/mughr4m/harbour/issues?q=is%3Aissue+is%3Aopen+label%3Adesign) are especially useful now, before the code is written. Code changes are by invitation, as explained in [CONTRIBUTING.md](CONTRIBUTING.md).
+Anyone can [open an issue](https://github.com/mughr4m/harbour/issues) or [start a discussion](https://github.com/mughr4m/harbour/discussions). Comments on the [design issues](https://github.com/mughr4m/harbour/issues?q=is%3Aissue+is%3Aopen+label%3Adesign) are especially useful now, while the code is new. Code changes are by invitation, as explained in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Report security problems privately by following [SECURITY.md](SECURITY.md).
 

@@ -1,0 +1,109 @@
+// SPDX-FileCopyrightText: 2026 Ahmed Mughram
+// SPDX-License-Identifier: GPL-3.0-only
+
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"time"
+)
+
+// A virtual machine has no network card, so programs inside it use a proxy on
+// 127.0.0.1. The relay is that proxy's front door. The host opens connections
+// into the relay's socket ahead of time and leaves them idle. When a program
+// connects, the relay takes an idle connection, sends one start byte and copies
+// data in both directions. All decisions are made by the gate on the host.
+const (
+	startByte     = 'S'
+	maxIdle       = 64
+	waitForHost   = 15 * time.Second
+	halfCloseWait = 30 * time.Second
+)
+
+func relay(args []string) error {
+	if len(args) != 2 {
+		return errors.New("usage: relay <socket> <address>")
+	}
+	socket, address := args[0], args[1]
+	if err := os.Remove(socket); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	fromHost, err := net.Listen("unix", socket)
+	if err != nil {
+		return err
+	}
+	if err := os.Chmod(socket, 0o600); err != nil {
+		return err
+	}
+	fromPrograms, err := net.Listen("tcp", address)
+	if err != nil {
+		return err
+	}
+	fmt.Println("ready")
+
+	idle := make(chan net.Conn, maxIdle)
+	go func() {
+		for {
+			conn, err := fromHost.Accept()
+			if err != nil {
+				return
+			}
+			select {
+			case idle <- conn:
+			default:
+				conn.Close()
+			}
+		}
+	}()
+	for {
+		program, err := fromPrograms.Accept()
+		if err != nil {
+			return err
+		}
+		go serve(program, idle)
+	}
+}
+
+func serve(program net.Conn, idle <-chan net.Conn) {
+	defer program.Close()
+	deadline := time.After(waitForHost)
+	for {
+		select {
+		case host := <-idle:
+			if _, err := host.Write([]byte{startByte}); err != nil {
+				host.Close()
+				continue
+			}
+			join(program, host)
+			return
+		case <-deadline:
+			return
+		}
+	}
+}
+
+// join copies in both directions. When one side ends, the other gets a short
+// time to finish, because not every channel passes on a half-closed connection.
+func join(a, b net.Conn) {
+	defer a.Close()
+	defer b.Close()
+	done := make(chan struct{}, 2)
+	pipe := func(dst, src net.Conn) {
+		_, _ = io.Copy(dst, src)
+		if half, ok := dst.(interface{ CloseWrite() error }); ok {
+			_ = half.CloseWrite()
+		}
+		done <- struct{}{}
+	}
+	go pipe(a, b)
+	go pipe(b, a)
+	<-done
+	select {
+	case <-done:
+	case <-time.After(halfCloseWait):
+	}
+}
