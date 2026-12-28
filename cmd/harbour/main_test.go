@@ -37,7 +37,7 @@ func TestCommands(t *testing.T) {
 		"command help":   {[]string{"run", "--help"}, exitPassed, "Usage:", ""},
 		"unknown":        {[]string{"rnu"}, exitMistake, "", `no command "rnu"`},
 		"unknown option": {[]string{"check", "--fast"}, exitMistake, "", "-fast"},
-		"two folders":    {[]string{"check", good, bad}, exitMistake, "", "one folder"},
+		"two folders":    {[]string{"check", good, bad}, exitMistake, "", "one name"},
 		"version":        {[]string{"version"}, exitPassed, "harbour ", ""},
 		"valid":          {[]string{"check", good}, exitPassed, "valid", ""},
 		"plan":           {[]string{"check", "--plan", good}, exitPassed, `"run": "ls && pwd"`, ""},

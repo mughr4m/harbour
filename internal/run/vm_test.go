@@ -191,3 +191,62 @@ func TestVMLimitsAndCancel(t *testing.T) {
 		})
 	}
 }
+
+func TestVMKeepAndReports(t *testing.T) {
+	t.Parallel()
+	good := `<testsuite><testcase name="old"/></testsuite>`
+	result, out := inVM(t, t.Context(), `
+limits: {memory: 512MB}
+steps:
+  - name: Build
+    root: true
+    run: |
+      mkdir -p dist/sub && cd dist
+      printf 'binary\000data' > app && chmod 755 app
+      head -c 20000000 /dev/urandom > sub/large
+      sha256sum app sub/large | sed 's/^/sum /'
+      ln -s /etc/passwd link; ln -s /etc folder; mkfifo pipe
+      chmod 000 sub/large
+      (while true; do echo changed > app; done) >/dev/null 2>&1 &
+    keep: [dist]
+  - name: Old report
+    run: ls r.xml || echo no old report
+    reports: [r.xml]
+`, map[string]string{"r.xml": good})
+	want(t, result, out, Failed, "Left out 2 links: dist/folder, dist/link", "no old report")
+	if !strings.Contains(result.Reason, "did not write its test report r.xml") {
+		t.Error(result.Reason)
+	}
+	if len(result.Files) != 2 {
+		t.Fatalf("kept %+v", result.Files)
+	}
+	for _, file := range result.Files {
+		if file.Path == "dist/sub/large" && !strings.Contains(out, "sum "+file.SHA256) {
+			t.Error("the file changed on its way out")
+		}
+		if file.Path == "dist/app" && !file.Executable {
+			t.Error("the program is no longer executable")
+		}
+	}
+	target := filepath.Join(t.TempDir(), "out")
+	if err := Export(result, target); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(filepath.Join(target, "dist/sub/large")); err != nil || info.Size() != 20000000 {
+		t.Errorf("%v %v", info, err)
+	}
+}
+
+// A file that claims to be huge must be refused before it is copied.
+func TestVMHugeFile(t *testing.T) {
+	t.Parallel()
+	started := time.Now()
+	result, out := inVM(t, t.Context(), `
+limits: {memory: 512MB}
+steps: [{run: truncate -s 400G big, keep: [big]}]
+`, map[string]string{})
+	want(t, result, out, Failed)
+	if !strings.Contains(result.Reason, "files to keep are more than") || time.Since(started) > 40*time.Second {
+		t.Errorf("%s, after %s", result.Reason, time.Since(started))
+	}
+}

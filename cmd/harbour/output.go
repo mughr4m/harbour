@@ -99,6 +99,14 @@ func (p *printer) result(result *run.Result) {
 	if len(result.Steps) > 0 {
 		fmt.Fprintln(p.out)
 	}
+	p.tests(result.Tests)
+	if len(result.Files) > 0 {
+		var size int64
+		for _, file := range result.Files {
+			size += file.Bytes
+		}
+		fmt.Fprintf(p.out, "Kept %s (%s). To copy them: harbour files --to <folder> %s\n\n", count(len(result.Files), "file"), sizeText(size), result.ID)
+	}
 	total := seconds(result.Milliseconds)
 	if result.Status == run.Passed {
 		fmt.Fprintln(p.out, p.paint("1;32", "Passed")+" in "+total)
@@ -112,6 +120,36 @@ func (p *printer) result(result *run.Result) {
 	if result.Folder != "" {
 		fmt.Fprintln(p.out, p.paint("2", "Log: "+result.Folder+"/log.jsonl"))
 	}
+}
+
+// tests shows the failed tests first, because they are what the reader needs.
+func (p *printer) tests(tests *run.Tests) {
+	const most = 10
+	if tests == nil {
+		return
+	}
+	for i, test := range tests.Failures {
+		if i == most {
+			fmt.Fprintf(p.out, "and %s that are not shown. The file tests.json next to the log has all tests.\n", count(tests.Failed-most, "failed test"))
+			break
+		}
+		name := test.Name
+		if test.Group != "" {
+			name = test.Group + " › " + name
+		}
+		fmt.Fprintln(p.out, p.paint("31", "✗ "+name))
+		place := test.File
+		if place != "" && test.Line > 0 {
+			place = fmt.Sprintf("%s:%d", place, test.Line)
+		}
+		switch {
+		case place != "" && test.Message != "":
+			fmt.Fprintf(p.out, "  %s: %s\n", place, test.Message)
+		case place != "" || test.Message != "":
+			fmt.Fprintf(p.out, "  %s\n", place+test.Message)
+		}
+	}
+	fmt.Fprintf(p.out, "%s: %d passed, %d failed, %d skipped\n\n", count(tests.Passed+tests.Failed+tests.Skipped, "test"), tests.Passed, tests.Failed, tests.Skipped)
 }
 
 // problem reports an error from before the run.

@@ -70,6 +70,11 @@ func (r *runner) step(ctx context.Context, machine engine.Machine, step recipe.S
 			r.log.say(step.Name, "Blocked %s: %s.", blocked.Site, blocked.Reason)
 		}
 	})
+	if len(step.Reports) > 0 {
+		if err := r.inside(ctx, machine, nil, append([]string{"discard", work}, step.Reports...)...); err != nil {
+			return err
+		}
+	}
 	closeDoor, err := openDoor(ctx, machine, door)
 	if err != nil {
 		return cause(ctx, err)
@@ -94,10 +99,26 @@ func (r *runner) step(ctx context.Context, machine engine.Machine, step recipe.S
 		return cause(ctx, err)
 	}
 	result.ExitCode = code
-	if code != 0 {
-		return stop(Failed, "%q ended with exit code %d", step.Name, code)
+	if len(step.Keep)+len(step.Reports) == 0 {
+		return judge(step, code, nil)
 	}
-	return nil
+	delivered, err := r.collect(ctx, machine, step)
+	if err != nil && code != 0 {
+		// The failure of the step matters more than what it left behind.
+		r.log.say(step.Name, "The files of this step could not be saved: %v", err)
+	} else if err != nil {
+		return cause(ctx, err)
+	}
+	if delivered != nil && len(delivered.tests) > 0 {
+		result.Tests = &Tests{}
+		result.Tests.add(delivered.tests)
+		if r.result.Tests == nil {
+			r.result.Tests = &Tests{}
+		}
+		r.result.Tests.add(delivered.tests)
+		r.tests = append(r.tests, delivered.tests...)
+	}
+	return judge(step, code, delivered)
 }
 
 // environment lists the variables of a step. Nothing from this computer's own

@@ -55,6 +55,8 @@ steps:
     network: []
     root: true
     time: 90s
+    keep: [dist/*.whl]
+    reports: ["**/junit.xml"]
 `))
 	if err != nil {
 		t.Fatal(err)
@@ -68,6 +70,9 @@ steps:
 	}
 	if own.Dir != "web" || own.Env["A"] != "one" || own.Env["B"] != "three" || len(own.Network) != 0 || !own.Root || own.Time != 90*time.Second {
 		t.Fatalf("the step's own values were not applied: %+v", own)
+	}
+	if own.Keep[0] != "web/dist/*.whl" || own.Reports[0] != "web/**/junit.xml" {
+		t.Fatalf("patterns must start in the step's folder: %v %v", own.Keep, own.Reports)
 	}
 	if first.Env["B"] != "2" {
 		t.Fatal("one step changed the variables of another")
@@ -132,6 +137,8 @@ func TestMistakes(t *testing.T) {
 		"absolute folder":  {"wrong-folder", head + "steps: [{run: ls, dir: /etc}]\n"},
 		"name with escape": {"wrong-name", head + "steps: [{run: ls, name: \"a\\e[2J\"}]\n"},
 		"time":             {"wrong-time", head + "limits: {time: 0s}\n" + step},
+		"kept outside":     {"wrong-file", head + "steps: [{run: ls, keep: [../x]}]\n"},
+		"kept text":        {"wrong-type", head + "steps: [{run: ls, keep: dist}]\n"},
 		"not a map":        {"wrong-type", "- a\n"},
 		"too large":        {"too-large", strings.Repeat("#", maxSize+1)},
 	} {

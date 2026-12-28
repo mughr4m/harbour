@@ -51,6 +51,10 @@ type Step struct {
 	Env     map[string]string `json:"env"`
 	Root    bool              `json:"root"`
 	Time    time.Duration     `json:"time_ns,omitempty"`
+
+	// Keep and Reports are patterns, relative to the project's root folder.
+	Keep    []string `json:"keep,omitempty"`
+	Reports []string `json:"reports,omitempty"`
 }
 
 // Site is an internet address that a step may reach. A host that starts with
