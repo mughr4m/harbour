@@ -3,7 +3,7 @@
 Harbour is a CI/CD server that runs on your own computer. People and AI agents will be able to send it code at any time. It will test that code in throwaway virtual machines and deploy only the versions that your rules approve.
 
 > [!NOTE]
-> Harbour is in the design stage. There is nothing to install yet, and the plans below are proposals that may change.
+> Harbour is in the design stage. There is nothing to install yet, and the plans below may change.
 
 ## What it is for
 
@@ -11,18 +11,19 @@ CI/CD tools test code whenever it changes and publish the versions that pass. Mo
 
 ## Planned design
 
-- Every run uses new Linux virtual machines, which are destroyed when it ends.
+- Every run uses new Linux virtual machines, which are destroyed when it ends. An option to run a trusted project without one is planned for later. It will be off by default and marked as unsafe.
 - The internet is off during a run, except for the sites approved for a step.
 - Deployment keys never enter a machine that runs tests.
 - Every run has limits on CPU, memory, disk, log size and time.
 - Several projects can run in parallel within a total limit that you set. Other work waits in a queue.
 - AI agents will have their own identities and permissions. Your rules decide what an agent may approve and what needs a person.
+- Approvals are given once, before a run starts, so a run never stops halfway to ask.
 - Everything can be done from the terminal. A local dashboard will show live runs, logs and statistics, and let you cancel, rerun and approve.
 - Harbour will contain no telemetry and will not need an account.
 
-Harbour is meant for one owner, their AI agents and their own repositories. macOS on Apple silicon comes first, followed by Linux and Windows. Harbour will not host the projects it deploys.
+Harbour is meant for one owner, their AI agents and their own repositories. Support for a small team may follow later. macOS on Apple silicon comes first, followed by Linux and Windows. Harbour will not host the projects it deploys.
 
-Importing GitHub Actions files as a draft recipe is planned. Whether Harbour should also run them directly is one of the open questions in [issue 5](https://github.com/mughr4m/harbour/issues/5).
+Harbour will import GitHub Actions files as a draft recipe. It will not run them directly.
 
 ## Roadmap
 
