@@ -13,6 +13,10 @@ The full license is in [LICENSE](LICENSE). If you did not receive a copy with th
 
 Sections 15, 16 and 17 of the license contain the warranty disclaimer and the limit on liability. You run Harbour at your own risk. Harbour is designed to run untrusted code, and no isolation is perfect, so keep backups and do not rely on it as your only protection.
 
+## Code from others
+
+The program includes [yaml](https://github.com/yaml/go-yaml) version 3, copyright 2011-2016 Canonical Ltd. and others, and the standard library of the [Go](https://go.dev/) programming language, copyright The Go Authors. Parts of yaml are under the MIT license and the rest is under the Apache License 2.0. The Go library is under a BSD license.
+
 ## Rights
 
 Ahmed Mughram keeps the copyright in Harbour. The license gives you the right to use, study, change and share the program under its terms. All rights that the license does not grant are reserved.

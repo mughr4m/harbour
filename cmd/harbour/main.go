@@ -1,0 +1,195 @@
+// SPDX-FileCopyrightText: 2026 Ahmed Mughram
+// SPDX-License-Identifier: GPL-3.0-only
+
+// Command harbour tests projects in throwaway virtual machines.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+
+	"github.com/mughr4m/harbour/internal/engine"
+	"github.com/mughr4m/harbour/internal/recipe"
+	"github.com/mughr4m/harbour/internal/run"
+	"github.com/mughr4m/harbour/internal/source"
+)
+
+var version = "unknown" // Set by the build.
+
+const usage = `Harbour tests a project in a throwaway virtual machine.
+
+Usage:
+  harbour run [--json] [folder]            Run the recipe of a project
+  harbour check [--json] [--plan] [folder] Check the recipe without running it
+  harbour version                          Show the version
+
+The recipe is the file harbour.yml in the project's root folder.
+
+Exit codes:
+  0  passed
+  1  a step failed
+  2  the command or the recipe has a mistake
+  3  the recipe asks for more than this computer allows
+  4  the run went over its time or disk limit
+  5  Harbour or the virtual machine had a problem
+  130  the run was stopped
+`
+
+// Exit codes. Scripts depend on them, so a number never changes its meaning.
+const (
+	exitPassed   = 0
+	exitFailed   = 1
+	exitMistake  = 2
+	exitRefused  = 3
+	exitExceeded = 4
+	exitProblem  = 5
+	exitCanceled = 130
+)
+
+var exitCodes = map[run.Status]int{
+	run.Passed: exitPassed, run.Failed: exitFailed, run.Invalid: exitMistake, run.Refused: exitRefused,
+	run.Exceeded: exitExceeded, run.Broken: exitProblem, run.Canceled: exitCanceled,
+}
+
+func main() { os.Exit(command(os.Args[1:], os.Stdout, os.Stderr)) }
+
+func command(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprint(stderr, usage)
+		return exitMistake
+	}
+	switch args[0] {
+	case "run":
+		return runCommand(args[1:], stdout, stderr)
+	case "check":
+		return checkCommand(args[1:], stdout, stderr)
+	case "version", "--version":
+		fmt.Fprintln(stdout, "harbour", version)
+		return exitPassed
+	case "help", "--help", "-h":
+		fmt.Fprint(stdout, usage)
+		return exitPassed
+	}
+	fmt.Fprintf(stderr, "harbour: there is no command %q. Try: harbour help\n", args[0])
+	return exitMistake
+}
+
+// folder reads the options and the one optional argument of a command.
+func folder(flags *flag.FlagSet, args []string, stdout, stderr io.Writer) (name string, code int, ok bool) {
+	flags.SetOutput(io.Discard)
+	flags.Usage = func() {}
+	err := flags.Parse(args)
+	switch {
+	case errors.Is(err, flag.ErrHelp):
+		fmt.Fprint(stdout, usage)
+		return "", exitPassed, false
+	case err != nil:
+		fmt.Fprintf(stderr, "harbour: %v. Try: harbour help\n", err)
+		return "", exitMistake, false
+	case flags.NArg() > 1:
+		fmt.Fprintln(stderr, "harbour: name one folder, after the options. Try: harbour help")
+		return "", exitMistake, false
+	case flags.NArg() == 1:
+		return flags.Arg(0), 0, true
+	}
+	return ".", 0, true
+}
+
+func runCommand(args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("run", flag.ContinueOnError)
+	asJSON := flags.Bool("json", false, "")
+	project, code, ok := folder(flags, args, stdout, stderr)
+	if !ok {
+		return code
+	}
+	ctx, release := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer release()
+	// A second Ctrl+C ends Harbour at once. The machine then ends by itself, and
+	// the next run removes it.
+	context.AfterFunc(ctx, release)
+
+	show := newPrinter(stdout, *asJSON)
+	data, err := dataFolder()
+	if err != nil {
+		return show.problem(stderr, err)
+	}
+	sockets := filepath.Join(data, "sockets")
+	if err := os.MkdirAll(sockets, 0o700); err != nil {
+		return show.problem(stderr, err)
+	}
+	apple, err := engine.NewApple(sockets)
+	if err != nil {
+		return show.problem(stderr, err)
+	}
+	result := run.Run(ctx, run.Options{Folder: project, Data: data, Engine: apple, Emit: show.event})
+	show.result(result)
+	return exitCodes[result.Status]
+}
+
+func dataFolder() (string, error) {
+	if name := os.Getenv("HARBOUR_DATA"); name != "" {
+		return filepath.Abs(name)
+	}
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, "Harbour"), nil
+}
+
+func checkCommand(args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("check", flag.ContinueOnError)
+	asJSON := flags.Bool("json", false, "")
+	plan := flags.Bool("plan", false, "")
+	start, code, ok := folder(flags, args, stdout, stderr)
+	if !ok {
+		return code
+	}
+	var checked struct {
+		Valid    bool            `json:"valid"`
+		Error    string          `json:"error,omitempty"`
+		Problems recipe.Problems `json:"problems,omitempty"`
+		Checksum string          `json:"checksum,omitempty"`
+		Plan     *recipe.Recipe  `json:"plan,omitempty"`
+	}
+	project, err := source.FindRoot(start, recipe.FileName)
+	var read *recipe.Recipe
+	if err == nil {
+		read, err = run.Load(project)
+	}
+	switch {
+	case errors.As(err, &checked.Problems):
+	case err != nil:
+		checked.Error = err.Error()
+	default:
+		checked.Valid, checked.Checksum = true, read.Checksum()
+		if *plan {
+			checked.Plan = read
+		}
+	}
+	switch {
+	case *asJSON:
+		_ = json.NewEncoder(stdout).Encode(checked)
+	case !checked.Valid:
+		fmt.Fprintln(stderr, err)
+	case *plan:
+		encoder := json.NewEncoder(stdout)
+		encoder.SetEscapeHTML(false)
+		encoder.SetIndent("", "  ")
+		_ = encoder.Encode(read)
+	default:
+		fmt.Fprintf(stdout, "The recipe is valid. It has %d steps and uses %s.\n", len(read.Steps), read.Image)
+	}
+	if !checked.Valid {
+		return exitMistake
+	}
+	return exitPassed
+}

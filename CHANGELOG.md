@@ -6,6 +6,8 @@ This file lists the changes that users will notice. The format follows [Keep a C
 
 ### Added
 
+- `harbour run` tests a project, with its uncommitted changes, in a new virtual machine on a Mac with Apple silicon. The machine has no network, except for the sites that a step names, and is removed after the run
+- `harbour check` finds the mistakes in a recipe and shows what would run
 - License, project documents and repository checks
 - Public roadmap with a milestone for each stage and an issue for each planned feature
 

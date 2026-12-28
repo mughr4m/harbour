@@ -1,0 +1,372 @@
+// SPDX-FileCopyrightText: 2026 Ahmed Mughram
+// SPDX-License-Identifier: GPL-3.0-only
+
+// Package run tests one project in one throwaway virtual machine.
+package run
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/mughr4m/harbour/internal/engine"
+	"github.com/mughr4m/harbour/internal/gate"
+	"github.com/mughr4m/harbour/internal/guest"
+	"github.com/mughr4m/harbour/internal/recipe"
+	"github.com/mughr4m/harbour/internal/source"
+)
+
+// Status is the outcome of a run or a step.
+type Status string
+
+// The outcomes. Every one except Passed means that the project was not shown to
+// work.
+const (
+	Passed   Status = "passed"
+	Failed   Status = "failed"   // A step ended with an error.
+	Invalid  Status = "invalid"  // The recipe has mistakes.
+	Refused  Status = "refused"  // The recipe asks for more than allowed.
+	Exceeded Status = "exceeded" // The run went over its time or disk limit.
+	Canceled Status = "canceled" // Someone stopped the run.
+	Broken   Status = "error"    // Harbour or the engine had a problem.
+	Skipped  Status = "skipped"  // An earlier step ended the run.
+)
+
+// Result describes a finished run.
+type Result struct {
+	ID            string          `json:"id"`
+	Status        Status          `json:"status"`
+	Reason        string          `json:"reason,omitempty"`
+	Problems      recipe.Problems `json:"problems,omitempty"`
+	Project       string          `json:"project,omitempty"`
+	Recipe        string          `json:"recipe_checksum,omitempty"`
+	Image         string          `json:"image,omitempty"`
+	ImageChecksum string          `json:"image_checksum,omitempty"`
+	Source        *source.Copy    `json:"source,omitempty"`
+	Started       time.Time       `json:"started"`
+	Milliseconds  int64           `json:"milliseconds"`
+	Steps         []StepResult    `json:"steps,omitempty"`
+	Folder        string          `json:"folder,omitempty"`
+}
+
+// StepResult describes one step.
+type StepResult struct {
+	Name         string         `json:"name"`
+	Status       Status         `json:"status"`
+	ExitCode     int            `json:"exit_code"`
+	Milliseconds int64          `json:"milliseconds"`
+	Sent         int64          `json:"bytes_sent"`
+	Received     int64          `json:"bytes_received"`
+	Blocked      []gate.Blocked `json:"blocked,omitempty"`
+}
+
+// Options say what to run and where.
+type Options struct {
+	Folder string // Any folder inside the project.
+	Data   string // Harbour's own folder.
+	Engine engine.Engine
+	Emit   func(Event)
+}
+
+const (
+	stepUser   = 1000
+	home       = "/home/harbour"
+	work       = "/work"
+	proxy      = "127.0.0.1:3128"
+	keepRuns   = 100
+	diskEvery  = time.Second
+	setupTime  = 5 * time.Minute
+	removeTime = 30 * time.Second
+	relayTime  = 20 * time.Second
+
+	// The machine ends itself this long after the run should have ended.
+	graceTime = setupTime + 2*time.Minute
+)
+
+// stopped is an outcome that is not a problem of Harbour itself.
+type stopped struct {
+	status Status
+	reason string
+}
+
+func (s *stopped) Error() string { return s.reason }
+
+func stop(status Status, format string, args ...any) error {
+	return &stopped{status, fmt.Sprintf(format, args...)}
+}
+
+type runner struct {
+	Options
+	log    *journal
+	result *Result
+	recipe *recipe.Recipe
+}
+
+// Run tests a project and always returns a result.
+func Run(ctx context.Context, options Options) *Result {
+	started := time.Now()
+	r := &runner{Options: options, result: &Result{ID: newID(started), Started: started.UTC()}}
+	r.log = newJournal(options.Emit)
+	err := r.run(ctx)
+	r.conclude(ctx, err)
+	r.result.Milliseconds = time.Since(started).Milliseconds()
+	if err := r.save(); err != nil && r.result.Status == Passed {
+		r.result.Status, r.result.Reason = Broken, "the result could not be saved: "+err.Error()
+	}
+	return r.result
+}
+
+func newID(now time.Time) string {
+	random := make([]byte, 3)
+	_, _ = rand.Read(random)
+	return now.UTC().Format("20060102-150405-") + hex.EncodeToString(random)
+}
+
+func (r *runner) conclude(ctx context.Context, err error) {
+	var outcome *stopped
+	switch {
+	case err == nil:
+		r.result.Status = Passed
+	case errors.As(err, &outcome):
+		r.result.Status, r.result.Reason = outcome.status, outcome.reason
+	case ctx.Err() != nil:
+		r.result.Status, r.result.Reason = Canceled, "the run was stopped"
+	default:
+		r.result.Status, r.result.Reason = Broken, err.Error()
+	}
+}
+
+func (r *runner) run(ctx context.Context) error {
+	project, err := r.load()
+	if err != nil {
+		return err
+	}
+	if err := r.Engine.Prepare(ctx); err != nil {
+		return err
+	}
+	if err := r.allowed(ctx); err != nil {
+		return err
+	}
+	if removed, err := r.Engine.Clean(ctx); err != nil {
+		return fmt.Errorf("machines of earlier runs could not be removed: %w", err)
+	} else if removed > 0 {
+		r.log.say("", "Removed %d virtual %s that an interrupted run left behind.", removed, plural(removed, "machine", "machines"))
+	}
+	helper, err := guest.Install(filepath.Join(r.Data, "helper"))
+	if err != nil {
+		return err
+	}
+	folder := filepath.Join(r.Data, "runs", r.result.ID)
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		return err
+	}
+	r.result.Folder = folder
+	if err := r.log.saveTo(filepath.Join(folder, "log.jsonl")); err != nil {
+		return err
+	}
+	archive, err := r.copy(ctx, project, folder)
+	if err != nil {
+		return err
+	}
+	defer archive.Close()
+
+	r.result.ImageChecksum, err = r.Engine.Image(ctx, r.recipe.Image, func() {
+		r.log.say("", "Downloading %s. This happens once.", r.recipe.Image)
+	})
+	if err != nil {
+		return err
+	}
+	return r.inMachine(ctx, helper, archive)
+}
+
+// load finds and reads the recipe.
+func (r *runner) load() (project string, err error) {
+	project, err = source.FindRoot(r.Folder, recipe.FileName)
+	if err != nil {
+		return "", stop(Invalid, "%v", err)
+	}
+	r.result.Project = project
+	r.recipe, err = Load(project)
+	var problems recipe.Problems
+	if errors.As(err, &problems) {
+		r.result.Problems = problems
+		return "", stop(Invalid, "the recipe has %d %s", len(problems), plural(len(problems), "mistake", "mistakes"))
+	}
+	if err != nil {
+		return "", err
+	}
+	r.result.Recipe, r.result.Image = r.recipe.Checksum(), r.recipe.Image
+	return project, nil
+}
+
+// Load reads the recipe in a project's root folder.
+func Load(project string) (*recipe.Recipe, error) {
+	file, err := os.Open(filepath.Join(project, recipe.FileName))
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, 1<<20))
+	if err != nil {
+		return nil, err
+	}
+	return recipe.Parse(data)
+}
+
+// allowed refuses a recipe that asks for more than half of the memory or for
+// more processors than there are.
+func (r *runner) allowed(ctx context.Context) error {
+	capacity, err := r.Engine.Capacity(ctx)
+	if err != nil {
+		return err
+	}
+	limits := &r.recipe.Limits
+	if limits.CPUs > capacity.CPUs {
+		if limits.CPUs != recipe.DefaultLimits.CPUs {
+			return stop(Refused, "the recipe asks for %d processors, and this computer has %d", limits.CPUs, capacity.CPUs)
+		}
+		limits.CPUs = capacity.CPUs
+	}
+	if most := capacity.Memory / 2; limits.Memory > most {
+		return stop(Refused, "the recipe needs %d MB of memory. Harbour gives a run at most half of this computer's memory, which is %d MB", limits.Memory>>20, most>>20)
+	}
+	return nil
+}
+
+// copy takes the fixed copy of the project that the whole run uses.
+func (r *runner) copy(ctx context.Context, project, folder string) (*os.File, error) {
+	archive, err := os.CreateTemp(folder, "source-*.tar")
+	if err != nil {
+		return nil, err
+	}
+	// The open file stays readable, and nothing is left behind.
+	if err := os.Remove(archive.Name()); err != nil {
+		archive.Close()
+		return nil, err
+	}
+	r.result.Source, err = source.Write(ctx, project, archive)
+	if err == nil {
+		_, err = archive.Seek(0, io.SeekStart)
+	}
+	if err != nil {
+		archive.Close()
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("the project could not be copied: %w", err)
+	}
+	copied := r.result.Source
+	r.log.say("", "Copied %d %s, with uncommitted changes.", copied.Files, plural(copied.Files, "file", "files"))
+	if len(copied.Secrets) > 0 {
+		r.log.say("", "Left out files that look like secrets: %s", some(copied.Secrets))
+	}
+	if len(copied.Folders) > 0 {
+		r.log.say("", "Left out repositories inside the project: %s", some(copied.Folders))
+	}
+	return archive, nil
+}
+
+func (r *runner) inMachine(ctx context.Context, helper string, archive io.Reader) (err error) {
+	limits := r.recipe.Limits
+	setup, cancelSetup := context.WithTimeoutCause(ctx, setupTime, errors.New("the virtual machine was not ready in time"))
+	defer cancelSetup()
+	machine, err := r.Engine.Start(setup, engine.Spec{
+		ID:     r.result.ID,
+		Image:  r.recipe.Image,
+		CPUs:   limits.CPUs,
+		Memory: limits.Memory,
+		Time:   limits.Time + graceTime,
+		Helper: helper,
+	})
+	if err != nil {
+		return cause(setup, err)
+	}
+	defer func() {
+		// This must also work after a cancellation.
+		remove, cancel := context.WithTimeout(context.WithoutCancel(ctx), removeTime)
+		defer cancel()
+		if problem := machine.Destroy(remove); problem != nil && err == nil {
+			err = fmt.Errorf("the virtual machine could not be removed: %w", problem)
+		}
+	}()
+	if err := r.inside(setup, machine, nil, "user", fmt.Sprint(stepUser), home); err != nil {
+		return err
+	}
+	if err := r.inside(setup, machine, archive, "unpack", work, fmt.Sprint(stepUser)); err != nil {
+		return err
+	}
+	cancelSetup()
+
+	timed, cancelTimed := context.WithTimeoutCause(ctx, limits.Time, stop(Exceeded, "the run took longer than its limit of %s", limits.Time))
+	defer cancelTimed()
+	limited, exceed := context.WithCancelCause(timed)
+	defer exceed(nil)
+	go watchDisk(limited, machine, limits.Disk, exceed)
+
+	return r.steps(limited, machine)
+}
+
+// watchDisk ends the run when the machine's disk grows past its limit.
+func watchDisk(ctx context.Context, machine engine.Machine, limit int64, exceed context.CancelCauseFunc) {
+	ticker := time.NewTicker(diskEvery)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if used, err := machine.Disk(); err == nil && used > limit {
+				exceed(stop(Exceeded, "the run used more than its disk limit of %d MB", limit>>20))
+				return
+			}
+		}
+	}
+}
+
+// inside runs one of the helper's own commands as root.
+func (r *runner) inside(ctx context.Context, machine engine.Machine, in io.Reader, args ...string) error {
+	var problems strings.Builder
+	code, err := machine.Exec(ctx, engine.Command{
+		Args:   append([]string{engine.HelperPath}, args...),
+		Stdin:  in,
+		Stdout: io.Discard,
+		Stderr: &problems,
+	})
+	if err != nil {
+		return cause(ctx, err)
+	}
+	if code != 0 {
+		return fmt.Errorf("the virtual machine could not be prepared: %s", strings.TrimSpace(problems.String()))
+	}
+	return nil
+}
+
+// cause prefers the reason why a context ended over the error that followed.
+func cause(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return context.Cause(ctx)
+	}
+	return err
+}
+
+func some(names []string) string {
+	const most = 5
+	if len(names) <= most {
+		return strings.Join(names, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(names[:most], ", "), len(names)-most)
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}

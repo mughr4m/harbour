@@ -1,0 +1,531 @@
+// SPDX-FileCopyrightText: 2026 Ahmed Mughram
+// SPDX-License-Identifier: GPL-3.0-only
+
+package recipe
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"path"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"go.yaml.in/yaml/v3"
+)
+
+const (
+	maxSize  = 256 << 10
+	maxSteps = 100
+	maxSites = 100
+
+	// A reader needs the first mistakes, not thousands of them.
+	maxProblems = 50
+)
+
+var (
+	recipeKeys = []string{"version", "name", "image", "tools", "limits", "env", "network", "steps"}
+	limitKeys  = []string{"cpus", "memory", "disk", "time"}
+	stepKeys   = []string{"name", "run", "dir", "network", "env", "root", "time"}
+
+	// Reserved keys have a planned meaning. Naming them in an error is more
+	// helpful than calling them unknown, and it keeps them free.
+	reservedKeys = []string{"arch", "background", "cache", "defaults", "groups", "if", "inputs", "keep",
+		"matrix", "needs", "outputs", "reports", "retry", "schedule", "secrets", "services", "shell", "use", "versions"}
+
+	// Each tool has an official image that contains it.
+	toolImages = map[string]string{
+		"go":     "docker.io/library/golang",
+		"node":   "docker.io/library/node",
+		"php":    "docker.io/library/php",
+		"python": "docker.io/library/python",
+		"ruby":   "docker.io/library/ruby",
+		"rust":   "docker.io/library/rust",
+	}
+
+	imagePattern   = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*(:[0-9]{1,5})?(/[a-z0-9]+([._-]+[a-z0-9]+)*)*(:[A-Za-z0-9_][A-Za-z0-9._-]{0,127})?(@sha256:[0-9a-f]{64})?$`)
+	versionPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$`)
+	envPattern     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	hostPattern    = regexp.MustCompile(`^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$`)
+	sizePattern    = regexp.MustCompile(`^([0-9]{1,6}) ?(MB|GB)$`)
+)
+
+type parser struct{ problems Problems }
+
+// Parse reads a recipe and returns its resolved form, or a Problems value that
+// lists every mistake.
+func Parse(data []byte) (*Recipe, error) {
+	p := &parser{}
+	if len(data) > maxSize {
+		p.add(nil, "too-large", fmt.Sprintf("the recipe is larger than %d KB", maxSize>>10), "Move long scripts into files of the project.")
+		return nil, p.problems
+	}
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	var document yaml.Node
+	if err := decoder.Decode(&document); err != nil {
+		if errors.Is(err, io.EOF) {
+			p.add(nil, "empty", "the recipe is empty", "Start with \"version: 1\" and a list of steps.")
+		} else {
+			p.syntax(err)
+		}
+		return nil, p.problems
+	}
+	var second yaml.Node
+	if err := decoder.Decode(&second); !errors.Is(err, io.EOF) {
+		p.add(nil, "several-documents", "the file holds more than one document", "Remove the \"---\" line and what follows it.")
+		return nil, p.problems
+	}
+	if !p.plain(&document) {
+		return nil, p.problems
+	}
+	recipe := p.recipe(document.Content[0])
+	if len(p.problems) > 0 {
+		slices.SortStableFunc(p.problems, func(a, b Problem) int {
+			if a.Line != b.Line {
+				return a.Line - b.Line
+			}
+			return a.Column - b.Column
+		})
+		return nil, p.problems
+	}
+	return recipe, nil
+}
+
+func (p *parser) add(node *yaml.Node, code, message, fix string) {
+	problem := Problem{Code: code, Line: 1, Column: 1, Message: message, Fix: fix}
+	if node != nil {
+		problem.Line, problem.Column = node.Line, node.Column
+	}
+	if len(p.problems) < maxProblems {
+		p.problems = append(p.problems, problem)
+	}
+}
+
+var linePattern = regexp.MustCompile(`^yaml: (?:line (\d+): )?(.*)$`)
+
+func (p *parser) syntax(err error) {
+	message, line := err.Error(), 1
+	if match := linePattern.FindStringSubmatch(message); match != nil {
+		message = match[2]
+		if n, err := strconv.Atoi(match[1]); err == nil {
+			line = n
+		}
+	}
+	p.problems = append(p.problems, Problem{Code: "syntax", Line: line, Column: 1, Message: "this is not valid YAML: " + message})
+}
+
+// plain refuses anchors, aliases and tags. They can make a small file grow
+// without limit and hide what a recipe does.
+func (p *parser) plain(node *yaml.Node) bool {
+	if node.Kind == yaml.AliasNode || node.Anchor != "" {
+		p.add(node, "alias", "anchors and aliases are not allowed", "Write the value out in each place.")
+		return false
+	}
+	if node.Style&yaml.TaggedStyle != 0 {
+		p.add(node, "tag", "YAML tags are not allowed", "Remove the part that starts with \"!\".")
+		return false
+	}
+	for _, child := range node.Content {
+		if !p.plain(child) {
+			return false
+		}
+	}
+	return true
+}
+
+// fields reads a mapping. Unknown, repeated and planned keys are mistakes.
+func (p *parser) fields(node *yaml.Node, what string, allowed []string) map[string]*yaml.Node {
+	found := map[string]*yaml.Node{}
+	if node.Kind != yaml.MappingNode {
+		p.add(node, "wrong-type", what+" must be a list of \"key: value\" lines", "")
+		return found
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		key, value := node.Content[i], node.Content[i+1]
+		name := key.Value
+		switch {
+		case found[name] != nil:
+			p.add(key, "repeated-key", fmt.Sprintf("%q appears twice in %s", name, what), "Keep one of them.")
+		case slices.Contains(allowed, name):
+			found[name] = value
+		case slices.Contains(reservedKeys, name):
+			p.add(key, "planned-key", fmt.Sprintf("%q is planned, but this version of Harbour does not support it yet", name), "Remove it for now.")
+		default:
+			fix := "Allowed here: " + strings.Join(allowed, ", ") + "."
+			if near := closest(name, allowed); near != "" {
+				fix = fmt.Sprintf("Did you mean %q?", near)
+			}
+			p.add(key, "unknown-key", fmt.Sprintf("%q is not a key of %s", name, what), fix)
+		}
+	}
+	return found
+}
+
+func (p *parser) recipe(node *yaml.Node) *Recipe {
+	fields := p.fields(node, "a recipe", recipeKeys)
+	recipe := &Recipe{Version: Version, Limits: DefaultLimits}
+
+	if version := fields["version"]; version == nil {
+		p.add(node, "missing-version", "the recipe has no version", "Add \"version: 1\" as the first line.")
+	} else if version.Value != strconv.Itoa(Version) || version.Kind != yaml.ScalarNode {
+		p.add(version, "unsupported-version", fmt.Sprintf("this version of Harbour reads only recipes with \"version: %d\"", Version), "Update Harbour if the recipe is newer.")
+	}
+	if name := fields["name"]; name != nil {
+		recipe.Name = p.line(name, "the name")
+	}
+	recipe.Image = p.image(node, fields["image"], fields["tools"])
+	if limits := fields["limits"]; limits != nil {
+		p.limits(limits, &recipe.Limits)
+	}
+	env := map[string]string{}
+	if fields["env"] != nil {
+		env = p.env(fields["env"], nil)
+	}
+	var network []Site
+	if fields["network"] != nil {
+		network = p.sites(fields["network"])
+	}
+	recipe.Steps = p.steps(node, fields["steps"], env, network)
+	return recipe
+}
+
+func (p *parser) image(recipe, image, tools *yaml.Node) string {
+	switch {
+	case image == nil && tools == nil:
+		p.add(recipe, "missing-image", "the recipe names no tools and no image", "Add for example \"tools:\" with \"python: \\\"3.13\\\"\", or \"image: docker.io/library/debian:13\".")
+	case image != nil && tools != nil:
+		p.add(tools, "image-and-tools", "use either \"tools\" or \"image\"", "Remove one of them.")
+	case image != nil:
+		value := p.text(image, "the image")
+		if value == "" {
+			return ""
+		}
+		if !imagePattern.MatchString(value) {
+			p.add(image, "wrong-image", fmt.Sprintf("%q is not an image name", value), "Example: docker.io/library/debian:13")
+			return ""
+		}
+		// The image is downloaded outside the virtual machine, so a recipe must
+		// not send this computer to an address on its own network.
+		if first, _, found := strings.Cut(value, "/"); found && isRegistry(first) {
+			if _, err := ParseSite(first); err != nil {
+				p.add(image, "wrong-image", fmt.Sprintf("%q is not a public image source", first), "Use a site name such as ghcr.io.")
+				return ""
+			}
+		}
+		return fullImage(value)
+	default:
+		names := make([]string, 0, len(toolImages))
+		for name := range toolImages {
+			names = append(names, name)
+		}
+		slices.Sort(names)
+		found := p.fields(tools, "the tools", names)
+		if len(found) > 1 {
+			p.add(tools, "several-tools", "this version of Harbour supports one tool in \"tools\"", "Use \"image\" with an image that contains all of them.")
+		}
+		if len(found) == 0 && tools.Kind == yaml.MappingNode && len(tools.Content) == 0 {
+			p.add(tools, "missing-image", "\"tools\" is empty", "Name one of: "+strings.Join(names, ", ")+".")
+		}
+		for name, node := range found {
+			version := p.text(node, "the version of "+name)
+			if version == "" {
+				continue
+			}
+			if !versionPattern.MatchString(version) {
+				p.add(node, "wrong-version", fmt.Sprintf("%q is not a version", version), "Example: \"3.13\"")
+				continue
+			}
+			return toolImages[name] + ":" + version
+		}
+	}
+	return ""
+}
+
+// fullImage adds the parts of an image name that Docker's tools leave out.
+func fullImage(name string) string {
+	first, _, found := strings.Cut(name, "/")
+	if !found {
+		return "docker.io/library/" + name
+	}
+	if !isRegistry(first) {
+		return "docker.io/" + name
+	}
+	return name
+}
+
+// isRegistry tells a site from a folder in the first part of an image name.
+func isRegistry(part string) bool {
+	return strings.ContainsAny(part, ".:") || part == "localhost"
+}
+
+func (p *parser) limits(node *yaml.Node, limits *Limits) {
+	fields := p.fields(node, "the limits", limitKeys)
+	if n := fields["cpus"]; n != nil {
+		value, err := strconv.Atoi(n.Value)
+		if err != nil || value < 1 || value > 256 {
+			p.add(n, "wrong-limit", fmt.Sprintf("%q is not a number of processors", n.Value), "Example: 4")
+		} else {
+			limits.CPUs = value
+		}
+	}
+	if n := fields["memory"]; n != nil {
+		limits.Memory = p.size(n, 128<<20)
+	}
+	if n := fields["disk"]; n != nil {
+		limits.Disk = p.size(n, 256<<20)
+	}
+	if n := fields["time"]; n != nil {
+		limits.Time = p.duration(n)
+	}
+}
+
+func (p *parser) size(node *yaml.Node, least int64) int64 {
+	match := sizePattern.FindStringSubmatch(node.Value)
+	if node.Kind != yaml.ScalarNode || match == nil {
+		p.add(node, "wrong-size", fmt.Sprintf("%q is not a size", node.Value), "Use whole numbers with MB or GB, such as 512MB or 4GB.")
+		return 0
+	}
+	value, _ := strconv.ParseInt(match[1], 10, 64)
+	value <<= 20
+	if match[2] == "GB" {
+		value <<= 10
+	}
+	if value < least {
+		p.add(node, "wrong-size", fmt.Sprintf("%s is too small", node.Value), fmt.Sprintf("Use at least %dMB.", least>>20))
+	}
+	return value
+}
+
+func (p *parser) duration(node *yaml.Node) time.Duration {
+	value, err := time.ParseDuration(node.Value)
+	if node.Kind != yaml.ScalarNode || err != nil || value < time.Second || value > 24*time.Hour {
+		p.add(node, "wrong-time", fmt.Sprintf("%q is not a time between 1s and 24h", node.Value), "Examples: 90s, 20m, 1h30m")
+		return 0
+	}
+	return value
+}
+
+func (p *parser) steps(recipe, node *yaml.Node, env map[string]string, network []Site) []Step {
+	if node == nil {
+		p.add(recipe, "missing-steps", "the recipe has no steps", "Add \"steps:\" with at least one \"- run: command\".")
+		return nil
+	}
+	if node.Kind != yaml.SequenceNode || len(node.Content) == 0 {
+		p.add(node, "missing-steps", "\"steps\" must be a list with at least one step", "Start each step with \"- name: ...\".")
+		return nil
+	}
+	if len(node.Content) > maxSteps {
+		p.add(node, "too-many-steps", fmt.Sprintf("a recipe can have %d steps", maxSteps), "Join some of them.")
+		return nil
+	}
+	steps := make([]Step, 0, len(node.Content))
+	names := map[string]bool{}
+	for i, item := range node.Content {
+		fields := p.fields(item, "a step", stepKeys)
+		step := Step{Name: fmt.Sprintf("Step %d", i+1), Dir: ".", Env: env, Network: network}
+		if n := fields["name"]; n != nil {
+			if name := p.line(n, "the name"); name != "" {
+				step.Name = name
+			}
+		}
+		if names[step.Name] {
+			at := item
+			if fields["name"] != nil {
+				at = fields["name"]
+			}
+			p.add(at, "repeated-name", fmt.Sprintf("two steps are named %q", step.Name), "Give each step its own name.")
+		}
+		names[step.Name] = true
+		if n := fields["run"]; n != nil {
+			step.Run = p.text(n, "\"run\"")
+		} else if item.Kind == yaml.MappingNode {
+			p.add(item, "missing-run", fmt.Sprintf("%q has no command", step.Name), "Add \"run: command\".")
+		}
+		if n := fields["dir"]; n != nil {
+			step.Dir = p.dir(n)
+		}
+		if n := fields["env"]; n != nil {
+			step.Env = p.env(n, env)
+		}
+		if n := fields["network"]; n != nil {
+			step.Network = p.sites(n)
+		}
+		if n := fields["root"]; n != nil {
+			if n.Kind != yaml.ScalarNode || n.Tag != "!!bool" {
+				p.add(n, "wrong-type", "\"root\" must be true or false", "")
+			}
+			step.Root = n.Value == "true"
+		}
+		if n := fields["time"]; n != nil {
+			step.Time = p.duration(n)
+		}
+		steps = append(steps, step)
+	}
+	return steps
+}
+
+func (p *parser) dir(node *yaml.Node) string {
+	value := p.line(node, "the folder")
+	if value == "" {
+		return "."
+	}
+	clean := path.Clean(value)
+	if path.IsAbs(value) || clean == ".." || strings.HasPrefix(clean, "../") || strings.Contains(value, `\`) {
+		p.add(node, "wrong-folder", fmt.Sprintf("%q is not a folder inside the project", value), "Use a path such as packages/web, with forward slashes.")
+		return "."
+	}
+	return clean
+}
+
+func (p *parser) env(node *yaml.Node, base map[string]string) map[string]string {
+	env := make(map[string]string, len(base))
+	for name, value := range base {
+		env[name] = value
+	}
+	if node.Kind != yaml.MappingNode {
+		p.add(node, "wrong-type", "\"env\" must be a list of \"NAME: value\" lines", "")
+		return env
+	}
+	seen := map[string]bool{}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		key, value := node.Content[i], node.Content[i+1]
+		switch {
+		case !envPattern.MatchString(key.Value):
+			p.add(key, "wrong-variable", fmt.Sprintf("%q is not a variable name", key.Value), "Use letters, digits and underscores.")
+			continue
+		case seen[key.Value]:
+			p.add(key, "repeated-key", fmt.Sprintf("%q appears twice in \"env\"", key.Value), "Keep one of them.")
+			continue
+		case value.Kind != yaml.ScalarNode:
+			p.add(value, "wrong-type", fmt.Sprintf("the value of %s must be text", key.Value), "")
+			continue
+		case strings.ContainsRune(value.Value, 0):
+			p.add(value, "wrong-type", fmt.Sprintf("the value of %s contains a zero byte", key.Value), "")
+			continue
+		}
+		seen[key.Value] = true
+		if value.Tag == "!!null" {
+			env[key.Value] = ""
+		} else {
+			env[key.Value] = value.Value
+		}
+	}
+	return env
+}
+
+func (p *parser) sites(node *yaml.Node) []Site {
+	if node.Kind != yaml.SequenceNode {
+		p.add(node, "wrong-type", "\"network\" must be a list of sites", "Example: [pypi.org, files.pythonhosted.org]")
+		return nil
+	}
+	if len(node.Content) > maxSites {
+		p.add(node, "too-many-sites", fmt.Sprintf("a step can name %d sites", maxSites), "")
+		return nil
+	}
+	sites := make([]Site, 0, len(node.Content))
+	for _, item := range node.Content {
+		site, err := ParseSite(item.Value)
+		if item.Kind != yaml.ScalarNode || err != nil {
+			p.add(item, "wrong-site", fmt.Sprintf("%q is not a site", item.Value), "Use a name such as pypi.org, *.example.org or example.org:8443, without https://.")
+			continue
+		}
+		if !slices.Contains(sites, site) {
+			sites = append(sites, site)
+		}
+	}
+	return sites
+}
+
+// ParseSite reads a site such as "pypi.org" or "example.org:8443". Addresses
+// made of numbers are refused, because they hide who is being contacted.
+func ParseSite(text string) (Site, error) {
+	host, portText, hasPort := strings.Cut(strings.ToLower(text), ":")
+	site := Site{Host: host}
+	if hasPort {
+		port, err := strconv.Atoi(portText)
+		if err != nil || port < 1 || port > 65535 {
+			return Site{}, fmt.Errorf("%q has no valid port", text)
+		}
+		site.Port = port
+	}
+	if len(host) > 253 || !hostPattern.MatchString(host) {
+		return Site{}, fmt.Errorf("%q is not a site name", text)
+	}
+	if strings.HasPrefix(host, "*.") && strings.Count(host, ".") < 2 {
+		return Site{}, fmt.Errorf("%q covers too much", text)
+	}
+	return site, nil
+}
+
+// text reads a value that must not be empty.
+func (p *parser) text(node *yaml.Node, what string) string {
+	if node.Kind != yaml.ScalarNode {
+		p.add(node, "wrong-type", what+" must be text", "")
+		return ""
+	}
+	if node.Tag == "!!float" && node.Style == 0 {
+		p.add(node, "unquoted-number", fmt.Sprintf("%s must be in quotes, because YAML reads %s as a number", what, node.Value), fmt.Sprintf("Write \"%s\".", node.Value))
+		return ""
+	}
+	if strings.TrimSpace(node.Value) == "" || node.Tag == "!!null" || strings.ContainsRune(node.Value, 0) {
+		p.add(node, "missing-value", what+" is empty", "")
+		return ""
+	}
+	return node.Value
+}
+
+// line reads a short value that is shown to people.
+func (p *parser) line(node *yaml.Node, what string) string {
+	value := p.text(node, what)
+	if len(value) > 100 || strings.ContainsFunc(value, func(r rune) bool {
+		return r < ' ' || r == 0x7f || r >= 0x80 && r < 0xa0 || r == 0xfffd || isDirection(r)
+	}) {
+		p.add(node, "wrong-name", what+" must be one line of at most 100 bytes without control characters", "")
+		return ""
+	}
+	return value
+}
+
+// isDirection reports characters that reorder the text around them.
+func isDirection(r rune) bool {
+	return r >= 0x202a && r <= 0x202e || r >= 0x2066 && r <= 0x2069 || r == 0x200e || r == 0x200f
+}
+
+// closest returns the allowed name that differs by at most two letters.
+func closest(name string, allowed []string) string {
+	best, distance := "", 3
+	if len(name) > 40 {
+		return ""
+	}
+	for _, candidate := range allowed {
+		if d := difference(name, candidate); d < distance && d < len(candidate) {
+			best, distance = candidate, d
+		}
+	}
+	return best
+}
+
+// difference counts the letters to add, remove or change between two words.
+func difference(a, b string) int {
+	row := make([]int, len(b)+1)
+	for j := range row {
+		row[j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		diagonal := row[0]
+		row[0] = i
+		for j := 1; j <= len(b); j++ {
+			cost := diagonal
+			if a[i-1] != b[j-1] {
+				cost++
+			}
+			diagonal = row[j]
+			row[j] = min(row[j]+1, row[j-1]+1, cost)
+		}
+	}
+	return row[len(b)]
+}

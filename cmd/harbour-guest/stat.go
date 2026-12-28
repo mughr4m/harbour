@@ -1,0 +1,33 @@
+// SPDX-FileCopyrightText: 2026 Ahmed Mughram
+// SPDX-License-Identifier: GPL-3.0-only
+
+package main
+
+import "strings"
+
+// inactive reports whether a line from /proc/<pid>/stat belongs to a finished
+// process or a kernel thread. The process name is in parentheses and may itself
+// contain spaces and parentheses, so the fields are read after the last one.
+func inactive(stat string) bool {
+	end := strings.LastIndexByte(stat, ')')
+	if end < 0 {
+		return false
+	}
+	fields := strings.Fields(stat[end+1:])
+	if len(fields) < 2 {
+		return false
+	}
+	state, parent := fields[0], fields[1]
+	return state == "Z" || state == "X" || parent == "2"
+}
+
+// hasID reports whether a file such as /etc/passwd already names an ID, which
+// is the third field of a line.
+func hasID(text, id string) bool {
+	for line := range strings.Lines(text) {
+		if fields := strings.Split(strings.TrimSpace(line), ":"); len(fields) > 2 && fields[2] == id {
+			return true
+		}
+	}
+	return false
+}

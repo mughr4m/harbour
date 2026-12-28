@@ -1,0 +1,73 @@
+// SPDX-FileCopyrightText: 2026 Ahmed Mughram
+// SPDX-License-Identifier: GPL-3.0-only
+
+// Package engine hides the program that runs virtual machines, so it can be
+// replaced.
+package engine
+
+import (
+	"context"
+	"io"
+	"net"
+	"time"
+)
+
+// Engine starts virtual machines.
+type Engine interface {
+	// Prepare checks that the engine works and starts its service if needed.
+	Prepare(ctx context.Context) error
+	// Capacity returns what this computer has.
+	Capacity(ctx context.Context) (Capacity, error)
+	// Image makes an image available and returns its checksum. It calls
+	// download before it uses the internet.
+	Image(ctx context.Context, name string, download func()) (checksum string, err error)
+	// Start starts a machine without a network card.
+	Start(ctx context.Context, spec Spec) (Machine, error)
+	// Clean removes machines whose Harbour process no longer exists.
+	Clean(ctx context.Context) (removed int, err error)
+}
+
+// Capacity is the size of the computer.
+type Capacity struct {
+	CPUs   int
+	Memory int64
+}
+
+// Spec describes a machine.
+type Spec struct {
+	ID     string
+	Image  string
+	CPUs   int
+	Memory int64
+	Time   time.Duration // The machine ends itself after this time.
+	Helper string        // Folder with the helper program.
+}
+
+// Machine is one running virtual machine.
+type Machine interface {
+	// Exec runs a command and returns its exit code. An error means that the
+	// command's result is unknown.
+	Exec(ctx context.Context, command Command) (code int, err error)
+	// Dial connects to the relay inside the machine.
+	Dial(ctx context.Context) (net.Conn, error)
+	// Disk returns the bytes that the machine's disk uses on this computer.
+	Disk() (int64, error)
+	// Destroy removes the machine and its disk.
+	Destroy(ctx context.Context) error
+}
+
+// Command is a program to run in a machine.
+type Command struct {
+	Args   []string
+	User   int
+	Env    map[string]string
+	Stdin  io.Reader
+	Stdout io.Writer
+	Stderr io.Writer
+}
+
+// Places inside a machine.
+const (
+	HelperPath = "/harbour/harbour-guest"
+	RelayPath  = "/run/harbour.sock"
+)
