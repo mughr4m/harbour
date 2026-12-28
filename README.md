@@ -17,11 +17,11 @@ CI/CD tools test code whenever it changes and publish the versions that pass. Mo
 - Every run has limits on CPU, memory, disk, log size and time.
 - Several projects can run in parallel within a total limit that you set. Other work waits in a queue.
 - AI agents will have their own identities and permissions. Your rules decide what an agent may approve and what needs a person.
-- Test runs never ask for approval, because they run without keys and with the network closed. A site that is not on a project's list stays blocked until you approve the list after the run. Deployments and changes to safety rules need Touch ID or your password. Harbour also pauses a run that looks suspicious.
+- Test runs never ask for approval, because they run without keys and with the network closed. A site outside a project's list stays blocked until you approve it after the run: a click for a well-known package source, Touch ID or your password for any other site. A run that wants more than your limits waits for one click. Deployments and changes to safety rules need Touch ID or your password. Harbour also pauses a run that shows signs of an attack, such as an attempt to reach your local network.
 - Everything can be done from the terminal. A local dashboard will show live runs, logs and statistics, and let you cancel, rerun and approve.
 - Harbour will contain no telemetry and will not need an account.
 
-Harbour is meant for one owner, their AI agents and their own repositories. Support for a small team may follow later. macOS on Apple silicon comes first, followed by Linux and Windows. Harbour will not host the projects it deploys.
+Harbour is meant for one owner, their AI agents and their own repositories. Support for a small team may follow later. macOS on Apple silicon comes first, followed by Windows and Linux. Harbour will not host the projects it deploys.
 
 Harbour will import GitHub Actions files as a draft recipe. It will not run them directly.
 
@@ -39,7 +39,7 @@ Each stage is a [milestone](https://github.com/mughr4m/harbour/milestones), and 
 | [6. Agents and approvals](https://github.com/mughr4m/harbour/milestone/6) | Add agent permissions, approval rules and signed records |
 | [7. GitHub and deployment](https://github.com/mughr4m/harbour/milestone/7) | Post results to GitHub and deploy approved builds |
 | [8. Dashboard](https://github.com/mughr4m/harbour/milestone/8) | Follow and control runs in the browser |
-| [9. Linux and Windows](https://github.com/mughr4m/harbour/milestone/9) | Support both as host systems |
+| [9. Windows and Linux](https://github.com/mughr4m/harbour/milestone/9) | Support both as host systems |
 | [10. Several computers](https://github.com/mughr4m/harbour/milestone/10) | Share the queue with a second trusted computer |
 
 Ideas without a planned stage are in [Later](https://github.com/mughr4m/harbour/milestone/11).
