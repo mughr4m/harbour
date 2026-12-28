@@ -268,3 +268,43 @@ func TestHostHeaderCannotDiffer(t *testing.T) {
 		t.Errorf("the site saw %q, want %q", got, want)
 	}
 }
+
+func TestRace(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	good := listener.Addr().(*net.TCPAddr).AddrPort()
+	silent := netip.MustParseAddrPort("192.0.2.1:9") // Reserved for documentation, so it never answers.
+	closed := netip.MustParseAddrPort("127.0.0.1:1")
+
+	started := time.Now()
+	conn, err := race(t.Context(), []netip.AddrPort{silent, closed, good})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	if took := time.Since(started); took > 2*time.Second {
+		t.Errorf("an address that does not answer delayed the connection by %s", took)
+	}
+	if _, err := race(t.Context(), []netip.AddrPort{closed, closed}); err == nil {
+		t.Error("a connection to a closed port worked")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := race(ctx, []netip.AddrPort{silent}); err == nil {
+		t.Error("a silent address answered")
+	}
+}
+
+func TestAlternate(t *testing.T) {
+	var in []netip.AddrPort
+	for _, text := range []string{"[2606:4700::1]:1", "[2606:4700::2]:1", "[2606:4700::3]:1", "1.1.1.1:1", "1.1.1.2:1"} {
+		in = append(in, netip.MustParseAddrPort(text))
+	}
+	got := fmt.Sprint(alternate(in))
+	if want := "[[2606:4700::1]:1 1.1.1.1:1 [2606:4700::2]:1 1.1.1.2:1 [2606:4700::3]:1]"; got != want {
+		t.Errorf("got %s", got)
+	}
+}
