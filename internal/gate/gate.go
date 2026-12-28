@@ -30,6 +30,8 @@ const (
 	maxHeader      = 64 << 10
 	maxBlocked     = 100 // different blocked sites that are remembered
 	dialTimeout    = 15 * time.Second
+	attemptDelay   = 250 * time.Millisecond
+	maxAttempts    = 8 // addresses of one site
 	headerTimeout  = 30 * time.Second
 	idleTimeout    = 5 * time.Minute
 	halfCloseDelay = 30 * time.Second
@@ -221,24 +223,93 @@ func (g *Gate) connect(ctx context.Context, host string, port int) (net.Conn, er
 	if err != nil {
 		return nil, err
 	}
-	refused := false
-	err = errors.New("the name has no address")
+	var allowed []netip.AddrPort
 	for _, address := range addresses {
-		if !g.public(address) {
-			refused = true
-			continue
-		}
-		var dialer net.Dialer
-		var conn net.Conn
-		conn, err = dialer.DialContext(ctx, "tcp", netip.AddrPortFrom(address.Unmap(), uint16(port)).String())
-		if err == nil {
-			return conn, nil
+		if g.public(address) {
+			allowed = append(allowed, netip.AddrPortFrom(address.Unmap(), uint16(port)))
 		}
 	}
-	if refused {
-		return nil, errPrivate
+	if len(allowed) == 0 {
+		if len(addresses) > 0 {
+			return nil, errPrivate
+		}
+		return nil, errors.New("the name has no address")
 	}
-	return nil, err
+	return race(ctx, alternate(allowed))
+}
+
+// alternate mixes the two address families, so that one that does not work here
+// cannot delay a connection for long.
+func alternate(addresses []netip.AddrPort) []netip.AddrPort {
+	var same, other []netip.AddrPort
+	for _, address := range addresses {
+		if address.Addr().Is4() == addresses[0].Addr().Is4() {
+			same = append(same, address)
+		} else {
+			other = append(other, address)
+		}
+	}
+	mixed := make([]netip.AddrPort, 0, len(addresses))
+	for i := range max(len(same), len(other)) {
+		if i < len(same) {
+			mixed = append(mixed, same[i])
+		}
+		if i < len(other) {
+			mixed = append(mixed, other[i])
+		}
+	}
+	return mixed[:min(len(mixed), maxAttempts)]
+}
+
+// race tries the next address when one has not answered after a short time, as
+// RFC 8305 recommends. The first connection wins. Without this, one lost packet
+// delays a connection by seconds.
+func race(ctx context.Context, addresses []netip.AddrPort) (net.Conn, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	type attempt struct {
+		conn net.Conn
+		err  error
+	}
+	results := make(chan attempt, len(addresses))
+	started, ended := 0, 0
+	start := func() {
+		address := addresses[started].String()
+		started++
+		go func() {
+			var dialer net.Dialer
+			conn, err := dialer.DialContext(ctx, "tcp", address)
+			results <- attempt{conn, err}
+		}()
+	}
+	start()
+	next := time.NewTicker(attemptDelay)
+	defer next.Stop()
+	for {
+		select {
+		case <-next.C:
+			if started < len(addresses) {
+				start()
+			}
+		case result := <-results:
+			ended++
+			if result.err == nil {
+				go func(waiting int) {
+					for range waiting {
+						if late := <-results; late.conn != nil {
+							late.conn.Close()
+						}
+					}
+				}(started - ended)
+				return result.conn, nil
+			}
+			if started < len(addresses) {
+				start()
+			} else if ended == started {
+				return nil, result.err
+			}
+		}
+	}
 }
 
 // forward sends one plain web request. It builds the request again, so nothing
