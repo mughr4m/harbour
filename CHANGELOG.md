@@ -9,4 +9,8 @@ This file lists the changes that users will notice. The format follows [Keep a C
 - License, project documents and repository checks
 - Public roadmap with a milestone for each stage and an issue for each planned feature
 
+### Changed
+
+- Planned design: test runs need no approval, and the first release also covers parallel steps, several versions, shared recipe parts and schedules
+
 [Unreleased]: https://github.com/mughr4m/harbour/commits/main
