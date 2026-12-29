@@ -22,11 +22,10 @@ import (
 
 // Options say what the panel shows.
 type Options struct {
-	Data    string // Harbour's own folder.
-	Folder  string // A project that the menu offers to run. Empty for none.
-	Version string
-	Launch  func(folder string) (*Launched, error)
-	First   *Launched // A run that was just started. Empty to look around.
+	Data   string // Harbour's own folder.
+	Folder string // A project that the menu offers to run. Empty for none.
+	Launch func(folder string) (*Launched, error)
+	First  *Launched // A run that was just started. Empty to look around.
 }
 
 // Launched is a run in a process of its own.
@@ -52,20 +51,20 @@ func Open(o Options) (*run.Overview, error) {
 	return end.(*model).first(), nil
 }
 
-type pane int
+// level is how deep the user has gone. Every level has one list or text, which
+// the up and down keys move, and one menu, which the left and right keys move.
+type level int
 
 const (
-	paneRuns pane = iota
-	paneSteps
-	paneText
-	panes
+	levelRuns level = iota // The projects with their newest runs.
+	levelRun               // The steps of one run.
+	levelText              // One text over the whole window.
 )
 
 type view int
 
 const (
-	viewBest view = iota // The failed tests of the chosen step, or else its output.
-	viewOutput
+	viewOutput view = iota
 	viewTests
 	viewFiles
 )
@@ -74,17 +73,18 @@ type model struct {
 	Options
 	watcher *run.Watcher
 	runs    []*run.Overview
-	chosen  string // The number of the run on screen.
-	log     *log
+	home    []*run.Overview // The runs on the first level.
+	chosen  string          // The number of the chosen run.
+	logs    map[string]*log // The runs that go on, and the one that is open.
 	failure error
 
-	pane   pane
-	view   view
-	action string // The chosen entry of the menu.
+	level  level
+	view   view   // What the last level shows.
+	action string // The chosen entry of the menu. Empty for the first.
 	step   int    // The chosen step, or follow.
 	scroll int    // Lines from the end of the output, or from the top of a list.
-	inMenu bool   // The last key moved in the menu, so its entry is explained.
-	help   bool
+	most   int    // The limit of scroll in the last drawing.
+	page   int    // The lines of the text that fit on the screen.
 	ask    *question
 	note   string
 	ending string // The run that was asked to stop.
@@ -92,9 +92,12 @@ type model struct {
 	touched bool      // The user pressed a key, so the panel stays open.
 	closes  time.Time // When it closes by itself.
 
-	now           time.Time
-	disk          disk
-	few           bool // The terminal has only sixteen colors.
+	now          time.Time
+	free         int64 // Bytes on the disk that holds Harbour's folder.
+	text, ground *rgb  // The colors of the terminal, if it tells them.
+	few          bool  // The terminal has only sixteen colors.
+	theme        theme
+
 	width, height int
 }
 
@@ -107,16 +110,12 @@ type question struct {
 	chosen     int
 }
 
-// disk is the one that holds Harbour's folder.
-type disk struct{ free, size int64 }
-
-func diskOf(folder string) disk {
+func freeDisk(folder string) int64 {
 	var stat syscall.Statfs_t
 	if syscall.Statfs(folder, &stat) != nil {
-		return disk{}
+		return 0
 	}
-	block := int64(stat.Bsize)
-	return disk{int64(stat.Bavail) * block, int64(stat.Blocks) * block}
+	return int64(stat.Bavail) * int64(stat.Bsize)
 }
 
 type action struct {
@@ -128,7 +127,7 @@ type (
 	frameMsg time.Time
 	listMsg  struct {
 		runs []*run.Overview
-		disk disk
+		free int64
 		err  error
 	}
 	logMsg struct {
@@ -146,22 +145,22 @@ type (
 )
 
 func newModel(o Options) *model {
-	m := &model{Options: o, watcher: run.NewWatcher(o.Data), step: follow, now: time.Now()}
+	m := &model{Options: o, watcher: run.NewWatcher(o.Data), logs: map[string]*log{}, step: follow, now: time.Now(), theme: simple}
 	if o.First != nil {
-		m.chosen, m.pane = o.First.ID, paneSteps
+		m.chosen, m.level = o.First.ID, levelRun
 	}
 	return m
 }
 
 func (m *model) Init() tea.Cmd {
-	commands := []tea.Cmd{m.list(0), m.frame()}
+	commands := []tea.Cmd{m.list(0), m.frame(), tea.RequestForegroundColor, tea.RequestBackgroundColor}
 	if m.First != nil {
 		commands = append(commands, gone(m.First))
 	}
 	return tea.Batch(commands...)
 }
 
-// frame draws often only while something moves.
+// frame reads often only while something can be read.
 func (m *model) frame() tea.Cmd {
 	after := listTime
 	if slices.ContainsFunc(m.runs, func(o *run.Overview) bool { return o.State == run.Running }) {
@@ -173,7 +172,7 @@ func (m *model) frame() tea.Cmd {
 func (m *model) list(after time.Duration) tea.Cmd {
 	return tea.Tick(after, func(time.Time) tea.Msg {
 		runs, err := m.watcher.Runs()
-		return listMsg{runs, diskOf(m.Data), err}
+		return listMsg{runs, freeDisk(m.Data), err}
 	})
 }
 
@@ -190,6 +189,19 @@ func (m *model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = message.Width, message.Height
 	case tea.ColorProfileMsg:
 		m.few = message.String() == "ANSI"
+		m.color()
+	case tea.ForegroundColorMsg:
+		if message.Color != nil {
+			text := rgbOf(message.Color)
+			m.text = &text
+			m.color()
+		}
+	case tea.BackgroundColorMsg:
+		if message.Color != nil {
+			ground := rgbOf(message.Color)
+			m.ground = &ground
+			m.color()
+		}
 	case frameMsg:
 		m.now = time.Time(message)
 		if !m.closes.IsZero() && !m.touched && m.now.After(m.closes) {
@@ -197,10 +209,8 @@ func (m *model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.Batch(m.frame(), m.read())
 	case listMsg:
-		m.runs, m.disk, m.failure = message.runs, message.disk, message.err
-		if m.current() == nil && len(m.runs) > 0 && m.First == nil {
-			m.choose(m.runs[0].ID)
-		}
+		m.runs, m.home, m.free, m.failure = message.runs, newest(message.runs), message.free, message.err
+		m.settle()
 		if o := m.find(m.ending); o != nil && o.State != run.Running {
 			m.ending, m.note = "", ""
 		}
@@ -209,19 +219,24 @@ func (m *model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.list(listTime)
 	case logMsg:
-		message.log.reading = false
-		if message.log == m.log {
-			m.log.add(message.events)
-			if message.err != nil {
-				m.note = clean(message.err.Error())
-			}
-			if message.err != nil || message.last && len(message.events) == 0 {
-				m.log.close()
-			} else if len(message.events) > 0 {
-				return m, m.read() // There can be more.
-			}
+		l := message.log
+		l.reading, l.known = false, true
+		if m.level == levelText && m.view == viewOutput && m.scroll > 0 && l == m.log() {
+			// The text on screen stays where it is when more is printed.
+			r := l.rows[m.shown(l)]
+			before := len(r.lines) + r.missed
+			l.add(message.events)
+			m.scroll += len(r.lines) + r.missed - before
 		} else {
-			message.log.close()
+			l.add(message.events)
+		}
+		if message.err != nil && l.id == m.chosen {
+			m.note = clean(message.err.Error())
+		}
+		if message.err != nil || message.last && len(message.events) == 0 || m.logs[l.id] != l {
+			l.close()
+		} else if len(message.events) > 0 {
+			return m, m.read() // There can be more.
 		}
 	case goneMsg:
 		// A run that ends before it has a folder explains itself in the terminal.
@@ -238,7 +253,8 @@ func (m *model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.choose(message.run.ID)
-		m.pane, m.note = paneSteps, ""
+		m.enter(levelRun)
+		m.note = ""
 		return m, gone(message.run)
 	case noteMsg:
 		m.note = clean(string(message))
@@ -273,25 +289,78 @@ func (m *model) first() *run.Overview {
 	return m.find(m.First.ID)
 }
 
+// newest has each project once, with its newest run, and every run that goes on.
+func newest(runs []*run.Overview) []*run.Overview {
+	var home []*run.Overview
+	seen := map[string]bool{}
+	for _, o := range runs {
+		if o.State == run.Running || !seen[o.Project] {
+			home = append(home, o)
+		}
+		seen[o.Project] = true
+	}
+	return home
+}
+
+// settle keeps the choice on the first level on something that is there. The
+// newest run of the same project takes the place of an older one.
+func (m *model) settle() {
+	if m.level != levelRuns || len(m.home) == 0 || slices.Contains(m.home, m.current()) {
+		return
+	}
+	at := 0
+	if old := m.current(); old != nil {
+		at = max(slices.IndexFunc(m.home, func(o *run.Overview) bool { return o.Project == old.Project }), 0)
+	}
+	m.choose(m.home[at].ID)
+}
+
 func (m *model) choose(id string) {
 	if id != m.chosen {
-		m.chosen, m.view, m.step, m.scroll = id, viewBest, follow, 0
+		m.chosen, m.step, m.scroll, m.action = id, follow, 0, ""
 	}
 }
 
-// read continues with the log of the chosen run.
+// enter goes to another level.
+func (m *model) enter(to level) {
+	m.level, m.scroll, m.action = to, 0, ""
+	m.settle()
+}
+
+func (m *model) color() {
+	m.theme = simple
+	if m.text != nil && m.ground != nil && !m.few {
+		m.theme = newTheme(*m.text, *m.ground)
+	}
+}
+
+// read continues with the logs of the runs that go on, and of the open one.
 func (m *model) read() tea.Cmd {
-	o := m.current()
-	if o == nil {
-		return nil
-	}
-	if m.log == nil || m.log.id != o.ID {
-		if m.log != nil && !m.log.reading {
-			m.log.close()
+	var commands []tea.Cmd
+	wanted := map[string]bool{}
+	for _, o := range m.runs {
+		if o.State == run.Running || o.ID == m.chosen && m.level != levelRuns {
+			wanted[o.ID] = true
+			commands = append(commands, m.readLog(o))
 		}
-		m.log = newLog(o)
 	}
-	l := m.log
+	for id, l := range m.logs {
+		if !wanted[id] {
+			if !l.reading {
+				l.close()
+			}
+			delete(m.logs, id)
+		}
+	}
+	return tea.Batch(commands...)
+}
+
+func (m *model) readLog(o *run.Overview) tea.Cmd {
+	l := m.logs[o.ID]
+	if l == nil {
+		l = newLog(o)
+		m.logs[o.ID] = l
+	}
 	if l.reading || l.closed {
 		return nil
 	}
@@ -313,49 +382,43 @@ func (m *model) read() tea.Cmd {
 	}
 }
 
+// log is empty until the log of the chosen run is read.
+func (m *model) log() *log { return m.logs[m.chosen] }
+
 func (m *model) key(key string) tea.Cmd {
-	if m.help {
-		m.help = false
-		if key != "ctrl+c" {
-			return nil
-		}
-	}
 	if m.ask != nil {
 		return m.answer(key)
 	}
-	m.inMenu = key == "left" || key == "right" || key == "h" || key == "l"
 	switch key {
-	case "?", "f1":
-		m.help = true
 	case "up", "k":
 		m.move(-1)
 	case "down", "j":
 		m.move(1)
 	case "pgup":
-		m.move(-max(1, m.height/2))
-	case "pgdown":
-		m.move(max(1, m.height/2))
+		m.move(-m.leap())
+	case "pgdown", "space":
+		m.move(m.leap())
 	case "home", "g":
 		m.move(-1 << 30)
 	case "end", "G":
 		m.move(1 << 30)
-	case "tab":
-		m.pane = (m.pane + 1) % panes
-	case "shift+tab":
-		m.pane = (m.pane + panes - 1) % panes
-	case "left", "h":
+	case "left", "h", "shift+tab":
 		m.turn(-1)
-	case "right", "l":
+	case "right", "l", "tab":
 		m.turn(1)
-	case "enter", "space":
-		actions := m.actions()
-		return actions[m.at(actions)].do()
-	case "q", "esc", "ctrl+c", "f10":
+	case "enter":
+		if actions := m.actions(); len(actions) > 0 {
+			return actions[m.at(actions)].do()
+		}
+	case "esc", "backspace":
+		m.back()
+	case "q":
+		return tea.Quit
+	case "ctrl+c":
 		return m.leave()
 	default:
 		for _, action := range m.actions() {
 			if strings.EqualFold(action.label[:1], key) {
-				m.action = action.id
 				return action.do()
 			}
 		}
@@ -363,47 +426,49 @@ func (m *model) key(key string) tea.Cmd {
 	return nil
 }
 
-// move goes up or down in the chosen pane.
+func (m *model) leap() int {
+	if m.level == levelText {
+		return max(m.page-1, 1)
+	}
+	return 5
+}
+
+// move goes up or down. It also puts the menu back on its first entry, which
+// only shows something, so that Enter never does what is out of sight.
 func (m *model) move(by int) {
-	switch m.pane {
-	case paneRuns:
-		if len(m.runs) == 0 {
-			return
+	m.action = ""
+	switch m.level {
+	case levelRuns:
+		if at := slices.Index(m.home, m.current()); at >= 0 {
+			m.choose(m.home[min(max(at+by, 0), len(m.home)-1)].ID)
 		}
-		at := slices.IndexFunc(m.runs, func(o *run.Overview) bool { return o.ID == m.chosen })
-		m.choose(m.runs[min(max(at+by, 0), len(m.runs)-1)].ID)
-	case paneSteps:
-		if m.log == nil {
-			return
+	case levelRun:
+		if l := m.log(); l != nil {
+			m.step = min(max(m.shown(l)+by, 0), len(l.rows)-1)
+			if m.step == l.latest() {
+				m.step = follow
+			}
 		}
-		m.step = min(max(m.shown()+by, 0), len(m.log.rows)-1)
-		if m.step == m.log.latest() {
-			m.step = follow
-		}
-		m.view, m.scroll = viewBest, 0
-	case paneText:
-		if m.seen() == viewOutput {
+	case levelText:
+		if m.view == viewOutput {
 			by = -by // The output is read from its end.
 		}
-		m.scroll = max(m.scroll+by, 0) // The drawing knows the other limit.
+		m.scroll = min(max(m.scroll+by, 0), m.most)
 	}
 }
 
-// shown is the step whose output is on screen.
-func (m *model) shown() int {
+// shown is the chosen step.
+func (m *model) shown(l *log) int {
 	if m.step == follow {
-		return m.log.latest()
+		return l.latest()
 	}
 	return m.step
 }
 
-// seen is the view that is on screen.
-func (m *model) seen() view {
-	if m.view != viewBest {
-		return m.view
-	}
-	if m.log != nil && m.log.id == m.chosen {
-		if tests := m.log.rows[m.shown()].tests; tests != nil && tests.Failed > 0 {
+// best is what a viewer wants to see of the chosen step first.
+func (m *model) best() view {
+	if l := m.log(); l != nil {
+		if tests := l.rows[m.shown(l)].tests; tests != nil && tests.Failed > 0 {
 			return viewTests
 		}
 	}
@@ -412,51 +477,104 @@ func (m *model) seen() view {
 
 // turn goes left or right in the menu.
 func (m *model) turn(by int) {
-	actions := m.actions()
-	m.action = actions[min(max(m.at(actions)+by, 0), len(actions)-1)].id
+	if actions := m.actions(); len(actions) > 0 {
+		m.action = actions[min(max(m.at(actions)+by, 0), len(actions)-1)].id
+	}
 }
 
 func (m *model) at(actions []action) int {
 	// An entry can disappear, for example when a run ends. The first one only
-	// changes the view, so a key pressed at that moment does no harm.
+	// shows something, so a key pressed at that moment does no harm.
 	return max(slices.IndexFunc(actions, func(a action) bool { return a.id == m.action }), 0)
 }
 
-// actions are the entries of the menu for the chosen run. Every label starts
-// with a different letter, which is also its key.
-func (m *model) actions() []action {
-	o := m.current()
-	actions := []action{{"output", "Output", m.look(viewOutput)}}
-	if o != nil {
-		if tests := m.tests(); tests != nil {
-			label := "Tests"
-			if tests.Failed > 0 {
-				label = fmt.Sprintf("Tests (%d failed)", tests.Failed)
-			}
-			actions = append(actions, action{"tests", label, m.look(viewTests)})
-		}
-		if o.Result != nil && len(o.Result.Files) > 0 {
-			actions = append(actions,
-				action{"files", fmt.Sprintf("Files (%d)", len(o.Result.Files)), m.look(viewFiles)},
-				action{"copy", "Copy files", func() tea.Cmd { return export(o.Result) }})
-		}
-		if o.State == run.Running {
-			actions = append(actions, action{"stop", "Stop", func() tea.Cmd { return m.confirm(o) }})
-		} else if o.Project != "" {
-			actions = append(actions, action{"again", "Run again", func() tea.Cmd { return m.launch(o.Project) }})
-		}
+func (m *model) back() tea.Cmd {
+	if m.level > levelRuns {
+		m.enter(m.level - 1)
 	}
-	if m.Folder != "" && (o == nil || o.Project != m.Folder) {
-		actions = append(actions, action{"new", "New run of " + clean(filepath.Base(m.Folder)), func() tea.Cmd { return m.launch(m.Folder) }})
-	}
-	return append(actions, action{"quit", "Quit", m.leave})
+	return nil
 }
 
-func (m *model) look(at view) func() tea.Cmd {
+func (m *model) open(at view) func() tea.Cmd {
 	return func() tea.Cmd {
-		m.view, m.scroll, m.pane = at, 0, paneText
+		m.enter(levelText)
+		m.view = at
 		return nil
 	}
+}
+
+// actions are the entries of the menu. Every label of one level starts with a
+// different letter, which is also its key.
+func (m *model) actions() []action {
+	o := m.current()
+	var actions []action
+	add := func(id, label string, do func() tea.Cmd) { actions = append(actions, action{id, label, do}) }
+	if m.level == levelText {
+		add("back", "Back", m.back)
+	}
+	if o != nil && m.level == levelRuns {
+		add("open", "Open", func() tea.Cmd { m.enter(levelRun); return nil })
+	}
+	if o != nil && m.level != levelRuns {
+		texts := []view{viewOutput}
+		if tests := m.tests(); tests != nil && tests.Failed > 0 {
+			texts = append(texts, viewTests)
+			if m.level == levelRun && m.best() == viewTests {
+				slices.Reverse(texts)
+			}
+		}
+		if o.Result != nil && len(o.Result.Files) > 0 {
+			texts = append(texts, viewFiles)
+		}
+		for _, text := range texts {
+			switch {
+			case m.level == levelText && text == m.view:
+			case text == viewOutput:
+				add("output", "Output", m.open(text))
+			case text == viewTests:
+				add("tests", "Tests", m.open(text))
+			case text == viewFiles:
+				add("files", "Files", m.open(text))
+			}
+		}
+		if m.level == levelText && m.view == viewFiles && o.Result != nil {
+			add("copy", "Copy to Downloads", func() tea.Cmd { return export(o.Result) })
+		}
+	}
+	if o != nil && m.level != levelText {
+		if o.State == run.Running {
+			add("stop", "Stop", func() tea.Cmd { return m.confirm(o) })
+		} else if o.Project != "" {
+			add("again", "Run again", func() tea.Cmd { return m.launch(o.Project) })
+		}
+	}
+	switch m.level {
+	case levelRuns:
+		if m.Folder != "" && (o == nil || o.Project != m.Folder) {
+			add("new", "New run of "+clean(filepath.Base(m.Folder)), func() tea.Cmd { return m.launch(m.Folder) })
+		}
+		add("quit", "Quit", func() tea.Cmd { return tea.Quit })
+	case levelRun:
+		if older := m.beside(1); older != nil {
+			add("earlier", "Earlier run", func() tea.Cmd { m.choose(older.ID); return nil })
+		}
+		if newer := m.beside(-1); newer != nil {
+			add("newer", "Newer run", func() tea.Cmd { m.choose(newer.ID); return nil })
+		}
+		add("back", "Back", m.back)
+	}
+	return actions
+}
+
+// beside is the next older or newer run of the same project.
+func (m *model) beside(by int) *run.Overview {
+	o := m.current()
+	for at := slices.Index(m.runs, o) + by; o != nil && at >= 0 && at < len(m.runs); at += by {
+		if m.runs[at].Project == o.Project {
+			return m.runs[at]
+		}
+	}
+	return nil
 }
 
 func (m *model) launch(folder string) tea.Cmd {
@@ -478,21 +596,21 @@ func (m *model) stop(o *run.Overview) tea.Cmd {
 }
 
 func (m *model) confirm(o *run.Overview) tea.Cmd {
-	m.ask = &question{text: "Stop this run?", more: "Its virtual machine is removed. The log stays.", answers: []action{
+	m.ask = &question{text: "Stop " + clean(o.Name) + "?", more: "Its virtual machine is removed, and the log stays.", answers: []action{
 		{"no", "No", func() tea.Cmd { return nil }},
 		{"yes", "Yes, stop it", func() tea.Cmd { return m.stop(o) }},
 	}}
 	return nil
 }
 
-// leave closes the panel. It asks first when the run that it was opened for is
-// not finished.
+// leave is for Ctrl+C, which usually ends what a command started. So it asks
+// while the run that the panel was opened for goes on.
 func (m *model) leave() tea.Cmd {
 	o := m.first()
 	if m.First == nil || o != nil && o.State != run.Running {
 		return tea.Quit
 	}
-	m.ask = &question{text: "Not finished yet.", more: "The run can go on without this panel.", answers: []action{
+	m.ask = &question{text: "The run is not finished.", more: "It can go on without this panel.", answers: []action{
 		{"watch", "Keep watching", func() tea.Cmd { return nil }},
 		{"close", "Close and let it run", func() tea.Cmd { return tea.Quit }},
 	}}
@@ -532,10 +650,10 @@ func (m *model) tests() *run.Tests {
 	if o := m.current(); o != nil && o.Result != nil {
 		return o.Result.Tests
 	}
-	if m.log == nil || m.log.id != m.chosen {
-		return nil
+	if l := m.log(); l != nil {
+		return l.tests
 	}
-	return m.log.tests
+	return nil
 }
 
 func export(result *run.Result) tea.Cmd {

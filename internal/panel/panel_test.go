@@ -73,12 +73,26 @@ func save(t *testing.T, data string, number int, name string, events []run.Event
 func refresh(t *testing.T, m *model) {
 	t.Helper()
 	runs, err := m.watcher.Runs()
-	m.Update(listMsg{runs, diskOf(m.Data), err})
+	m.Update(listMsg{runs, freeDisk(m.Data), err})
 	for range 5 {
 		m.now = time.Now()
-		if command := m.read(); command != nil {
-			m.Update(command())
+		perform(m, m.read())
+	}
+}
+
+// perform does what a command asks for, once.
+func perform(m *model, command tea.Cmd) {
+	if command == nil {
+		return
+	}
+	switch message := command().(type) {
+	case tea.BatchMsg:
+		for _, command := range message {
+			perform(m, command)
 		}
+	case nil:
+	default:
+		m.Update(message)
 	}
 }
 
@@ -144,31 +158,34 @@ func TestDrawingFitsTheWindow(t *testing.T) {
 }
 
 func drawAll(t *testing.T, m *model, id string) {
+	m.level = levelRun // The first level would choose a run that is there.
 	m.choose(id)
 	refresh(t, m)
-	for _, size := range [][2]int{{50, 14}, {60, 20}, {75, 24}, {76, 24}, {80, 24}, {120, 40}, {250, 70}} {
+	sure := &question{text: "Sure?", more: "Nothing is lost.", answers: []action{{"a", "Answer one", nil}, {"b", "Better not", nil}, {"c", "Close and let it run", nil}}, chosen: 1}
+	for _, size := range [][2]int{{40, 10}, {50, 14}, {60, 20}, {75, 24}, {76, 24}, {80, 24}, {109, 30}, {110, 30}, {250, 70}} {
 		m.width, m.height = size[0], size[1]
-		for m.pane = range panes {
-			for _, m.view = range []view{viewBest, viewOutput, viewTests, viewFiles} {
-				for _, m.scroll = range []int{0, 3, 100000} {
-					for i, ask := range []*question{nil, nil, {text: "Sure?", more: "Nothing is lost.", answers: []action{{"a", "Answer one", nil}, {"b", "Better not", nil}, {"c", "Close and let it run", nil}}, chosen: 1}} {
-						m.ask, m.help = ask, i == 1
-						text := m.draw()
-						lines := strings.Split(text, "\n")
-						if len(lines) != m.height {
-							t.Fatalf("%v pane %d view %d ask %d: %d lines", size, m.pane, m.view, i, len(lines))
-						}
-						for n, line := range lines {
-							if width := ansi.StringWidth(line); width != m.width {
-								t.Fatalf("%v pane %d view %d: line %d has width %d: %q", size, m.pane, m.view, n, width, line)
+		for _, m.few = range []bool{true, false} {
+			text, ground := rgb(0xd6d8dc), rgb(0x16181c)
+			m.text, m.ground = &text, &ground
+			m.color()
+			for _, m.level = range []level{levelRuns, levelRun, levelText} {
+				for _, m.view = range []view{viewOutput, viewTests, viewFiles} {
+					for _, m.scroll = range []int{0, 3, 100000} {
+						for _, m.ask = range []*question{nil, sure} {
+							text := m.draw()
+							lines := strings.Split(text, "\n")
+							if len(lines) != m.height {
+								t.Fatalf("%v level %d view %d: %d lines", size, m.level, m.view, len(lines))
 							}
-						}
-						rest := colors.ReplaceAllString(text, "")
-						if strings.ContainsAny(rest, "\x1b\a\r\t\u202e") {
-							t.Fatalf("a control code is on the screen: %q", rest)
-						}
-						if strings.Contains(rest, "╳") {
-							t.Fatalf("%v pane %d ask %d: two lines meet without a sign:\n%s", size, m.pane, i, rest)
+							for n, line := range lines {
+								if width := ansi.StringWidth(line); width != m.width {
+									t.Fatalf("%v level %d view %d: line %d has width %d: %q", size, m.level, m.view, n, width, line)
+								}
+							}
+							rest := colors.ReplaceAllString(text, "")
+							if strings.ContainsAny(rest, "\x1b\a\r\t\u202e") {
+								t.Fatalf("a control code is on the screen: %q", rest)
+							}
 						}
 					}
 				}
@@ -177,105 +194,152 @@ func drawAll(t *testing.T, m *model, id string) {
 	}
 }
 
-func TestViews(t *testing.T) {
-	m := full(t)
-	if text := screen(m); !strings.Contains(text, "1 running, 0 waiting") || !strings.Contains(text, "0 passed, 1 others") || !strings.Contains(text, "╡ RUNNING ╞") || !strings.Contains(text, "│ compiling") || !strings.Contains(text, "live") {
-		t.Errorf("the running run is not shown first:\n%s", text)
-	}
-	press(m, "down")
-	refresh(t, m)
-	if text := screen(m); !strings.Contains(text, "4 passed, 1 failed") || !strings.Contains(text, "a.js:7") {
-		t.Errorf("the failed test is not shown at once:\n%s", text)
-	}
-	if text := screen(m); !strings.Contains(text, "╡ FAILED ╞") || !strings.Contains(text, "► ") {
-		t.Errorf("the result is not named:\n%s", text)
-	}
-	press(m, "o")
-	if text := screen(m); !strings.Contains(text, "● Blocked x") || strings.Contains(text, "a.js:7") {
-		t.Errorf("no output:\n%s", text)
-	}
-	press(m, "f")
-	if text := screen(m); !strings.Contains(text, "dist/app") || !strings.Contains(text, "5.0 MB") {
-		t.Errorf("no files:\n%s", text)
-	}
-	m.pane = paneSteps
-	press(m, "home")
-	if text := screen(m); !strings.Contains(text, "Output of Prepare") || !strings.Contains(text, "● Copied") {
-		t.Errorf("no output of an earlier step:\n%s", text)
-	}
-}
-
-func TestMessagesOfHarbourStandOut(t *testing.T) {
-	m := full(t)
-	r := &row{lines: []line{{text: "● Blocked nothing"}, {text: "Waiting for another run to end", harbour: true}}}
-	want := "│ ● Blocked nothing\n● Waiting for another\n  run to end"
-	if got := ansi.Strip(strings.Join(m.output(r, 23, 10), "\n")); got != want {
-		t.Errorf("%q", got)
-	}
-}
-
-func TestHelp(t *testing.T) {
-	m := full(t)
-	press(m, "right")
-	if text := screen(m); !strings.Contains(text, "Ends this run and removes its virtual machine.") {
-		t.Errorf("the chosen entry is not explained:\n%s", text)
-	}
-	press(m, "?")
-	if text := screen(m); !strings.Contains(text, "╡ Help ╞") && !strings.Contains(text, "═╡ Help") || !strings.Contains(text, "go to the next pane") {
-		t.Errorf("no help:\n%s", text)
-	}
-	if quits(press(m, "q")) || m.help {
-		t.Error("a key must only close the help")
-	}
-	press(m, "?")
-	if !quits(press(m, "ctrl+c")) {
-		t.Error("Ctrl+C does not work in the help")
-	}
-}
-
-func TestExplanations(t *testing.T) {
-	m := full(t)
-	m.Folder = "/p/other"
-	for _, o := range m.runs {
-		m.choose(o.ID)
-		refresh(t, m)
-		m.inMenu = true
-		for _, action := range m.actions() {
-			if m.action = action.id; len(ansi.Strip(m.explain())) < 20 {
-				t.Errorf("the entry %s is not explained", action.id)
-			}
+func has(t *testing.T, m *model, parts ...string) {
+	t.Helper()
+	text := screen(m)
+	for _, part := range parts {
+		if !strings.Contains(text, part) {
+			t.Errorf("%q is not on the screen:\n%s", part, text)
 		}
 	}
 }
 
-func TestChart(t *testing.T) {
-	begin := time.Now()
-	at := func(second int) time.Time { return begin.Add(time.Duration(second) * time.Second) }
-	m := &model{now: at(8)}
-	o := &run.Overview{Plan: run.Plan{Started: begin, Project: "/p", Steps: []string{"A", "B", "C"}}, State: run.Running}
-	m.log = &log{rows: []*row{
-		{state: run.Passed, begin: begin, took: 2 * time.Second},
-		{state: run.Failed, begin: at(2), took: 3 * time.Second},
-		{state: run.Running, begin: at(5)},
-		{},
-	}}
-	want := []string{" ██······", " ··███···", " ·····███", " ········"}
-	if got := m.chart(o, 8); ansi.Strip(strings.Join(got, "|")) != strings.Join(want, "|") {
-		t.Errorf("%q", ansi.Strip(strings.Join(got, "|")))
+func TestLevels(t *testing.T) {
+	m := full(t)
+	has(t, m, "1 running", "live", "step 1 of 2", "1 test failed: shop", "Open")
+	press(m, "down", "enter")
+	refresh(t, m)
+	has(t, m, "Harbour › a", "1 test failed, 4 passed", "Failed tests", "a.js:7", "Tests", "Output", "Files")
+	press(m, "enter") // The failed tests come first.
+	has(t, m, "› Tests", "1 failed, 4 passed, 0 skipped")
+	press(m, "o")
+	has(t, m, "┃  Blocked x")
+	press(m, "f")
+	has(t, m, "› Files", "dist/app", "5.0 MB", "Copy to Downloads")
+	press(m, "esc", "home")
+	has(t, m, "Output of Prepare", "┃  Copied")
+	press(m, "esc", "esc", "esc") // The last one has nothing to go back to.
+	if m.level != levelRuns {
+		t.Error("not on the first level")
 	}
-	// An earlier run that passed says how long the rest takes.
-	old := &run.Result{Status: run.Passed, Milliseconds: 16000, Steps: []run.StepResult{{Milliseconds: 3000}, {Milliseconds: 7000}, {Milliseconds: 4000}}}
-	m.runs = []*run.Overview{{Plan: o.Plan, State: run.Passed, Result: old}}
-	want = []string{" █·······", " ·█▌·····", " ··▐█····", " ······░░"}
-	if got := m.chart(o, 8); ansi.Strip(strings.Join(got, "|")) != strings.Join(want, "|") {
-		t.Errorf("%q", ansi.Strip(strings.Join(got, "|")))
+	has(t, m, "Quit")
+}
+
+// Enter must never do something that was chosen before the list moved.
+func TestMovingPutsTheMenuBack(t *testing.T) {
+	m := full(t)
+	press(m, "right")
+	if actions := m.actions(); actions[m.at(actions)].id != "stop" {
+		t.Fatal("the second entry is not chosen")
+	}
+	press(m, "down", "up", "enter")
+	if m.ask != nil || m.level != levelRun {
+		t.Error("Enter did not open the run")
+	}
+	press(m, "right", "esc", "enter")
+	if m.ask != nil || m.level != levelRun {
+		t.Error("another level kept the choice")
+	}
+}
+
+func TestEachProjectOnce(t *testing.T) {
+	data := t.TempDir()
+	save(t, data, 1, "x", nil, &run.Result{Status: run.Passed})
+	save(t, data, 2, "x", nil, &run.Result{Status: run.Failed})
+	save(t, data, 3, "y", nil, nil)
+	save(t, data, 4, "y", nil, &run.Result{Status: run.Passed})
+	save(t, data, 5, "y", nil, &run.Result{Status: run.Passed})
+	m := newModel(Options{Data: data})
+	m.width, m.height = 80, 24
+	refresh(t, m)
+	numbers := func() (out string) {
+		for _, o := range m.home {
+			out += o.ID[14:15]
+		}
+		return out
+	}
+	if got := numbers(); got != "532" { // The newest, and one that goes on.
+		t.Error(got)
+	}
+	press(m, "end", "enter", "e")
+	if m.chosen[14:15] != "1" {
+		t.Error("not the earlier run")
+	}
+	if m.beside(1) != nil || m.beside(-1) == nil {
+		t.Error("the oldest run has a newer one only")
+	}
+	press(m, "esc") // The list has only the newest run of this project.
+	if m.chosen[14:15] != "2" {
+		t.Errorf("%s is chosen", m.chosen)
+	}
+	press(m, "enter", "e", "n")
+	if m.chosen[14:15] != "2" {
+		t.Error("not the newer run")
+	}
+}
+
+func TestReading(t *testing.T) {
+	m := full(t)
+	l := m.log()
+	l.add([]run.Event{{Step: "Build", Source: run.Stdout, Text: "first"}})
+	for i := range 100 {
+		l.add([]run.Event{{Step: "Build", Source: run.Stdout, Text: fmt.Sprintf("line %d.", i)}})
+	}
+	press(m, "enter", "enter")
+	has(t, m, "line 99.", "live")
+	press(m, "home")
+	has(t, m, "compiling", "first", "lines below")
+	before := screen(m)
+	m.Update(logMsg{log: l, events: []run.Event{{Step: "Build", Source: run.Stdout, Text: "new"}}})
+	if lines := func(s string) []string { return strings.Split(s, "\n")[3:28] }; strings.Join(lines(before), "") != strings.Join(lines(screen(m)), "") {
+		t.Error("the text moved while it was read")
+	}
+	press(m, "end")
+	has(t, m, "   new", "live")
+	press(m, "up")
+	has(t, m, "1 line below")
+}
+
+func TestMessagesOfHarbourStandOut(t *testing.T) {
+	m := full(t)
+	r := &row{lines: []line{{text: "┃  Blocked nothing"}, {text: "Waiting for another run to end", harbour: true}}}
+	want := "   ┃  Blocked nothing\n┃  Waiting for another\n┃  run to end"
+	lines, _ := m.output(&log{}, r, 23, 10, 0)
+	if got := ansi.Strip(strings.Join(lines, "\n")); got != want {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestProgressLine(t *testing.T) {
+	m := newModel(Options{})
+	for part, want := range map[float64]string{-1: "──────", 0: "──────", 0.5: "━━━───", 0.6: "━━━╾──", 1: "━━━━━━", 7: "━━━━━━"} {
+		if got := ansi.Strip(m.line(part, 6)); got != want {
+			t.Errorf("%v: %s", part, got)
+		}
+	}
+}
+
+func TestColorsOfTheTerminal(t *testing.T) {
+	m := newModel(Options{Data: t.TempDir()})
+	m.Update(tea.ForegroundColorMsg{Color: ansi.RGBColor{R: 0xd6, G: 0xd8, B: 0xdc}})
+	if m.theme != simple {
+		t.Error("one color is not enough")
+	}
+	m.Update(tea.BackgroundColorMsg{Color: ansi.RGBColor{R: 0x16, G: 0x18, B: 0x1c}})
+	if m.theme != newTheme(0xd6d8dc, 0x16181c) {
+		t.Error("the colors were not used")
+	}
+	m.few = true
+	m.color()
+	if m.theme != simple {
+		t.Error("the terminal has only sixteen colors")
 	}
 }
 
 func TestStopNeedsAnAnswer(t *testing.T) {
 	m := full(t)
 	press(m, "s")
-	if m.ask == nil || !strings.Contains(screen(m), "Stop this run?") {
+	if m.ask == nil || !strings.Contains(screen(m), "Stop live?") {
 		t.Fatal("there was no question")
 	}
 	press(m, "enter") // The first answer is No.
@@ -294,7 +358,7 @@ func TestMenu(t *testing.T) {
 		letters := map[string]bool{}
 		for _, action := range m.actions() {
 			letter := strings.ToLower(action.label[:1])
-			if letters[letter] || strings.Contains("hjklg", letter) {
+			if letters[letter] || strings.Contains("hjklg", letter) || letter == "q" && action.id != "quit" {
 				t.Errorf("the key %s has two meanings", letter)
 			}
 			letters[letter] = true
@@ -302,31 +366,37 @@ func TestMenu(t *testing.T) {
 		}
 		return out
 	}
-	if got := fmt.Sprint(labels()); got != "[output stop new quit]" {
+	if got := fmt.Sprint(labels()); got != "[open stop new quit]" {
 		t.Error(got)
 	}
-	press(m, "right")
-	if m.action != "stop" {
-		t.Error(m.action)
+	press(m, "down")
+	if got := fmt.Sprint(labels()); got != "[open again new quit]" {
+		t.Error(got)
 	}
-	press(m, "down") // The other run has ended, so it has no Stop.
+	press(m, "enter")
 	refresh(t, m)
-	if got := fmt.Sprint(labels()); got != "[output tests files copy again new quit]" {
+	if got := fmt.Sprint(labels()); got != "[tests output files again back]" {
 		t.Error(got)
 	}
-	if actions := m.actions(); actions[m.at(actions)].id != "output" {
+	press(m, "f")
+	if got := fmt.Sprint(labels()); got != "[back output tests copy]" {
+		t.Error(got)
+	}
+	m.action = "stop" // As if the run had ended a moment ago.
+	if actions := m.actions(); actions[m.at(actions)].id != "back" {
 		t.Error("a missing entry was replaced by one that does something")
 	}
+	press(m, "esc", "esc")
 	var folder string
 	m.Launch = func(name string) (*Launched, error) {
 		folder = name
 		return &Launched{ID: "20260101-000099-abcdef"}, nil
 	}
 	m.Update(press(m, "n")())
-	if folder != "/p/other" || m.chosen != "20260101-000099-abcdef" || !strings.Contains(screen(m), "Starting") {
+	if folder != "/p/other" || m.chosen != "20260101-000099-abcdef" || m.level != levelRun || !strings.Contains(screen(m), "Starting") {
 		t.Errorf("%q %q", folder, m.chosen)
 	}
-	press(m, "left", "left", "left", "left", "left", "left", "left", "right", "right", "right", "right", "right", "right", "right", "right")
+	press(m, "esc", "right", "right", "right", "right", "right")
 	if !quits(press(m, "enter")) {
 		t.Error("the last entry does not quit")
 	}
@@ -338,6 +408,9 @@ func TestLeaving(t *testing.T) {
 		t.Error("looking around needs no question")
 	}
 	m.First = &Launched{ID: m.runs[0].ID}
+	if !quits(press(m, "q")) {
+		t.Error("the run goes on, so q needs no question")
+	}
 	if quits(press(m, "ctrl+c")) || m.ask == nil {
 		t.Fatal("the panel closed without a question")
 	}
@@ -349,7 +422,7 @@ func TestLeaving(t *testing.T) {
 		t.Error("the second Ctrl+C does not close the panel")
 	}
 	m.ask, m.First = nil, &Launched{ID: m.runs[1].ID}
-	if !quits(press(m, "q")) {
+	if !quits(press(m, "ctrl+c")) {
 		t.Error("an ended run needs no question")
 	}
 }
@@ -363,7 +436,7 @@ func TestClosingByItself(t *testing.T) {
 	}
 	m.First = &Launched{ID: m.runs[1].ID}
 	refresh(t, m)
-	if !strings.Contains(screen(m), "closes in 10s") {
+	if !strings.Contains(screen(m), "Closes in 10s") {
 		t.Errorf("no warning:\n%s", screen(m))
 	}
 	late := frameMsg(time.Now().Add(closeTime + time.Second))
@@ -410,13 +483,15 @@ func TestProgress(t *testing.T) {
 	m := newModel(Options{Data: data})
 	refresh(t, m)
 	m.now = now
-	if done, left := m.progress(m.current()); left != 2*time.Second || done < 0.79 || done > 0.81 {
+	if done, left := m.progress(m.current(), m.logs[m.chosen]); left != 2*time.Second || done < 0.79 || done > 0.81 {
 		t.Errorf("%v done, %v left", done, left)
 	}
-	for after, want := range map[time.Duration]string{1500 * time.Millisecond: "about 0.5s left", 3 * time.Second: "longer than last time"} {
+	m.width, m.height = 80, 24
+	for after, want := range map[time.Duration]string{1500 * time.Millisecond: "about 5s left", 3 * time.Second: "longer than last time"} {
 		m.now = now.Add(after)
-		if got := m.headline(m.current(), 80)[0]; !strings.Contains(got, want) {
-			t.Errorf("after %v: %q", after, got)
-		}
+		m.level = levelRuns
+		has(t, m, want)
+		m.level = levelRun
+		has(t, m, want)
 	}
 }

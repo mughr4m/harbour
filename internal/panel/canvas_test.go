@@ -4,12 +4,11 @@
 package panel
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
-
-	"github.com/mughr4m/harbour/internal/run"
 )
 
 func TestTextStaysInItsPlace(t *testing.T) {
@@ -22,11 +21,11 @@ func TestTextStaysInItsPlace(t *testing.T) {
 		"\x1b[31mred\x1b[0m":         "··red   ··",
 		"":                           "··      ··",
 	} {
-		c := newCanvas(10, 1, page)
+		c := newCanvas(10, 1)
 		for x := range 10 {
-			c.set(x, 0, "·", 1, page)
+			c.set(x, 0, "·", 1, style{})
 		}
-		c.text(2, 0, 6, page, text)
+		c.text(2, 0, 6, text)
 		if got := ansi.Strip(c.String()); got != want {
 			t.Errorf("%q: %q", text, got)
 		}
@@ -35,9 +34,9 @@ func TestTextStaysInItsPlace(t *testing.T) {
 
 func TestHalfOfAWideCharacter(t *testing.T) {
 	for x, want := range map[int]string{0: "x 界", 1: " x界", 2: "世x ", 3: "世 x"} {
-		c := newCanvas(4, 1, page)
-		c.text(0, 0, 4, page, "世界")
-		c.set(x, 0, "x", 1, page)
+		c := newCanvas(4, 1)
+		c.text(0, 0, 4, "世界")
+		c.set(x, 0, "x", 1, style{})
 		if got := ansi.Strip(c.String()); got != want || ansi.StringWidth(got) != c.width {
 			t.Errorf("at %d: %q", x, got)
 		}
@@ -45,81 +44,75 @@ func TestHalfOfAWideCharacter(t *testing.T) {
 }
 
 func TestColorsOfPrograms(t *testing.T) {
-	plain := style{fg: soft, bg: night}
 	for code, want := range map[string]style{
-		"":                          plain,
-		"\x1b[31m":                  {fg: red, bg: night},
-		"\x1b[1;92m":                {fg: green, bg: night, bold: true},
-		"\x1b[31m\x1b[39m":          {fg: soft, bg: night},
-		"\x1b[4;33m\x1b[m":          plain,
-		"\x1b[38;5;46m":             {fg: 0x00ff00, bg: night},
-		"\x1b[38;2;255;255;0m":      {fg: 0xffff00, bg: night},
-		"\x1b[38;5;0;4m":            {fg: white, bg: night, underline: true}, // Black on blue is not readable.
-		"\x1b[34;48;2;255;255;255m": {fg: black, bg: white},
-		"\x1b[7m":                   {fg: night, bg: soft, inverse: true},
-		"\x1b[7m\x1b[27m":           plain,
+		"":                          {},
+		"\x1b[31m":                  {fg: "5;1"},
+		"\x1b[1;92m":                {fg: "5;10", bold: true},
+		"\x1b[31m\x1b[39m":          {},
+		"\x1b[4;33m\x1b[m":          {},
+		"\x1b[38;5;46m":             {fg: "5;46"},
+		"\x1b[38;2;255;254;0m":      {fg: "2;255;254;0"},
+		"\x1b[38;5;0;4m":            {fg: "5;0", underline: true},
+		"\x1b[34;48;2;255;255;255m": {fg: "5;4", bg: "2;255;255;255"},
+		"\x1b[107;2m":               {bg: "5;15", faint: true},
+		"\x1b[7m":                   {invert: true},
+		"\x1b[7m\x1b[27m":           {},
 	} {
-		c := newCanvas(1, 1, page)
-		c.text(0, 0, 1, plain, code+"x")
+		c := newCanvas(1, 1)
+		c.text(0, 0, 1, code+"x")
 		if got := c.cells[0].style; got != want {
 			t.Errorf("%q: %+v", code, got)
 		}
 	}
-	if got := (style{fg: black, bg: white, inverse: true}).String(); got != "\x1b[0;7;38;2;255;255;255;48;2;0;0;0m" {
+	s := style{fg: "5;1", bg: "2;1;2;3", bold: true, invert: true}
+	if got := s.String(); got != "\x1b[0;1;7;38;5;1;48;2;1;2;3m" {
 		t.Errorf("%q", got)
 	}
 }
 
-// Text needs a contrast of 4.5 and lines need 3 (WCAG 2.2, 1.4.3 and 1.4.11).
+func TestBand(t *testing.T) {
+	c := newCanvas(4, 1)
+	c.text(0, 0, 4, "a\x1b[41mb\x1b[0m\x1b[7mc")
+	c.band(area{0, 0, 9, 9}, "5;8")
+	want := "\x1b[0;48;5;8ma\x1b[0;48;5;1mb\x1b[0;7mc\x1b[0;48;5;8m \x1b[0m"
+	if got := c.String(); got != want {
+		t.Errorf("%q", got)
+	}
+}
+
+// Text must be readable with the colors of any terminal, also on the band.
 func TestContrast(t *testing.T) {
-	if got := contrast(white, black); got < 20.9 || got > 21.1 {
+	if got := contrast(0xffffff, 0); got < 20.9 || got > 21.1 {
 		t.Fatalf("white on black: %f", got)
 	}
-	check := func(name string, fg, bg ink, least float64) {
-		if got := contrast(fg, bg); got < least {
-			t.Errorf("%s: %.1f", name, got)
+	read := func(code string) rgb {
+		var r, g, b rgb
+		if _, err := fmt.Sscanf(strings.ReplaceAll(strings.TrimPrefix(code, "38;"), ";", " "), "2 %d %d %d", &r, &g, &b); err != nil {
+			t.Fatalf("%q: %v", code, err)
 		}
+		return r<<16 | g<<8 | b
 	}
-	for _, bg := range []ink{blue, night} {
-		for _, fg := range []ink{white, soft, muted, yellow, cyan, green, red, pink} {
-			check("text", fg, bg, minContrast)
+	for name, colors := range map[string][2]rgb{
+		"white on black": {0xffffff, 0x000000}, "black on white": {0x000000, 0xffffff},
+		"dark": {0xd6d8dc, 0x16181c}, "light": {0x24262b, 0xfbfaf7},
+		"solarized dark": {0x839496, 0x002b36}, "solarized light": {0x657b83, 0xfdf6e3},
+		"gray": {0xffffff, 0x5a5a5a}, "blue": {0xffffff, 0x0000aa},
+	} {
+		text, ground := colors[0], colors[1]
+		theme, band := newTheme(text, ground), mix(ground, text, 0.08)
+		if theme.band != exact(band) {
+			t.Errorf("%s: another band", name)
 		}
-	}
-	for _, s := range []style{page, bar, inset, frames, titles, focused, chosen, window, about, button} {
-		check("style", s.fg, s.bg, minContrast)
-	}
-	check("a title in a question", yellow, alarm, minContrast)
-	for _, status := range []run.Status{run.Running, run.Passed, run.Failed, run.Canceled, run.Exceeded, run.Interrupted, run.Broken} {
-		chip := stateOf(&run.Overview{State: status}).chip
-		check(string(status), chip.fg, chip.bg, minContrast)
-	}
-}
-
-// The usual sixteen colors are different in every terminal, so this only makes
-// sure that text and background are never the same or both dark.
-func TestSixteenColors(t *testing.T) {
-	dark := map[int]bool{30: true, 31: true, 34: true}
-	for _, bg := range []ink{blue, night, sky, alarm} {
-		for _, fg := range []ink{white, soft, muted, yellow, cyan, green, red, pink} {
-			if !dark[bg.basic()] || dark[fg.basic()] {
-				t.Errorf("%06x on %06x is %d on %d", fg, bg, fg.basic(), bg.basic())
+		for part, code := range map[string]string{"accent": theme.accent, "good": theme.good, "bad": theme.bad, "notice": theme.notice, "muted": theme.muted} {
+			for _, behind := range []rgb{ground, band} {
+				least := minContrast
+				if part == "muted" { // It cannot be more readable than the text of the terminal.
+					least = min(least, contrast(text, behind))
+				}
+				if got := contrast(read(code), behind); got < least {
+					t.Errorf("%s: %s has %.2f", name, part, got)
+				}
 			}
 		}
-	}
-	if got := focused.code(true); got != "\x1b[0;1;7;96;40m" {
-		t.Errorf("%q", got)
-	}
-}
-
-func TestJoinedLines(t *testing.T) {
-	c := newCanvas(12, 5, page)
-	c.frame(area{0, 0, 12, 5}, double)
-	c.across(0, 2, 11, single)
-	c.down(5, 0, 4, single)
-	c.labels = []label{{x: 1, y: 2, text: "a", style: page}, {x: 10, y: 0, text: "b", style: page, right: true}}
-	c.join(frames)
-	want := strings.Join([]string{"╔════╤╡ b ╞╗", "║    │     ║", "╟┤ a ├─────╢", "║    │     ║", "╚════╧═════╝"}, "\n")
-	if got := ansi.Strip(c.String()); got != want {
-		t.Errorf("\n%s", got)
 	}
 }

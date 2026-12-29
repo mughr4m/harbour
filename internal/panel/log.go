@@ -16,6 +16,7 @@ type log struct {
 	tail    *run.Tail
 	reading bool // Only one command at a time uses the tail.
 	closed  bool
+	known   bool // It was read at least once.
 	rows    []*row
 	tests   *run.Tests
 }
