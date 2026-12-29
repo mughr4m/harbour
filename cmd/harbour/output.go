@@ -99,6 +99,9 @@ func (p *printer) result(result *run.Result) {
 		fmt.Fprintf(p.out, "Kept %s (%s). To copy them: harbour files --to <folder> %s\n\n", count(len(result.Files), "file"), sizeText(size), result.ID)
 	}
 	total := seconds(result.Milliseconds)
+	if result.Waited > 0 {
+		total += ", after waiting " + seconds(result.Waited)
+	}
 	if result.Status == run.Passed {
 		fmt.Fprintln(p.out, p.paint("1;32", "Passed")+" in "+total)
 	} else {

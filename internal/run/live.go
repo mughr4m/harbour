@@ -92,12 +92,16 @@ func (r *runner) wait(ctx context.Context) error {
 		return err
 	}
 	defer door.Close()
+	started := time.Now()
 	for said := false; ; said = true {
 		if err := syscall.Flock(int(door.Fd()), syscall.LOCK_EX); err != nil {
 			return err
 		}
 		taken, err := r.takeRoom()
 		_ = syscall.Flock(int(door.Fd()), syscall.LOCK_UN)
+		if said {
+			r.result.Waited = time.Since(started).Milliseconds()
+		}
 		if taken || err != nil {
 			return err
 		}
@@ -106,6 +110,7 @@ func (r *runner) wait(ctx context.Context) error {
 		}
 		select {
 		case <-ctx.Done():
+			r.result.Waited = time.Since(started).Milliseconds()
 			return ctx.Err()
 		case <-time.After(waitEvery):
 		}
