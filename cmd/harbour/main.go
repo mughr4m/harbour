@@ -27,7 +27,8 @@ var version = "unknown" // Set by the build.
 const usage = `Harbour tests a project in a throwaway virtual machine.
 
 Usage:
-  harbour run [--json] [folder]            Run the recipe of a project
+  harbour                                  Open the live panel with all runs
+  harbour run [--json] [--plain] [folder]  Run the recipe of a project
   harbour check [--json] [--plan] [folder] Check the recipe without running it
   harbour show [--json] [--log] [run]      Show a finished run, or its whole log
   harbour files [--json] [--to folder] [run]
@@ -37,6 +38,9 @@ Usage:
 The recipe is the file harbour.yml in the project's root folder. A run is named
 by its number, or by the start of it. Without one, the latest run is used.
 
+In a terminal, harbour run opens the live panel. A run goes on when the panel is
+closed. With --plain, or when a program reads the output, it prints lines.
+
 Exit codes:
   0  passed
   1  a step failed
@@ -44,7 +48,7 @@ Exit codes:
   3  the recipe asks for more than this computer allows
   4  the run went over its time or disk limit
   5  Harbour or the virtual machine had a problem
-  130  the run was stopped
+  130  the run was stopped, or the panel was closed before the run ended
 `
 
 // Exit codes. Scripts depend on them, so a number never changes its meaning.
@@ -67,6 +71,9 @@ func main() { os.Exit(command(os.Args[1:], os.Stdout, os.Stderr)) }
 
 func command(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
+		if interactive(stdout) {
+			return openPanel("", stdout, stderr)
+		}
 		fmt.Fprint(stderr, usage)
 		return exitMistake
 	}
@@ -114,9 +121,19 @@ func argument(flags *flag.FlagSet, args []string, stdout, stderr io.Writer) (nam
 func runCommand(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("run", flag.ContinueOnError)
 	asJSON := flags.Bool("json", false, "")
+	plain := flags.Bool("plain", false, "")
+	background := flags.String("background", "", "") // Used by the panel.
 	project, code, ok := argument(flags, args, stdout, stderr)
 	if !ok {
 		return code
+	}
+	if *background == "" && !*asJSON && !*plain && interactive(stdout) {
+		// A mistake in the recipe is easier to read as plain lines.
+		if root, err := source.FindRoot(project, recipe.FileName); err == nil {
+			if _, err := run.Load(root); err == nil {
+				return openPanel(root, stdout, stderr)
+			}
+		}
 	}
 	ctx, release := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer release()
@@ -137,8 +154,14 @@ func runCommand(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return show.problem(stderr, err)
 	}
-	result := run.Run(ctx, run.Options{Folder: project, Data: data, Engine: apple, Emit: show.event})
-	show.result(result)
+	emit := show.event
+	if *background != "" {
+		emit = nil
+	}
+	result := run.Run(ctx, run.Options{ID: *background, Folder: project, Data: data, Engine: apple, Emit: emit})
+	if *background == "" || result.Folder == "" {
+		show.result(result)
+	}
 	return exitCodes[result.Status]
 }
 

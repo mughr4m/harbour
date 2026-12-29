@@ -45,9 +45,11 @@ func (r *runner) steps(ctx context.Context, machine engine.Machine) error {
 			} else if errors.Is(err, context.Canceled) {
 				result.Status = Canceled
 			}
+			r.log.end(*result)
 			return err
 		}
 		result.Status = Passed
+		r.log.end(*result)
 	}
 	return nil
 }

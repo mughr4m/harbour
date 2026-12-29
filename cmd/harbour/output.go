@@ -57,6 +57,10 @@ func (p *printer) event(event run.Event) {
 	switch event.Source {
 	case run.Begin:
 		fmt.Fprintf(p.out, "\n%s\n", p.paint("1", "● "+text))
+	case run.End:
+		if event.Result != nil {
+			fmt.Fprintln(p.out, p.stepLine(event.Result))
+		}
 	case run.Harbour:
 		fmt.Fprintln(p.out, p.paint("36", "harbour: "+text))
 	default:
@@ -74,20 +78,7 @@ func (p *printer) result(result *run.Result) {
 	}
 	fmt.Fprintln(p.out)
 	for _, step := range result.Steps {
-		mark, color := "✗", "31"
-		switch step.Status {
-		case run.Passed:
-			mark, color = "✓", "32"
-		case run.Skipped:
-			mark, color = "-", "2"
-		}
-		line := fmt.Sprintf("%s %s", mark, step.Name)
-		if step.Status == run.Skipped {
-			line += " (not run)"
-		} else {
-			line += " " + seconds(step.Milliseconds)
-		}
-		fmt.Fprintln(p.out, p.paint(color, line))
+		fmt.Fprintln(p.out, p.stepLine(&step))
 		if len(step.Blocked) > 0 {
 			sites := make([]string, len(step.Blocked))
 			for i, blocked := range step.Blocked {
@@ -120,6 +111,16 @@ func (p *printer) result(result *run.Result) {
 	if result.Folder != "" {
 		fmt.Fprintln(p.out, p.paint("2", "Log: "+result.Folder+"/log.jsonl"))
 	}
+}
+
+func (p *printer) stepLine(step *run.StepResult) string {
+	switch step.Status {
+	case run.Passed:
+		return p.paint("32", "✓ "+step.Name+" "+seconds(step.Milliseconds))
+	case run.Skipped:
+		return p.paint("2", "- "+step.Name+" (not run)")
+	}
+	return p.paint("31", "✗ "+step.Name+" "+seconds(step.Milliseconds))
 }
 
 // tests shows the failed tests first, because they are what the reader needs.

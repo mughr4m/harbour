@@ -26,18 +26,23 @@ const (
 	Stderr  Source = "stderr"
 	Harbour Source = "harbour"
 	Begin   Source = "begin" // A step starts.
+	End     Source = "end"   // A step has ended, and the event has its result.
 )
 
 // Event is one line of the log.
 type Event struct {
-	Number int       `json:"number"`
-	Time   time.Time `json:"time"`
-	Step   string    `json:"step,omitempty"`
-	Source Source    `json:"source"`
-	Text   string    `json:"text"`
+	Number int         `json:"number"`
+	Time   time.Time   `json:"time"`
+	Step   string      `json:"step,omitempty"`
+	Source Source      `json:"source"`
+	Text   string      `json:"text"`
+	Result *StepResult `json:"result,omitempty"`
 }
 
-const maxLog = 50 << 20
+const (
+	maxLog     = 50 << 20
+	flushEvery = 100 * time.Millisecond // How far a saved log can be behind.
+)
 
 // journal gives the lines of all sources one order, and shows and saves them.
 type journal struct {
@@ -48,6 +53,7 @@ type journal struct {
 	number int
 	size   int
 	full   bool
+	dirty  bool // A flush is planned.
 	err    error
 }
 
@@ -74,13 +80,19 @@ func (j *journal) saveTo(name string) error {
 func (j *journal) say(step, format string, args ...any) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	j.add(step, Harbour, logsafe.Plain(logsafe.Clean(fmt.Sprintf(format, args...))))
+	j.add(Event{Step: step, Source: Harbour, Text: logsafe.Plain(logsafe.Clean(fmt.Sprintf(format, args...)))})
 }
 
 func (j *journal) begin(step string) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	j.add(step, Begin, step)
+	j.add(Event{Step: step, Source: Begin, Text: step})
+}
+
+func (j *journal) end(result StepResult) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.add(Event{Step: result.Name, Source: End, Text: string(result.Status), Result: &result})
 }
 
 // line writes a line of a program. After the limit, the rest is dropped.
@@ -93,15 +105,15 @@ func (j *journal) line(step string, from Source, text string) {
 	j.size += len(text) + 1
 	if j.size > maxLog {
 		j.full = true
-		j.add(step, Harbour, fmt.Sprintf("The log is cut here, because it reached %d MB. The run continues.", maxLog>>20))
+		j.add(Event{Step: step, Source: Harbour, Text: fmt.Sprintf("The log is cut here, because it reached %d MB. The run continues.", maxLog>>20)})
 		return
 	}
-	j.add(step, from, text)
+	j.add(Event{Step: step, Source: from, Text: text})
 }
 
-func (j *journal) add(step string, from Source, text string) {
+func (j *journal) add(event Event) {
 	j.number++
-	event := Event{Number: j.number, Time: time.Now().UTC(), Step: step, Source: from, Text: text}
+	event.Number, event.Time = j.number, time.Now().UTC()
 	j.emit(event)
 	if j.out == nil {
 		return
@@ -111,6 +123,23 @@ func (j *journal) add(step string, from Source, text string) {
 		_, err = j.out.Write(append(data, '\n'))
 	}
 	if err != nil && j.err == nil {
+		j.err = err
+	}
+	if !j.dirty {
+		j.dirty = true
+		time.AfterFunc(flushEvery, j.flush)
+	}
+}
+
+// flush lets other programs read the newest lines.
+func (j *journal) flush() {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.dirty = false
+	if j.out == nil {
+		return
+	}
+	if err := j.out.Flush(); err != nil && j.err == nil {
 		j.err = err
 	}
 }
@@ -145,7 +174,7 @@ func (r *runner) save() error {
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(r.result.Folder, "tests.json"), append(tests, '\n'), 0o600); err != nil {
+		if err := writeWhole(filepath.Join(r.result.Folder, "tests.json"), append(tests, '\n')); err != nil {
 			return err
 		}
 	}
@@ -153,16 +182,16 @@ func (r *runner) save() error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(r.result.Folder, "result.json"), append(data, '\n'), 0o600); err != nil {
+	if err := writeWhole(filepath.Join(r.result.Folder, "result.json"), append(data, '\n')); err != nil {
 		return err
 	}
 	return prune(filepath.Dir(r.result.Folder), keepRuns, keepBytes)
 }
 
-// prune removes the oldest finished runs until both limits are met. The newest
-// run always stays.
+// prune removes the oldest ended runs until both limits are met. The newest one
+// always stays.
 func prune(folder string, most int, bytes int64) error {
-	finished, err := finishedRuns(folder)
+	finished, err := endedRuns(folder)
 	if err != nil {
 		return err
 	}
@@ -196,6 +225,24 @@ func finishedRuns(folder string) ([]string, error) {
 		}
 	}
 	return finished, nil
+}
+
+// endedRuns also lists the runs whose process ended without a result.
+func endedRuns(folder string) ([]string, error) {
+	entries, err := os.ReadDir(folder)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	var ended []string
+	for _, entry := range entries {
+		full := filepath.Join(folder, entry.Name())
+		_, unfinished := os.Stat(filepath.Join(full, "result.json"))
+		_, unknown := os.Stat(filepath.Join(full, planFile))
+		if unfinished == nil || unknown == nil && !locked(full) {
+			ended = append(ended, full)
+		}
+	}
+	return ended, nil
 }
 
 func size(folder string) (total int64) {
