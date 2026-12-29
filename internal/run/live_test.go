@@ -172,6 +172,18 @@ func TestRunsShareMemory(t *testing.T) {
 	if len(two)+len(three) != 0 {
 		t.Fatal("a run did not wait")
 	}
+	seen, err := NewWatcher(data).Runs()
+	if err != nil || len(seen) != 3 {
+		t.Fatalf("%d runs, %v", len(seen), err)
+	}
+	for i, o := range seen { // The newest is first.
+		if o.Waiting != (i < 2) || o.State != Running || o.Share != 8<<30 || o.CPUs == 0 {
+			t.Errorf("%s: %+v", o.ID, o)
+		}
+	}
+	if seen[2].Memory != 5<<30 {
+		t.Errorf("the first run has %d bytes", seen[2].Memory)
+	}
 	stopSecond() // Then the small one fits next to the first.
 	if result := <-two; result.Status != Canceled || len(big.started) != 0 {
 		t.Errorf("%s: %s", result.Status, result.Reason)

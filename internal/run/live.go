@@ -34,6 +34,11 @@ type Plan struct {
 	Started time.Time `json:"started"`
 	Process int       `json:"process"`
 	Steps   []string  `json:"steps"`
+
+	// These are missing in older runs.
+	CPUs   int   `json:"cpus,omitempty"`
+	Memory int64 `json:"memory_bytes,omitempty"`
+	Share  int64 `json:"share_bytes,omitempty"` // The memory for all runs together.
 }
 
 const planFile = "run.json"
@@ -44,6 +49,7 @@ func (r *runner) announce() error {
 	plan := Plan{
 		ID: r.result.ID, Project: r.result.Project, Name: r.recipe.Name, Image: r.recipe.Image,
 		Started: r.result.Started, Process: os.Getpid(),
+		CPUs: r.recipe.Limits.CPUs, Memory: r.recipe.Limits.Memory, Share: r.most,
 	}
 	if plan.Name == "" {
 		plan.Name = filepath.Base(plan.Project)
@@ -152,9 +158,10 @@ func (r *runner) takeRoom() (bool, error) {
 // Overview is a run as another program sees it.
 type Overview struct {
 	Plan
-	State  Status
-	Result *Result // Only when the run has ended.
-	Folder string
+	State   Status
+	Waiting bool    // It runs, but it has no memory yet.
+	Result  *Result // Only when the run has ended.
+	Folder  string
 }
 
 // Stop asks the process of a run to end it.
@@ -223,6 +230,9 @@ func look(folder string) *Overview {
 		return nil
 	case !alive:
 		o.State = Interrupted
+	default:
+		_, err := os.Stat(filepath.Join(folder, roomFile))
+		o.Waiting = errors.Is(err, fs.ErrNotExist)
 	}
 	return o
 }

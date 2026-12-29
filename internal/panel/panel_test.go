@@ -56,6 +56,7 @@ func save(t *testing.T, data string, number int, name string, events []run.Event
 		result.ID, result.Project, result.Started = id, plan.Project, started
 		write("result.json", result)
 	} else {
+		write("room", 1<<30)
 		file, err := os.Open(filepath.Join(folder, "run.json"))
 		if err != nil {
 			t.Fatal(err)
@@ -72,19 +73,33 @@ func save(t *testing.T, data string, number int, name string, events []run.Event
 func refresh(t *testing.T, m *model) {
 	t.Helper()
 	runs, err := m.watcher.Runs()
-	m.Update(listMsg{runs, err})
+	m.Update(listMsg{runs, freeDisk(m.Data), err})
 	for range 5 {
 		m.now = time.Now()
-		if command := m.read(); command != nil {
-			m.Update(command())
+		perform(m, m.read())
+	}
+}
+
+// perform does what a command asks for, once.
+func perform(m *model, command tea.Cmd) {
+	if command == nil {
+		return
+	}
+	switch message := command().(type) {
+	case tea.BatchMsg:
+		for _, command := range message {
+			perform(m, command)
 		}
+	case nil:
+	default:
+		m.Update(message)
 	}
 }
 
 func press(m *model, keys ...string) tea.Cmd {
 	var last tea.Cmd
 	for _, key := range keys {
-		m.touched = true
+		m.touched, m.note = true, ""
 		last = m.key(key)
 	}
 	return last
@@ -118,93 +133,308 @@ func full(t *testing.T) *model {
 	}, failedRun())
 	save(t, data, 2, "live", []run.Event{{Step: "Build", Source: run.Begin, Text: "Build", Time: time.Now()}, {Step: "Build", Source: run.Stdout, Text: "compiling"}}, nil)
 	m := newModel(Options{Data: data, Folder: "/p/other"})
-	m.width, m.height = 120, 34
+	m.width, m.height, m.now = 120, 34, time.Now()
 	refresh(t, m)
 	return m
 }
 
 var colors = regexp.MustCompile(`\x1b\[[0-9;:]*m`)
 
-// Every size and view must fill the window exactly. Otherwise the terminal
+// Every size and menu must fill the window exactly. Otherwise the terminal
 // scrolls or wraps, and hostile text could draw outside its pane.
 func TestDrawingFitsTheWindow(t *testing.T) {
-	m := full(t)
-	for _, id := range []string{m.runs[0].ID, m.runs[1].ID, "missing"} {
-		m.choose(id)
-		refresh(t, m)
-		for _, size := range [][2]int{{50, 14}, {60, 20}, {75, 24}, {76, 24}, {80, 24}, {120, 40}, {250, 70}} {
-			m.width, m.height = size[0], size[1]
-			for m.pane = range panes {
-				for _, m.view = range []view{viewBest, viewOutput, viewTests, viewFiles} {
-					for _, m.scroll = range []int{0, 3, 100000} {
-						for i, ask := range []*question{nil, {text: "Sure?", answers: []action{{"a", "Answer one", nil}, {"b", "Better not", nil}}, chosen: 1}} {
-							m.ask = ask
-							text := m.draw()
-							lines := strings.Split(text, "\n")
-							if len(lines) != m.height {
-								t.Fatalf("%v pane %d view %d ask %d: %d lines", size, m.pane, m.view, i, len(lines))
-							}
-							for n, line := range lines {
-								if width := ansi.StringWidth(line); width != m.width {
-									t.Fatalf("%v pane %d view %d: line %d has width %d: %q", size, m.pane, m.view, n, width, line)
-								}
-							}
-							if rest := colors.ReplaceAllString(text, ""); strings.ContainsAny(rest, "\x1b\a\r\t\u202e") {
-								t.Fatalf("a control code is on the screen: %q", rest)
-							}
-						}
-					}
-				}
-			}
-		}
+	for at := range 4 {
+		t.Run(fmt.Sprint(at), func(t *testing.T) {
+			t.Parallel()
+			m := full(t)
+			drawAll(t, m, []string{m.runs[0].ID, m.runs[1].ID, "missing", ""}[at])
+		})
 	}
+	m := full(t)
 	m.width, m.height = 30, 5
 	if text := screen(m); !strings.Contains(text, "larger") {
 		t.Errorf("small window: %q", text)
 	}
 }
 
-func TestViews(t *testing.T) {
-	m := full(t)
-	if text := screen(m); !strings.Contains(text, "1 running, 1 ended") || !strings.Contains(text, "│ compiling") || !strings.Contains(text, "live") {
-		t.Errorf("the running run is not shown first:\n%s", text)
-	}
-	press(m, "down")
+func drawAll(t *testing.T, m *model, id string) {
+	m.menu = menuSteps // The first menu would choose a run that is there.
+	m.choose(id)
 	refresh(t, m)
-	if text := screen(m); !strings.Contains(text, "4 passed, 1 failed") || !strings.Contains(text, "a.js:7") {
-		t.Errorf("the failed test is not shown at once:\n%s", text)
+	sure := &question{text: "Sure?", more: "Nothing is lost.", answers: []answer{{"Answer one", nil}, {"Better not", nil}, {"Close and let it run", nil}}, chosen: 1}
+	text, ground := rgb(0xd6d8dc), rgb(0x16181c)
+	looks := []theme{blue, gray, simple, ownColors(text, ground)}
+	for _, size := range [][2]int{{40, 10}, {59, 20}, {60, 16}, {75, 24}, {76, 24}, {80, 24}, {110, 30}, {250, 70}} {
+		m.width, m.height = size[0], size[1]
+		for look := range looks {
+			m.theme = looks[look]
+			for m.menu = range menus {
+				for _, m.scroll = range []int{0, 3, 100000} {
+					for _, m.ask = range []*question{nil, sure} {
+						text := m.draw()
+						lines := strings.Split(text, "\n")
+						if len(lines) != m.height {
+							t.Fatalf("%v menu %d: %d lines", size, m.menu, len(lines))
+						}
+						for n, line := range lines {
+							if width := ansi.StringWidth(line); width != m.width {
+								t.Fatalf("%v menu %d: line %d has width %d: %q", size, m.menu, n, width, line)
+							}
+						}
+						rest := colors.ReplaceAllString(text, "")
+						if strings.ContainsAny(rest, "\x1b\a\r\t\x00\u202e") {
+							t.Fatalf("a control code is on the screen: %q", rest)
+						}
+					}
+				}
+			}
+		}
 	}
-	press(m, "o")
-	if text := screen(m); !strings.Contains(text, "● Blocked x") || strings.Contains(text, "a.js:7") {
-		t.Errorf("no output:\n%s", text)
+}
+
+func has(t *testing.T, m *model, parts ...string) {
+	t.Helper()
+	text := screen(m)
+	for _, part := range parts {
+		if !strings.Contains(text, part) {
+			t.Errorf("%q is not on the screen:\n%s", part, text)
+		}
 	}
-	press(m, "f")
-	if text := screen(m); !strings.Contains(text, "dist/app") || !strings.Contains(text, "5.0 MB") {
-		t.Errorf("no files:\n%s", text)
+}
+
+func TestMenus(t *testing.T) {
+	m := full(t)
+	has(t, m, "Harbour CI/CD Utility", "1 running", "live", "[RUNNING]", "[FAILED]", "1 test failed", "Item Help", "Steps of live", "Enter Open", "S Stop Run")
+	press(m, "down", "enter")
+	refresh(t, m)
+	has(t, m, "[FAILED]", "Failed Tests", "a.js:7", "4 passed", "1 failed", "Step     2 of 2", "R Run Again")
+	press(m, "enter") // The failed tests come first.
+	has(t, m, "1 failed, 4 passed, 0 skipped")
+	press(m, "left")
+	has(t, m, "> Blocked x")
+	press(m, "right", "right")
+	has(t, m, "dist/app", "5.0 MB", "C Copy Files")
+	press(m, "esc", "home")
+	has(t, m, "Output of Prepare", "> Copied")
+	press(m, "right", "esc", "esc")
+	if m.menu != menuRuns || m.ask != nil {
+		t.Error("not in the first menu")
 	}
-	m.pane = paneSteps
+	press(m, "esc") // This asks, because Esc is also pressed too often.
+	if m.ask == nil || !strings.Contains(screen(m), "Exit Harbour?") {
+		t.Error("no question")
+	}
+	press(m, "esc")
+	press(m, "esc")
+	if !quits(press(m, "enter")) {
+		t.Error("the answer Yes does not leave")
+	}
+}
+
+// The left and right keys never stop at a menu that has nothing to show.
+func TestTurning(t *testing.T) {
+	m := full(t)
+	path := func(key string) (out []menu) {
+		for range 5 {
+			press(m, key)
+			out = append(out, m.menu)
+		}
+		return out
+	}
+	if got := fmt.Sprint(path("right"), path("left")); got != fmt.Sprint([]menu{1, 2, 5, 0, 1}, []menu{0, 5, 2, 1, 0}) {
+		t.Error(got)
+	}
+	press(m, "4")
+	if m.menu != menuRuns || m.note != "This run has no test reports." {
+		t.Errorf("menu %d, %q", m.menu, m.note)
+	}
+	press(m, "3")
+	if m.menu != menuOutput || m.note != "" {
+		t.Error("the number did not open its menu")
+	}
+	press(m, "?", "esc")
+	if m.menu != menuOutput {
+		t.Error("the help does not go back to where it was opened")
+	}
+	press(m, "1", "down", "5", "1", "up")
+	press(m, "2", "1", "down", "5")
+	m.choose(m.runs[0].ID) // This run has no files.
+	if m.menu != menuSteps {
+		t.Errorf("menu %d", m.menu)
+	}
+}
+
+func TestEachProjectOnce(t *testing.T) {
+	data := t.TempDir()
+	save(t, data, 1, "x", nil, &run.Result{Status: run.Passed})
+	save(t, data, 2, "x", nil, &run.Result{Status: run.Failed})
+	save(t, data, 3, "y", nil, nil)
+	save(t, data, 4, "y", nil, &run.Result{Status: run.Passed})
+	save(t, data, 5, "y", nil, &run.Result{Status: run.Passed})
+	m := newModel(Options{Data: data})
+	m.width, m.height = 80, 24
+	refresh(t, m)
+	numbers := func() (out string) {
+		for _, o := range m.home {
+			out += o.ID[14:15]
+		}
+		return out
+	}
+	if got := numbers(); got != "532" { // The newest, and one that goes on.
+		t.Error(got)
+	}
+	press(m, "end", "enter", "-")
+	if m.chosen[14:15] != "1" {
+		t.Error("not the earlier run")
+	}
+	if m.beside(1) != nil || m.beside(-1) == nil {
+		t.Error("the oldest run has a newer one only")
+	}
+	press(m, "esc") // The older run stays chosen, in the line of its project.
+	if m.chosen[14:15] != "1" || m.place() != 2 || !strings.Contains(screen(m), "1 of 2") {
+		t.Errorf("%s is chosen in line %d", m.chosen, m.place())
+	}
+	press(m, "+")
+	if m.chosen[14:15] != "2" {
+		t.Error("not the newer run")
+	}
+	press(m, "+")
+	if m.chosen[14:15] != "2" || m.note != "This is the newest run of this project." {
+		t.Error(m.note)
+	}
+	// Without such a choice, a newer run takes the place of the one before.
+	save(t, data, 6, "x", nil, &run.Result{Status: run.Passed})
+	refresh(t, m)
+	if m.chosen[14:15] != "6" {
+		t.Errorf("%s is chosen", m.chosen)
+	}
+}
+
+func TestReading(t *testing.T) {
+	m := full(t)
+	l := m.log()
+	l.add([]run.Event{{Step: "Build", Source: run.Stdout, Text: "first"}})
+	for i := range 100 {
+		l.add([]run.Event{{Step: "Build", Source: run.Stdout, Text: fmt.Sprintf("line %d.", i)}})
+	}
+	press(m, "enter", "enter")
+	has(t, m, "line 99.", "live")
 	press(m, "home")
-	if text := screen(m); !strings.Contains(text, "Output of Prepare") || !strings.Contains(text, "● Copied") {
-		t.Errorf("no output of an earlier step:\n%s", text)
+	has(t, m, "compiling", "first", "lines below")
+	before := screen(m)
+	m.Update(logMsg{log: l, events: []run.Event{{Step: "Build", Source: run.Stdout, Text: "new"}}})
+	if lines := func(s string) []string { return strings.Split(s, "\n")[5:28] }; strings.Join(lines(before), "") != strings.Join(lines(screen(m)), "") {
+		t.Error("the text moved while it was read")
 	}
+	press(m, "end")
+	has(t, m, " new ", "live")
+	press(m, "up")
+	has(t, m, "1 line below")
 }
 
 func TestMessagesOfHarbourStandOut(t *testing.T) {
 	m := full(t)
-	r := &row{lines: []line{{text: "● Blocked nothing"}, {text: "Waiting for another run to end", harbour: true}}}
-	want := "│ ● Blocked nothing\n● Waiting for another\n  run to end"
-	if got := ansi.Strip(strings.Join(m.output(r, 23, 10), "\n")); got != want {
+	r := &row{lines: []line{{text: "> Blocked nothing"}, {text: "Waiting for another run to end", harbour: true}}}
+	want := "  > Blocked nothing\n> Waiting for another\n> run to end"
+	lines, _ := m.output(&log{}, r, 22, 10, 0)
+	if got := ansi.Strip(strings.Join(lines, "\n")); got != want {
 		t.Errorf("%q", got)
+	}
+}
+
+func TestLines(t *testing.T) {
+	m := newModel(Options{Data: t.TempDir()})
+	for want, e := range map[string]entry{
+		"   ab ......................... [PASSED]":  {name: "ab", state: run.Passed, done: -1},
+		"   ab ................. [PASSED]      5s":  {name: "ab", state: run.Passed, done: -1, time: "5s", timed: true},
+		"   ab    ███████████░░░░░░░░░░░ [RUNNING]": {name: "ab", state: run.Running, done: 0.5},
+		"   ab    ██████████████████████ [RUNNING]": {name: "ab", state: run.Running, done: 9},
+		"   ab ......................... [RUNNING]": {name: "ab", state: run.Running, done: -1},
+		"   ab ......................... [WAITING]": {name: "ab", state: run.Running, waiting: true, done: 0.5},
+		"   ab    Lint failed .......... [FAILED]":  {name: "ab", state: run.Failed, done: -1, note: "Lint failed"},
+		"   ab    Something much longer… [FAILED]":  {name: "ab", state: run.Failed, done: -1, note: "Something much longer than this"},
+		"   abcd… ...................... [NOT RUN]": {name: "abcdefg", state: run.Skipped, done: -1},
+		"   世界 ....................... [PENDING]":   {name: "世界", done: -1},
+	} {
+		got := ansi.Strip(m.line(e, 5, 42))
+		if ansi.StringWidth(got) != 42 {
+			t.Errorf("width %d: %q", ansi.StringWidth(got), got)
+		}
+		if strings.Join(strings.Fields(got), " ") != strings.Join(strings.Fields(want), " ") {
+			t.Errorf("%q", got)
+		}
+	}
+}
+
+func TestHelpKeepsItsColumns(t *testing.T) {
+	m := newModel(Options{Data: t.TempDir()})
+	m.width, m.height = 20, 7
+	var a help
+	a.say(paint(m.theme.notice, "Waiting.") + " It starts soon enough.")
+	a.gauge(0)
+	a.fact("Image", "a long name")
+	a.fact(" ", "more")
+	a.fact("Commit", "") // It is not known.
+	c := newCanvas(20, 7, m.theme.page)
+	m.drawHelp(c, area{0, 0, 20, 7}, a)
+	want := []string{" Waiting. It starts", " soon enough.", " ░░░░░░░░░░░░░   0%", " Image    a long", "          name", "          more", ""}
+	for i, line := range strings.Split(ansi.Strip(c.String()), "\n") {
+		if strings.TrimRight(line, " ") != want[i] {
+			t.Errorf("%q", line)
+		}
+	}
+}
+
+func TestColors(t *testing.T) {
+	data := t.TempDir()
+	m := newModel(Options{Data: data})
+	if m.theme != blue {
+		t.Error("the first colors are not blue")
+	}
+	press(m, "v")
+	if m.theme != gray || newModel(Options{Data: data}).theme != gray {
+		t.Error("the choice was not saved")
+	}
+	press(m, "V")
+	if m.theme != simple {
+		t.Error("the terminal has not told its colors")
+	}
+	m.Update(tea.ForegroundColorMsg{Color: ansi.RGBColor{R: 0xd6, G: 0xd8, B: 0xdc}})
+	if m.theme != simple {
+		t.Error("one color is not enough")
+	}
+	m.Update(tea.BackgroundColorMsg{Color: ansi.RGBColor{R: 0x16, G: 0x18, B: 0x1c}})
+	if m.theme != ownColors(0xd6d8dc, 0x16181c) {
+		t.Error("the colors of the terminal were not used")
+	}
+	press(m, "f2")
+	if m.theme != blue {
+		t.Error("the colors do not start again")
+	}
+	m.few = true
+	m.paintUp()
+	if m.theme != simple {
+		t.Error("the terminal has only sixteen colors")
+	}
+	press(m, "v")
+	if m.colors != blue.name || m.note == "" {
+		t.Error("the choice changed where nobody can see it")
+	}
+	if err := os.WriteFile(filepath.Join(data, colorsFile), []byte("\x1b[31mPink"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if newModel(Options{Data: data}).theme != blue {
+		t.Error("an unknown name was used")
 	}
 }
 
 func TestStopNeedsAnAnswer(t *testing.T) {
 	m := full(t)
 	press(m, "s")
-	if m.ask == nil || !strings.Contains(screen(m), "Stop this run?") {
+	if m.ask == nil || !strings.Contains(screen(m), "Stop live?") {
 		t.Fatal("there was no question")
 	}
-	press(m, "enter") // The first answer is No.
+	press(m, "enter") // The chosen answer is No.
 	if m.ask != nil || m.ending != "" {
 		t.Error("the run was stopped by the first answer")
 	}
@@ -214,34 +444,49 @@ func TestStopNeedsAnAnswer(t *testing.T) {
 	}
 }
 
-func TestMenu(t *testing.T) {
+// A key has one meaning, in every menu. The legend shows it when it works.
+func TestKeys(t *testing.T) {
 	m := full(t)
-	labels := func() (out []string) {
-		letters := map[string]bool{}
+	keys := func() (possible, all string) {
 		for _, action := range m.actions() {
-			letter := strings.ToLower(action.label[:1])
-			if letters[letter] || strings.Contains("hjklg", letter) {
-				t.Errorf("the key %s has two meanings", letter)
+			if strings.Contains(all, action.key) || strings.Contains("HJKLG123456?", action.key) {
+				t.Errorf("the key %s has two meanings", action.key)
 			}
-			letters[letter] = true
-			out = append(out, action.id)
+			all += action.key
+			if action.not == "" {
+				possible += action.key
+			} else if action.help == "" {
+				t.Errorf("%s has no help", action.label)
+			}
 		}
-		return out
+		return possible, all
 	}
-	if got := fmt.Sprint(labels()); got != "[output stop new quit]" {
-		t.Error(got)
+	for m.menu = range menus {
+		if possible, all := keys(); possible != "SNVQ" || all != "RSNC-+VQ" {
+			t.Errorf("menu %d: %s of %s", m.menu, possible, all)
+		}
 	}
-	press(m, "right")
-	if m.action != "stop" {
-		t.Error(m.action)
+	press(m, "1", "down")
+	if possible, _ := keys(); possible != "RNCVQ" {
+		t.Error(possible)
 	}
-	press(m, "down") // The other run has ended, so it has no Stop.
-	refresh(t, m)
-	if got := fmt.Sprint(labels()); got != "[output tests files copy again new quit]" {
-		t.Error(got)
+	press(m, "s")
+	if m.ask != nil || m.note != "This run has already ended." {
+		t.Errorf("%q", m.note)
 	}
-	if actions := m.actions(); actions[m.at(actions)].id != "output" {
-		t.Error("a missing entry was replaced by one that does something")
+	press(m, "?")
+	has(t, m, "Run Again", "[R]", "[Q]", "Stop This Run", "Starts a new run of this project")
+	press(m, "down", "down")
+	has(t, m, "► Copy Files to Downloads", "compares their")
+	press(m, "end")
+	m.height = smallHeight
+	has(t, m, "► Exit Harbour")
+	m.height = 34
+	if !quits(press(m, "enter")) {
+		t.Error("Enter does not do the chosen action")
+	}
+	if !quits(press(m, "f10")) || !quits(press(m, "Q")) {
+		t.Error("the keys do not leave")
 	}
 	var folder string
 	m.Launch = func(name string) (*Launched, error) {
@@ -249,12 +494,29 @@ func TestMenu(t *testing.T) {
 		return &Launched{ID: "20260101-000099-abcdef"}, nil
 	}
 	m.Update(press(m, "n")())
-	if folder != "/p/other" || m.chosen != "20260101-000099-abcdef" || !strings.Contains(screen(m), "Starting") {
+	if folder != "/p/other" || m.chosen != "20260101-000099-abcdef" || m.menu != menuSteps || !strings.Contains(screen(m), "Starting") {
 		t.Errorf("%q %q", folder, m.chosen)
 	}
-	press(m, "left", "left", "left", "left", "left", "left", "left", "right", "right", "right", "right", "right", "right", "right", "right")
-	if !quits(press(m, "enter")) {
-		t.Error("the last entry does not quit")
+}
+
+// Opening the control menu must not leave an old choice for Enter.
+func TestControlStartsAtItsFirstAction(t *testing.T) {
+	m := full(t)
+	press(m, "down", "6", "end", "esc", "6")
+	if actions := m.actions(); actions[m.at(actions)].key != "R" {
+		t.Errorf("%s is chosen", actions[m.at(actions)].key)
+	}
+}
+
+func TestNothingYet(t *testing.T) {
+	m := newModel(Options{Data: t.TempDir()})
+	m.width, m.height = 80, 24
+	refresh(t, m)
+	has(t, m, "No runs yet.", "harbour run")
+	press(m, "down", "enter", "right", "end", "home", "-", "+", "r", "s", "c", "n")
+	has(t, m, "The folder where Harbour was opened has no harbour.yml file.")
+	if m.menu != menuControl || m.ask != nil {
+		t.Errorf("menu %d", m.menu)
 	}
 }
 
@@ -264,6 +526,9 @@ func TestLeaving(t *testing.T) {
 		t.Error("looking around needs no question")
 	}
 	m.First = &Launched{ID: m.runs[0].ID}
+	if !quits(press(m, "q")) {
+		t.Error("the run goes on, so q needs no question")
+	}
 	if quits(press(m, "ctrl+c")) || m.ask == nil {
 		t.Fatal("the panel closed without a question")
 	}
@@ -275,7 +540,7 @@ func TestLeaving(t *testing.T) {
 		t.Error("the second Ctrl+C does not close the panel")
 	}
 	m.ask, m.First = nil, &Launched{ID: m.runs[1].ID}
-	if !quits(press(m, "q")) {
+	if !quits(press(m, "ctrl+c")) {
 		t.Error("an ended run needs no question")
 	}
 }
@@ -289,7 +554,7 @@ func TestClosingByItself(t *testing.T) {
 	}
 	m.First = &Launched{ID: m.runs[1].ID}
 	refresh(t, m)
-	if !strings.Contains(screen(m), "closes in 10s") {
+	if !strings.Contains(screen(m), "Closes in 10s") {
 		t.Errorf("no warning:\n%s", screen(m))
 	}
 	late := frameMsg(time.Now().Add(closeTime + time.Second))
@@ -336,13 +601,25 @@ func TestProgress(t *testing.T) {
 	m := newModel(Options{Data: data})
 	refresh(t, m)
 	m.now = now
-	if done, left := m.progress(m.current()); left != 2*time.Second || done < 0.79 || done > 0.81 {
-		t.Errorf("%v done, %v left", done, left)
+	if p := m.progress(m.current(), m.logs[m.chosen]); p.left != 2*time.Second || p.done < 0.79 || p.done > 0.81 {
+		t.Errorf("%v done, %v left", p.done, p.left)
 	}
-	for after, want := range map[time.Duration]string{1500 * time.Millisecond: "about 0.5s left", 3 * time.Second: "longer than last time"} {
-		m.now = now.Add(after)
-		if got := m.headline(m.current(), 80)[0]; !strings.Contains(got, want) {
-			t.Errorf("after %v: %q", after, got)
+	m.width, m.height = 80, 24
+	for after, want := range map[time.Duration]string{0: "about 2s", 5 * time.Second: "It takes longer than last"} {
+		m.now, m.menu = now.Add(after), menuRuns
+		has(t, m, "Running step 2 of 2", want, "█")
+	}
+	m.now, m.menu = now, menuSteps
+	has(t, m, "Previous 4.0s", "50%", "█")
+}
+
+func TestGaugeOfTheChosenItem(t *testing.T) {
+	m := &model{theme: blue}
+	for chosen, want := range map[bool]string{true: "▓▓░░", false: "██░░"} {
+		c := newCanvas(10, 1, m.theme.page)
+		m.put(c, 0, 0, 10, "   "+m.gauge(0.5, 4), chosen)
+		if got := ansi.Strip(c.String()); !strings.Contains(got, want) {
+			t.Errorf("chosen %v: got %q, want %q", chosen, got, want)
 		}
 	}
 }
