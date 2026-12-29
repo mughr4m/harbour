@@ -13,6 +13,7 @@ This file lists the changes that users will notice. The format follows [Keep a C
 - `history: true` in a recipe gives the machine the Git history of the project, with its tags
 - `harbour show` prints a finished run and its log
 - `harbour check` finds the mistakes in a recipe and shows what would run
+- The logo and the [rules for its colors](docs/brand.md)
 - License, project documents and repository checks
 - Public roadmap with a milestone for each stage and an issue for each planned feature
 
