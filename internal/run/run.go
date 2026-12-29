@@ -43,6 +43,7 @@ const (
 
 // Result describes a finished run.
 type Result struct {
+	Member
 	ID            string          `json:"id"`
 	Status        Status          `json:"status"`
 	Reason        string          `json:"reason,omitempty"`
@@ -59,6 +60,10 @@ type Result struct {
 	Tests         *Tests          `json:"tests,omitempty"`
 	Files         []File          `json:"files,omitempty"`
 	Folder        string          `json:"folder,omitempty"`
+
+	// Only the result of a whole set has these.
+	Versions []*Result `json:"versions,omitempty"`
+	NotRun   []string  `json:"versions_not_run,omitempty"` // The versions that were left out.
 }
 
 // StepResult describes one step.
@@ -78,6 +83,7 @@ type StepResult struct {
 type Options struct {
 	ID     string // Made by NewID. Empty for a new one.
 	Folder string // Any folder inside the project.
+	Only   string // The name or value of the versions to run. Empty for all.
 	Data   string // Harbour's own folder.
 	Engine engine.Engine
 	Emit   func(Event)
@@ -118,7 +124,10 @@ type runner struct {
 	log    *journal
 	result *Result
 	recipe *recipe.Recipe
-	doors  int // The most steps that run at the same time.
+	common *common
+	began  time.Time // Unlike the time in the result, it is safe against changes of the clock.
+	helper string    // The folder of the helper program.
+	doors  int       // The most steps that run at the same time.
 
 	collecting sync.Mutex // Guards what the steps hand over, which is the next group and parts of the result.
 
@@ -131,15 +140,36 @@ type runner struct {
 
 // Run tests a project and always returns a result.
 func Run(ctx context.Context, options Options) *Result {
-	started := time.Now()
-	r := &runner{Options: options, result: &Result{ID: options.ID, Started: started.UTC()}}
-	if r.result.ID == "" {
-		r.result.ID = NewID(started)
+	if options.ID == "" {
+		options.ID = NewID(time.Now())
 	}
-	r.log = newJournal(options.Emit)
-	err := r.run(ctx)
+	r := newRunner(options)
+	err := r.load()
+	if err == nil && (len(r.recipe.Versions) > 0 || r.Only != "") {
+		return r.versions(ctx)
+	}
+	defer r.common.close()
+	if err == nil {
+		err = r.start(ctx)
+	}
+	if err == nil {
+		err = r.finish(ctx)
+	}
+	return r.end(ctx, err)
+}
+
+func newRunner(options Options) *runner {
+	began := time.Now()
+	return &runner{
+		Options: options, log: newJournal(options.Emit), common: &common{}, began: began,
+		result: &Result{ID: options.ID, Started: began.UTC()},
+	}
+}
+
+// end notes the outcome and saves the result.
+func (r *runner) end(ctx context.Context, err error) *Result {
 	r.conclude(ctx, err)
-	r.result.Milliseconds = time.Since(started).Milliseconds() - r.result.Waited
+	r.result.Milliseconds = time.Since(r.began).Milliseconds() - r.result.Waited
 	if err := r.save(); err != nil && r.result.Status == Passed {
 		r.result.Status, r.result.Reason = Broken, "the result could not be saved: "+err.Error()
 	}
@@ -170,14 +200,8 @@ func (r *runner) conclude(ctx context.Context, err error) {
 	}
 }
 
-func (r *runner) run(ctx context.Context) error {
-	if !wholeID.MatchString(r.result.ID) {
-		return stop(Invalid, "%q is not the number of a run", r.result.ID)
-	}
-	project, err := r.load()
-	if err != nil {
-		return err
-	}
+// start prepares everything up to the point where the run is on the list.
+func (r *runner) start(ctx context.Context) error {
 	if err := r.Engine.Prepare(ctx); err != nil {
 		return err
 	}
@@ -193,6 +217,7 @@ func (r *runner) run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	r.helper = helper
 	folder := filepath.Join(r.Data, "runs", r.result.ID)
 	if err := os.MkdirAll(folder, 0o700); err != nil {
 		return err
@@ -201,45 +226,58 @@ func (r *runner) run(ctx context.Context) error {
 	if err := r.log.saveTo(filepath.Join(folder, "log.jsonl")); err != nil {
 		return err
 	}
-	if err := r.announce(); err != nil {
-		return err
-	}
+	return r.announce()
+}
+
+// finish waits for its turn and runs the steps.
+func (r *runner) finish(ctx context.Context) error {
 	if err := r.wait(ctx); err != nil {
 		return err
 	}
-	archive, err := r.copy(ctx, project, folder)
+	archive, err := r.copy(ctx)
 	if err != nil {
 		return err
 	}
-	defer archive.Close()
+	if err := r.download(ctx); err != nil {
+		return err
+	}
+	return r.inMachine(ctx, archive)
+}
 
+func (r *runner) download(ctx context.Context) (err error) {
+	r.common.images.Lock()
+	defer r.common.images.Unlock()
 	r.result.ImageChecksum, err = r.Engine.Image(ctx, r.recipe.Image, func() {
 		r.log.say("", "Downloading %s. This happens once.", r.recipe.Image)
 	})
-	if err != nil {
-		return err
-	}
-	return r.inMachine(ctx, helper, archive)
+	return err
 }
 
 // load finds and reads the recipe.
-func (r *runner) load() (project string, err error) {
-	project, err = source.FindRoot(r.Folder, recipe.FileName)
+func (r *runner) load() error {
+	if len(r.ID) != setLength || !wholeID.MatchString(r.ID) {
+		return stop(Invalid, "%q is not the number of a run", r.ID)
+	}
+	project, err := source.FindRoot(r.Folder, recipe.FileName)
 	if err != nil {
-		return "", stop(Invalid, "%v", err)
+		return stop(Invalid, "%v", err)
 	}
 	r.result.Project = project
-	r.recipe, err = Load(project)
+	found, err := Load(project)
 	var problems recipe.Problems
 	if errors.As(err, &problems) {
 		r.result.Problems = problems
-		return "", stop(Invalid, "the recipe has %d %s", len(problems), plural(len(problems), "mistake", "mistakes"))
+		return stop(Invalid, "the recipe has %d %s", len(problems), plural(len(problems), "mistake", "mistakes"))
 	}
 	if err != nil {
-		return "", err
+		return err
 	}
-	r.result.Recipe, r.result.Image = r.recipe.Checksum(), r.recipe.Image
-	return project, nil
+	r.use(found)
+	return nil
+}
+
+func (r *runner) use(recipe *recipe.Recipe) {
+	r.recipe, r.result.Recipe, r.result.Image = recipe, recipe.Checksum(), recipe.Image
 }
 
 // Load reads the recipe in a project's root folder.
@@ -277,31 +315,15 @@ func (r *runner) allowed(ctx context.Context) error {
 	return nil
 }
 
-// copy takes the fixed copy of the project that the whole run uses.
-func (r *runner) copy(ctx context.Context, project, folder string) (*os.File, error) {
-	archive, err := os.CreateTemp(folder, "source-*.tar")
-	if err != nil {
-		return nil, err
+// copy takes the fixed copy of the project that the whole run uses. The first
+// version that has its turn takes it for all.
+func (r *runner) copy(ctx context.Context) (io.Reader, error) {
+	c := r.common
+	c.once.Do(func() { c.archive, c.source, c.err = r.archive(ctx) })
+	if c.err != nil {
+		return nil, c.err
 	}
-	// The open file stays readable, and nothing is left behind.
-	if err := os.Remove(archive.Name()); err != nil {
-		archive.Close()
-		return nil, err
-	}
-	r.result.Source, err = source.Write(ctx, project, archive, r.recipe.History)
-	if err == nil {
-		_, err = archive.Seek(0, io.SeekStart)
-	}
-	if err != nil {
-		archive.Close()
-		if ctx.Err() != nil {
-			return nil, err
-		}
-		if errors.Is(err, source.ErrHistory) {
-			return nil, stop(Invalid, "%v", err)
-		}
-		return nil, fmt.Errorf("the project could not be copied: %w", err)
-	}
+	r.result.Source = c.source
 	copied := r.result.Source
 	r.log.say("", "Copied %d %s, with uncommitted changes.", copied.Files, plural(copied.Files, "file", "files"))
 	if copied.Commits > 0 {
@@ -316,10 +338,34 @@ func (r *runner) copy(ctx context.Context, project, folder string) (*os.File, er
 	if len(copied.Folders) > 0 {
 		r.log.say("", "Left out repositories inside the project: %s", some(copied.Folders))
 	}
-	return archive, nil
+	return c.open()
 }
 
-func (r *runner) inMachine(ctx context.Context, helper string, archive io.Reader) (err error) {
+func (r *runner) archive(ctx context.Context) (*os.File, *source.Copy, error) {
+	archive, err := os.CreateTemp(r.result.Folder, "source-*.tar")
+	if err != nil {
+		return nil, nil, err
+	}
+	// The open file stays readable, and nothing is left behind.
+	if err := os.Remove(archive.Name()); err != nil {
+		archive.Close()
+		return nil, nil, err
+	}
+	copied, err := source.Write(ctx, r.result.Project, archive, r.recipe.History)
+	if err == nil {
+		return archive, copied, nil
+	}
+	archive.Close()
+	if ctx.Err() != nil {
+		return nil, nil, err
+	}
+	if errors.Is(err, source.ErrHistory) {
+		return nil, nil, stop(Invalid, "%v", err)
+	}
+	return nil, nil, fmt.Errorf("the project could not be copied: %w", err)
+}
+
+func (r *runner) inMachine(ctx context.Context, archive io.Reader) (err error) {
 	limits := r.recipe.Limits
 	r.doors = min(r.recipe.Width(), limits.CPUs)
 	setup, cancelSetup := context.WithTimeoutCause(ctx, setupTime, errors.New("the virtual machine was not ready in time"))
@@ -330,7 +376,7 @@ func (r *runner) inMachine(ctx context.Context, helper string, archive io.Reader
 		CPUs:   limits.CPUs,
 		Memory: limits.Memory,
 		Time:   limits.Time + graceTime,
-		Helper: helper,
+		Helper: r.helper,
 		Doors:  r.doors,
 	})
 	if err != nil {

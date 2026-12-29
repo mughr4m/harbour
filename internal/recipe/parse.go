@@ -31,7 +31,7 @@ const (
 )
 
 var (
-	recipeKeys = []string{"version", "name", "image", "tools", "limits", "history", "env", "network", "steps"}
+	recipeKeys = []string{"version", "name", "image", "tools", "limits", "history", "env", "network", "exclude", "steps"}
 	limitKeys  = []string{"cpus", "memory", "disk", "time"}
 	stepKeys   = []string{"name", "run", "dir", "network", "env", "root", "time", "keep", "reports", "needs"}
 
@@ -170,17 +170,18 @@ func (p *parser) fields(node *yaml.Node, what string, allowed []string) map[stri
 
 func (p *parser) recipe(node *yaml.Node) *Recipe {
 	fields := p.fields(node, "a recipe", recipeKeys)
-	recipe := &Recipe{Version: Version, Limits: DefaultLimits}
+	recipe := &Recipe{Version: Format, Limits: DefaultLimits}
 
 	if version := fields["version"]; version == nil {
 		p.add(node, "missing-version", "the recipe has no version", "Add \"version: 1\" as the first line.")
-	} else if version.Value != strconv.Itoa(Version) || version.Kind != yaml.ScalarNode {
-		p.add(version, "unsupported-version", fmt.Sprintf("this version of Harbour reads only recipes with \"version: %d\"", Version), "Update Harbour if the recipe is newer.")
+	} else if version.Value != strconv.Itoa(Format) || version.Kind != yaml.ScalarNode {
+		p.add(version, "unsupported-version", fmt.Sprintf("this version of Harbour reads only recipes with \"version: %d\"", Format), "Update Harbour if the recipe is newer.")
 	}
 	if name := fields["name"]; name != nil {
 		recipe.Name = p.line(name, "the name")
 	}
-	recipe.Image = p.image(node, fields["image"], fields["tools"])
+	var axes []*axis
+	recipe.Image, axes = p.image(node, fields["image"], fields["tools"])
 	if limits := fields["limits"]; limits != nil {
 		p.limits(limits, &recipe.Limits)
 	}
@@ -189,40 +190,38 @@ func (p *parser) recipe(node *yaml.Node) *Recipe {
 	}
 	env := map[string]string{}
 	if fields["env"] != nil {
-		env = p.env(fields["env"], nil)
+		env = p.env(fields["env"], nil, &axes)
 	}
 	var network []Site
 	if fields["network"] != nil {
 		network = p.sites(fields["network"])
 	}
 	recipe.Steps = p.steps(node, fields["steps"], env, network)
+	recipe.Versions = p.versions(recipe.Image, axes, fields["exclude"])
+	if len(recipe.Versions) > 0 {
+		recipe.Image = ""
+	}
 	return recipe
 }
 
-func (p *parser) image(recipe, image, tools *yaml.Node) string {
+// image finds the image, or a list of them.
+func (p *parser) image(recipe, image, tools *yaml.Node) (string, []*axis) {
 	switch {
 	case image == nil && tools == nil:
 		p.add(recipe, "missing-image", "the recipe names no tools and no image", "Add for example \"tools:\" with \"python: \\\"3.13\\\"\", or \"image: docker.io/library/debian:13\".")
 	case image != nil && tools != nil:
 		p.add(tools, "image-and-tools", "use either \"tools\" or \"image\"", "Remove one of them.")
+	case image != nil && image.Kind == yaml.SequenceNode:
+		a := p.list("image", image)
+		a.images = []string{}
+		for i, value := range a.values {
+			a.images = append(a.images, p.named(image.Content[i], value))
+		}
+		return "", []*axis{a}
 	case image != nil:
-		value := p.text(image, "the image")
-		if value == "" {
-			return ""
+		if value := p.text(image, "the image"); value != "" {
+			return p.named(image, value), nil
 		}
-		if !imagePattern.MatchString(value) {
-			p.add(image, "wrong-image", fmt.Sprintf("%q is not an image name", value), "Example: docker.io/library/debian:13")
-			return ""
-		}
-		// The image is downloaded outside the virtual machine, so a recipe must
-		// not send this computer to an address on its own network.
-		if first, _, found := strings.Cut(value, "/"); found && isRegistry(first) {
-			if _, err := ParseSite(first); err != nil {
-				p.add(image, "wrong-image", fmt.Sprintf("%q is not a public image source", first), "Use a site name such as ghcr.io.")
-				return ""
-			}
-		}
-		return fullImage(value)
 	default:
 		names := make([]string, 0, len(toolImages))
 		for name := range toolImages {
@@ -237,18 +236,44 @@ func (p *parser) image(recipe, image, tools *yaml.Node) string {
 			p.add(tools, "missing-image", "\"tools\" is empty", "Name one of: "+strings.Join(names, ", ")+".")
 		}
 		for name, node := range found {
-			version := p.text(node, "the version of "+name)
-			if version == "" {
-				continue
+			if node.Kind == yaml.SequenceNode {
+				a := p.list(name, node)
+				a.images = []string{}
+				for i, version := range a.values {
+					a.images = append(a.images, p.tool(node.Content[i], name, version))
+				}
+				return "", []*axis{a}
 			}
-			if !versionPattern.MatchString(version) {
-				p.add(node, "wrong-version", fmt.Sprintf("%q is not a version", version), "Example: \"3.13\"")
-				continue
+			if version := p.text(node, "the version of "+name); version != "" {
+				return p.tool(node, name, version), nil
 			}
-			return toolImages[name] + ":" + version
 		}
 	}
-	return ""
+	return "", nil
+}
+
+func (p *parser) tool(node *yaml.Node, name, version string) string {
+	if !versionPattern.MatchString(version) {
+		p.add(node, "wrong-version", fmt.Sprintf("%q is not a version", version), "Example: \"3.13\"")
+	}
+	return toolImages[name] + ":" + version
+}
+
+// named reads the name of an image.
+func (p *parser) named(node *yaml.Node, value string) string {
+	if !imagePattern.MatchString(value) {
+		p.add(node, "wrong-image", fmt.Sprintf("%q is not an image name", value), "Example: docker.io/library/debian:13")
+		return ""
+	}
+	// The image is downloaded outside the virtual machine, so a recipe must not
+	// send this computer to an address on its own network.
+	if first, _, found := strings.Cut(value, "/"); found && isRegistry(first) {
+		if _, err := ParseSite(first); err != nil {
+			p.add(node, "wrong-image", fmt.Sprintf("%q is not a public image source", first), "Use a site name such as ghcr.io.")
+			return ""
+		}
+	}
+	return fullImage(value)
 }
 
 // fullImage adds the parts of an image name that Docker's tools leave out.
@@ -357,7 +382,7 @@ func (p *parser) steps(recipe, node *yaml.Node, env map[string]string, network [
 			step.Dir = p.dir(n)
 		}
 		if n := fields["env"]; n != nil {
-			step.Env = p.env(n, env)
+			step.Env = p.env(n, env, nil)
 		}
 		if n := fields["network"]; n != nil {
 			step.Network = p.sites(n)
@@ -526,7 +551,8 @@ func (p *parser) dir(node *yaml.Node) string {
 	return clean
 }
 
-func (p *parser) env(node *yaml.Node, base map[string]string) map[string]string {
+// env reads variables. Only those of the whole recipe can have a list of values.
+func (p *parser) env(node *yaml.Node, base map[string]string, axes *[]*axis) map[string]string {
 	env := make(map[string]string, len(base))
 	for name, value := range base {
 		env[name] = value
@@ -544,6 +570,17 @@ func (p *parser) env(node *yaml.Node, base map[string]string) map[string]string 
 			continue
 		case seen[key.Value]:
 			p.add(key, "repeated-key", fmt.Sprintf("%q appears twice in \"env\"", key.Value), "Keep one of them.")
+			continue
+		case value.Kind == yaml.SequenceNode && axes == nil:
+			p.add(value, "wrong-type", fmt.Sprintf("the value of %s must be text", key.Value), "Move the list to the \"env\" of the recipe, which runs all steps once for each value.")
+			continue
+		case value.Kind == yaml.SequenceNode:
+			seen[key.Value] = true
+			if slices.ContainsFunc(*axes, func(a *axis) bool { return a.key == key.Value }) {
+				p.add(key, "repeated-key", fmt.Sprintf("%q is also the name of another list", key.Value), "Choose another name for the variable.")
+				continue
+			}
+			*axes = append(*axes, p.list(key.Value, value))
 			continue
 		case value.Kind != yaml.ScalarNode:
 			p.add(value, "wrong-type", fmt.Sprintf("the value of %s must be text", key.Value), "")

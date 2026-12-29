@@ -33,6 +33,7 @@ type fake struct {
 	met       chan struct{} // Closed when two steps have the script "meet".
 	meeting   int
 	proxies   map[string]string // Of each script.
+	unpacked  []int64           // The size of each copy of the project.
 }
 
 func (f *fake) Prepare(context.Context) error { return nil }
@@ -42,6 +43,8 @@ func (f *fake) Capacity(context.Context) (engine.Capacity, error) {
 func (f *fake) Image(context.Context, string, func()) (string, error) { return "sha256:test", nil }
 func (f *fake) Clean(context.Context) (int, error)                    { return 0, nil }
 func (f *fake) Start(_ context.Context, spec engine.Spec) (engine.Machine, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.started = append(f.started, spec)
 	if f.startErr != nil {
 		return nil, f.startErr
@@ -59,6 +62,8 @@ func (f *fake) Disk() (int64, error) {
 	return f.disk, nil
 }
 func (f *fake) Destroy(ctx context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.destroyed++
 	return ctx.Err()
 }
@@ -73,7 +78,10 @@ func (f *fake) Exec(ctx context.Context, c engine.Command) (int, error) {
 		<-ctx.Done()
 		return 0, ctx.Err()
 	case "unpack":
-		_, err := io.Copy(io.Discard, c.Stdin)
+		size, err := io.Copy(io.Discard, c.Stdin)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.unpacked = append(f.unpacked, size)
 		return 0, err
 	case "collect":
 		return 0, f.send(c.Stdout)
@@ -99,6 +107,11 @@ func (f *fake) Exec(ctx context.Context, c engine.Command) (int, error) {
 			}
 		case "slow":
 			time.Sleep(200 * time.Millisecond)
+		case "fail on b":
+			if c.Env["V"] != "b" {
+				return 0, nil
+			}
+			return 7, nil
 		case "fail":
 			_, _ = c.Stderr.Write([]byte("bad\n"))
 			return 7, nil

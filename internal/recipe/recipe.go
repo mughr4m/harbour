@@ -18,18 +18,22 @@ import (
 // FileName is the recipe's name in the root folder of a project.
 const FileName = "harbour.yml"
 
-// Version is the only recipe format that this program reads.
-const Version = 1
+// Format is the only version of the recipe format that this program reads.
+const Format = 1
 
 // Recipe is the resolved form: every default is filled in, and the runner uses
 // nothing else.
 type Recipe struct {
 	Version int    `json:"version"`
 	Name    string `json:"name,omitempty"`
-	Image   string `json:"image"`
+	Image   string `json:"image,omitempty"`
 	Limits  Limits `json:"limits"`
 	History bool   `json:"history,omitempty"` // Copy the Git history as well.
 	Steps   []Step `json:"steps"`
+
+	// Versions are the combinations to run the steps with. Each one has its own
+	// image. A recipe without lists has none, and an image instead.
+	Versions []Version `json:"versions,omitempty"`
 }
 
 // Limits are the most that one run may use.

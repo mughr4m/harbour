@@ -34,6 +34,8 @@ The project needs a `harbour.yml` file, which is described [below](#a-recipe). `
 4. It reads the test reports that the recipe names, and lists the failed tests with their messages.
 5. It saves the log, the result and the files that the recipe keeps, and removes the machine.
 
+A recipe can list several versions of a tool. Harbour then does this once for each version, and `harbour run --only 3.13` tests one of them.
+
 In a terminal, `harbour run` shows all of this live. When a program reads the output, or with `--plain`, it prints lines.
 
 `harbour check` reads a recipe without running it. `harbour show` prints a finished run again, and `harbour files` lists or copies its files. These commands have a `--json` option for scripts, and `harbour help` lists the exit codes.
@@ -44,7 +46,7 @@ In a terminal, `harbour run` shows all of this live. When a program reads the ou
 
 ![The live panel in blue. The Runs menu lists four projects with their state and time. The project shop is chosen, and its steps are listed below: three passed, Build is running and Package is pending. The help on the right shows 62%, about 59 seconds left, the machine and the image. The bottom lines name the keys.](assets/readme/panel.png)
 
-There are six menus. Runs lists the projects, and Steps, Output, Tests and Files show the details of the chosen run. Control lists every action with its key.
+There are six menus. Runs lists the projects, with a line for each version, and Steps, Output, Tests and Files show the details of the chosen run. Control lists every action with its key.
 
 | Key | What it does |
 |:--|:--|
@@ -52,7 +54,8 @@ There are six menus. Runs lists the projects, and Steps, Output, Tests and Files
 | `↑` `↓` | Choose an item. The help on the right describes it |
 | `Enter`, `Esc` | Open the item, go back |
 | `-`, `+` | Show an older or a newer run of the project |
-| `R`, `S` | Run the project again, stop the run |
+| `R`, `S` | Run the project again, stop the run. Both apply to all versions of the project |
+| `O` | Run only the chosen version, if the project has several |
 | `N` | Run the project in the folder where the panel was opened |
 | `C` | Copy the files that the run kept to the Downloads folder |
 | `V` | Change the colors: blue, gray, or those of the terminal |

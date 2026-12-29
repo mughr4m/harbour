@@ -5,7 +5,9 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -124,5 +126,114 @@ func TestPrinterNamesStepsAtTheSameTime(t *testing.T) {
 		if !strings.Contains(out.String(), line) {
 			t.Errorf("%q is missing from %s", line, &out)
 		}
+	}
+}
+
+const twoVersions = "version: 1\ntools: {python: [\"3.12\", \"3.13\"]}\nsteps: [{run: ls}]\n"
+
+func TestCheckNamesTheVersions(t *testing.T) {
+	var out, errors bytes.Buffer
+	code := command([]string{"check", write(t, twoVersions)}, &out, &errors)
+	want := "It runs 1 step for each of 2 versions:\n  python 3.12, with docker.io/library/python:3.12\n  python 3.13, with docker.io/library/python:3.13\n"
+	if code != exitPassed || !strings.HasSuffix(out.String(), want) {
+		t.Errorf("%d %s %s", code, &out, &errors)
+	}
+}
+
+// saveSet saves a run of two versions, of which the second failed. Each version
+// kept one file.
+func saveSet(t *testing.T) (id string) {
+	t.Helper()
+	data := t.TempDir()
+	t.Setenv("HARBOUR_DATA", data)
+	id = "20260101-000000-abcdef"
+	for i, name := range []string{"python 3.12", "python 3.13"} {
+		one := fmt.Sprintf("%s-%02d", id, i+1)
+		folder := filepath.Join(data, "runs", one)
+		if err := os.MkdirAll(filepath.Join(folder, "files"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		text := []byte("made by " + name)
+		sum := fmt.Sprintf("%x", sha256.Sum256(text))
+		result := &run.Result{
+			Member: run.Member{Set: id, VersionName: name, SetSize: 2, AllVersions: []string{"python 3.12", "python 3.13", "python 3.14"}},
+			ID:     one, Status: run.Passed, Milliseconds: 1000,
+			Steps: []run.StepResult{{Name: "Test", Status: run.Passed}},
+			Files: []run.File{{Path: "out/a.txt", Step: "Test", Bytes: int64(len(text)), SHA256: sum}},
+		}
+		if i == 1 {
+			result.Status, result.Reason, result.Steps[0].Status = run.Failed, `"Test" ended with exit code 1`, run.Failed
+		}
+		saved, err := json.Marshal(result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		event := fmt.Sprintf(`{"step":"Test","source":"stdout","text":"hello from %d"}`+"\n", i)
+		for file, content := range map[string][]byte{"result.json": saved, "log.jsonl": []byte(event), "files/" + sum: text} {
+			if err := os.WriteFile(filepath.Join(folder, file), content, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return id
+}
+
+func TestSavedVersions(t *testing.T) {
+	id := saveSet(t)
+	target := filepath.Join(t.TempDir(), "copy")
+	for name, test := range map[string]struct {
+		args  []string
+		parts []string
+		not   string
+	}{
+		"set":         {[]string{"show"}, []string{"● python 3.13\n", "✓ python 3.12 1s", "✗ python 3.13 1s", "- python 3.14 (not run)", "Failed: 1 of 2 versions did not pass: python 3.13", "harbour show --log " + id + "-02"}, "● python 3.12"},
+		"log":         {[]string{"show", "--log", id}, []string{"  python 3.12 │ hello from 0\n", "  python 3.13 │ hello from 1\n"}, ""},
+		"one version": {[]string{"show", "--log", id + "-01"}, []string{"hello from 0", "Passed in 1s"}, "3.13"},
+		"files":       {[]string{"files"}, []string{"python 3.12\n", "python 3.13\n", "out/a.txt"}, ""},
+		"files --to":  {[]string{"files", "--to", target}, []string{"Copied 2 files"}, ""},
+		"files JSON":  {[]string{"files", "--json"}, []string{`"version_name":"python 3.13"`, `"path":"out/a.txt"`}, ""},
+	} {
+		var out, errors bytes.Buffer
+		if code := command(test.args, &out, &errors); code != exitPassed || errors.Len() != 0 {
+			t.Errorf("%s: %d %s", name, code, &errors)
+		}
+		for _, part := range test.parts {
+			if !strings.Contains(out.String(), part) {
+				t.Errorf("%s: %q is missing from %s", name, part, &out)
+			}
+		}
+		if test.not != "" && strings.Contains(out.String(), test.not) {
+			t.Errorf("%s: %q is in %s", name, test.not, &out)
+		}
+	}
+	for folder, want := range map[string]string{"01-python-3.12": "made by python 3.12", "02-python-3.13": "made by python 3.13"} {
+		if text, err := os.ReadFile(filepath.Join(target, folder, "out", "a.txt")); err != nil || string(text) != want {
+			t.Errorf("%s: %q %v", folder, text, err)
+		}
+	}
+}
+
+func TestPrinterNamesVersions(t *testing.T) {
+	var out bytes.Buffer
+	p := newPrinter(&out, false)
+	for _, event := range []run.Event{
+		{VersionName: "node 22", Step: "Lint", Source: run.Begin, Text: "Lint"},
+		{VersionName: "node 24", Step: "Lint", Source: run.Begin, Text: "Lint"},
+		{VersionName: "node 22", Step: "Lint", Source: run.Stdout, Text: "one step each"},
+		{VersionName: "node 24", Step: "Test", Source: run.Begin, Text: "Test"},
+		{VersionName: "node 24", Step: "Test", Source: run.Stdout, Text: "two steps"},
+		{VersionName: "node 22", Step: "Lint", Source: run.End, Result: &run.StepResult{Name: "Lint", Status: run.Passed}},
+	} {
+		p.event(event)
+	}
+	for _, line := range []string{"● node 22: Lint\n", "  node 22 │ one step each\n", "  node 24: Test │ two steps\n", "✓ node 22: Lint "} {
+		if !strings.Contains(out.String(), line) {
+			t.Errorf("%q is missing from %s", line, &out)
+		}
+	}
+	out.Reset()
+	p.result(&run.Result{Status: run.Passed, Versions: []*run.Result{{Member: run.Member{VersionName: "a"}, Status: run.Passed}}, NotRun: []string{"b"}})
+	if !strings.Contains(out.String(), "Passed for 1 of 2 versions") {
+		t.Errorf("a part of the versions looks like all of them: %s", &out)
 	}
 }

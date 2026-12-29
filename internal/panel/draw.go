@@ -166,7 +166,7 @@ func (m *model) drawMenus(c *canvas) {
 		x += len(name) + 3
 	}
 	if o := m.current(); o != nil {
-		right := ansi.Truncate(clean(o.Name), 24, "…") + " [" + stateOf(o.State, o.Waiting) + "] "
+		right := shorten(clean(o.Name), o, 32) + " [" + stateOf(o.State, o.Waiting) + "] "
 		if at := c.width - ansi.StringWidth(right); at > x {
 			c.text(at, 1, c.width-at, m.theme.menus, right)
 		}
@@ -299,11 +299,16 @@ func (m *model) drawItems(c *canvas, a area) help {
 		a.height -= below
 		m.drawBelow(c, area{a.x, a.y + a.height, a.width, below})
 	}
-	names := make([]string, len(m.home))
+	names, most := make([]string, len(m.home)), 0
 	for i, o := range m.home {
-		names[i] = m.called(o)
+		width := a.width / 3
+		if o.VersionName != "" {
+			width = a.width / 2
+		}
+		names[i] = m.called(o, max(width, 14))
+		most = max(most, ansi.StringWidth(names[i]))
 	}
-	most, at := longest(names, a.width), m.place()
+	at := m.place()
 	from := min(max(at-a.height/2, 0), max(len(m.home)-a.height, 0))
 	for i, o := range m.home[from:min(from+a.height, len(m.home))] {
 		if from+i == at && m.current() != nil {
@@ -329,7 +334,7 @@ func (m *model) drawItems(c *canvas, a area) help {
 func (m *model) drawBelow(c *canvas, a area) {
 	o, l := m.current(), m.log()
 	c.across(a.x-1, a.y, a.x+a.width, m.theme.lines)
-	c.text(a.x, a.y+1, a.width, m.theme.page, m.columns("Steps of "+m.called(o), a.width, true))
+	c.text(a.x, a.y+1, a.width, m.theme.page, m.columns("Steps of "+m.called(o, max(a.width-31, 14)), a.width, true))
 	a.y, a.height = a.y+2, a.height-2
 	if l == nil {
 		return
@@ -357,12 +362,28 @@ func (m *model) time(o *run.Overview) string {
 
 // called is the name of a run. It has the folder too if two projects have the
 // same name.
-func (m *model) called(o *run.Overview) string {
+func (m *model) called(o *run.Overview, width int) string {
 	name := clean(o.Name)
 	if slices.ContainsFunc(m.home, func(other *run.Overview) bool { return other.Name == o.Name && other.Project != o.Project }) {
 		name += " in " + clean(filepath.Base(filepath.Dir(o.Project)))
 	}
-	return name
+	return shorten(name, o, width)
+}
+
+// shorten adds the version to the name of a run. If both are too long, the name
+// is cut first, because the version makes the difference between two lines. A
+// long version loses its middle, because versions often differ only at the end.
+func shorten(name string, o *run.Overview, width int) string {
+	if o.VersionName == "" {
+		return ansi.Truncate(name, width, "…")
+	}
+	version := clean(o.VersionName)
+	name = ansi.Truncate(name, max(width-ansi.StringWidth(version)-2, 6), "…") + ": "
+	room, long := width-ansi.StringWidth(name), ansi.StringWidth(version)
+	if long > room && room > 4 {
+		version = ansi.Truncate(version, room/2, "") + "…" + ansi.TruncateLeft(version, long-(room-room/2-1), "")
+	}
+	return ansi.Truncate(name+version, width, "…")
 }
 
 func testName(test junit.Test) string {
@@ -509,7 +530,7 @@ func (m *model) aboutRun(o *run.Overview) (a help) {
 func (m *model) history(o *run.Overview) (number, total int, letters string) {
 	const most = 12
 	for _, other := range m.runs { // The newest is first.
-		if other.Project != o.Project {
+		if !alike(other, o) {
 			continue
 		}
 		total++
@@ -957,7 +978,7 @@ func (m *model) progress(o *run.Overview, l *log) progress {
 // passed before this one. It is empty if there is none.
 func (m *model) expected(o *run.Overview) []time.Duration {
 	at := slices.IndexFunc(m.runs, func(old *run.Overview) bool {
-		return old.ID < o.ID && old.State == run.Passed && old.Project == o.Project && len(old.Result.Steps) == len(o.Steps) && slices.Equal(old.Steps, o.Steps)
+		return old.ID < o.ID && old.State == run.Passed && alike(old, o) && len(old.Result.Steps) == len(o.Steps) && slices.Equal(old.Steps, o.Steps)
 	})
 	if at < 0 {
 		return nil

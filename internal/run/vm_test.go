@@ -57,8 +57,10 @@ func inVM(t *testing.T, ctx context.Context, recipe string, files map[string]str
 	if left, _ := filepath.Glob(filepath.Join(data, "*.sock")); len(left) != 0 {
 		t.Errorf("channels were left behind: %v", left)
 	}
-	if exists, err := apple.Exists(context.Background(), result.ID); err != nil || exists {
-		t.Errorf("the machine is still there: %v, %v", exists, err)
+	for _, one := range append(result.Versions, result) {
+		if exists, err := apple.Exists(context.Background(), one.ID); err != nil || exists {
+			t.Errorf("the machine is still there: %v, %v", exists, err)
+		}
 	}
 	return result, out.String()
 }
@@ -351,5 +353,33 @@ steps:
 	want(t, result, out, Exceeded, "endless processes left: 0")
 	if result.Steps[1].Status != Passed || result.Steps[2].Status != Skipped {
 		t.Errorf("%+v", result.Steps)
+	}
+}
+
+func TestVMVersions(t *testing.T) {
+	t.Parallel()
+	result, out := inVM(t, t.Context(), `
+limits: {memory: 1GB, cpus: 1}
+env: {V: [a, b]}
+steps:
+  - run: |
+      echo "version $V sees $(cat file.txt)"
+      echo changed > file.txt
+      echo "$V" > out.txt
+    keep: [out.txt]
+  - run: test "$V" = a
+`, map[string]string{"file.txt": "original"})
+	want(t, result, out, Failed, "stdout|version a sees original", "stdout|version b sees original")
+	if len(result.Versions) != 2 || result.Versions[0].Status != Passed || result.Versions[1].Status != Failed {
+		t.Fatalf("%s", result.Reason)
+	}
+	target := filepath.Join(t.TempDir(), "copy")
+	if err := Export(result, target); err != nil {
+		t.Fatal(err)
+	}
+	for folder, want := range map[string]string{"01-V-a": "a\n", "02-V-b": "b\n"} {
+		if text, err := os.ReadFile(filepath.Join(target, folder, "out.txt")); err != nil || string(text) != want {
+			t.Errorf("%s: %q %v", folder, text, err)
+		}
 	}
 }

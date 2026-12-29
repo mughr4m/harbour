@@ -114,7 +114,7 @@ func TestInterruptedRun(t *testing.T) {
 	if _, err := Find(data, ""); err == nil {
 		t.Error("a run without a result was found")
 	}
-	if left, err := endedRuns(filepath.Join(data, "runs")); err != nil || len(left) != 1 {
+	if left, err := endedSets(filepath.Join(data, "runs")); err != nil || len(left) != 1 {
 		t.Errorf("the cleanup does not see it: %v %v", left, err)
 	}
 }

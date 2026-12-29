@@ -27,6 +27,7 @@ const (
 
 // Plan describes a run from its start, so that other programs can show it.
 type Plan struct {
+	Member
 	ID      string    `json:"id"`
 	Project string    `json:"project"`
 	Name    string    `json:"name"`
@@ -48,7 +49,7 @@ const planFile = "run.json"
 // has a result, and the lock disappears with the process.
 func (r *runner) announce() error {
 	plan := Plan{
-		ID: r.result.ID, Project: r.result.Project, Name: r.recipe.Name, Image: r.recipe.Image,
+		Member: r.result.Member, ID: r.result.ID, Project: r.result.Project, Name: r.recipe.Name, Image: r.recipe.Image,
 		Started: r.result.Started, Process: os.Getpid(),
 		CPUs: r.recipe.Limits.CPUs, Memory: r.recipe.Limits.Memory, Share: r.most,
 	}
@@ -223,7 +224,7 @@ func look(folder string) *Overview {
 		result.Folder = folder
 		o.Result, o.State = result, result.Status
 		if !planned {
-			o.Plan = Plan{ID: result.ID, Project: result.Project, Name: filepath.Base(result.Project), Image: result.Image, Started: result.Started}
+			o.Plan = Plan{Member: result.Member, ID: result.ID, Project: result.Project, Name: filepath.Base(result.Project), Image: result.Image, Started: result.Started}
 			for _, step := range result.Steps {
 				o.Steps = append(o.Steps, step.Name)
 			}
