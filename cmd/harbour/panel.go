@@ -80,7 +80,7 @@ func openPanel(project string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "harbour:", err)
 		return exitProblem
 	}
-	options := panel.Options{Data: data, Launch: func(folder string) (*panel.Launched, error) {
+	options := panel.Options{Data: data, Version: version, Launch: func(folder string) (*panel.Launched, error) {
 		started, err := launch(folder)
 		if err != nil {
 			return nil, err

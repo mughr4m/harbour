@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -21,10 +22,11 @@ import (
 
 // Options say what the panel shows.
 type Options struct {
-	Data   string // Harbour's own folder.
-	Folder string // A project that the menu offers to run. Empty for none.
-	Launch func(folder string) (*Launched, error)
-	First  *Launched // A run that was just started. Empty to look around.
+	Data    string // Harbour's own folder.
+	Folder  string // A project that the menu offers to run. Empty for none.
+	Version string
+	Launch  func(folder string) (*Launched, error)
+	First   *Launched // A run that was just started. Empty to look around.
 }
 
 // Launched is a run in a process of its own.
@@ -81,6 +83,8 @@ type model struct {
 	action string // The chosen entry of the menu.
 	step   int    // The chosen step, or follow.
 	scroll int    // Lines from the end of the output, or from the top of a list.
+	inMenu bool   // The last key moved in the menu, so its entry is explained.
+	help   bool
 	ask    *question
 	note   string
 	ending string // The run that was asked to stop.
@@ -89,6 +93,8 @@ type model struct {
 	closes  time.Time // When it closes by itself.
 
 	now           time.Time
+	disk          disk
+	few           bool // The terminal has only sixteen colors.
 	width, height int
 }
 
@@ -96,9 +102,21 @@ const follow = -1
 
 // question replaces the menu until it is answered.
 type question struct {
-	text    string
-	answers []action
-	chosen  int
+	text, more string
+	answers    []action
+	chosen     int
+}
+
+// disk is the one that holds Harbour's folder.
+type disk struct{ free, size int64 }
+
+func diskOf(folder string) disk {
+	var stat syscall.Statfs_t
+	if syscall.Statfs(folder, &stat) != nil {
+		return disk{}
+	}
+	block := int64(stat.Bsize)
+	return disk{int64(stat.Bavail) * block, int64(stat.Blocks) * block}
 }
 
 type action struct {
@@ -110,6 +128,7 @@ type (
 	frameMsg time.Time
 	listMsg  struct {
 		runs []*run.Overview
+		disk disk
 		err  error
 	}
 	logMsg struct {
@@ -135,21 +154,26 @@ func newModel(o Options) *model {
 }
 
 func (m *model) Init() tea.Cmd {
-	commands := []tea.Cmd{m.list(0), frame()}
+	commands := []tea.Cmd{m.list(0), m.frame()}
 	if m.First != nil {
 		commands = append(commands, gone(m.First))
 	}
 	return tea.Batch(commands...)
 }
 
-func frame() tea.Cmd {
-	return tea.Tick(frameTime, func(t time.Time) tea.Msg { return frameMsg(t) })
+// frame draws often only while something moves.
+func (m *model) frame() tea.Cmd {
+	after := listTime
+	if slices.ContainsFunc(m.runs, func(o *run.Overview) bool { return o.State == run.Running }) {
+		after = frameTime
+	}
+	return tea.Tick(after, func(t time.Time) tea.Msg { return frameMsg(t) })
 }
 
 func (m *model) list(after time.Duration) tea.Cmd {
 	return tea.Tick(after, func(time.Time) tea.Msg {
 		runs, err := m.watcher.Runs()
-		return listMsg{runs, err}
+		return listMsg{runs, diskOf(m.Data), err}
 	})
 }
 
@@ -164,14 +188,16 @@ func (m *model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	switch message := message.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = message.Width, message.Height
+	case tea.ColorProfileMsg:
+		m.few = message.String() == "ANSI"
 	case frameMsg:
 		m.now = time.Time(message)
 		if !m.closes.IsZero() && !m.touched && m.now.After(m.closes) {
 			return m, tea.Quit
 		}
-		return m, tea.Batch(frame(), m.read())
+		return m, tea.Batch(m.frame(), m.read())
 	case listMsg:
-		m.runs, m.failure = message.runs, message.err
+		m.runs, m.disk, m.failure = message.runs, message.disk, message.err
 		if m.current() == nil && len(m.runs) > 0 && m.First == nil {
 			m.choose(m.runs[0].ID)
 		}
@@ -191,6 +217,8 @@ func (m *model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			if message.err != nil || message.last && len(message.events) == 0 {
 				m.log.close()
+			} else if len(message.events) > 0 {
+				return m, m.read() // There can be more.
 			}
 		} else {
 			message.log.close()
@@ -216,7 +244,7 @@ func (m *model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		m.note = clean(string(message))
 	case tea.KeyPressMsg:
 		m.touched, m.note = true, ""
-		return m, m.key(message.String())
+		return m, tea.Batch(m.key(message.String()), m.read())
 	}
 	return m, nil
 }
@@ -286,10 +314,19 @@ func (m *model) read() tea.Cmd {
 }
 
 func (m *model) key(key string) tea.Cmd {
+	if m.help {
+		m.help = false
+		if key != "ctrl+c" {
+			return nil
+		}
+	}
 	if m.ask != nil {
 		return m.answer(key)
 	}
+	m.inMenu = key == "left" || key == "right" || key == "h" || key == "l"
 	switch key {
+	case "?", "f1":
+		m.help = true
 	case "up", "k":
 		m.move(-1)
 	case "down", "j":
@@ -313,7 +350,7 @@ func (m *model) key(key string) tea.Cmd {
 	case "enter", "space":
 		actions := m.actions()
 		return actions[m.at(actions)].do()
-	case "q", "esc", "ctrl+c":
+	case "q", "esc", "ctrl+c", "f10":
 		return m.leave()
 	default:
 		for _, action := range m.actions() {
@@ -441,7 +478,7 @@ func (m *model) stop(o *run.Overview) tea.Cmd {
 }
 
 func (m *model) confirm(o *run.Overview) tea.Cmd {
-	m.ask = &question{text: "Stop this run?", answers: []action{
+	m.ask = &question{text: "Stop this run?", more: "Its virtual machine is removed. The log stays.", answers: []action{
 		{"no", "No", func() tea.Cmd { return nil }},
 		{"yes", "Yes, stop it", func() tea.Cmd { return m.stop(o) }},
 	}}
@@ -455,7 +492,7 @@ func (m *model) leave() tea.Cmd {
 	if m.First == nil || o != nil && o.State != run.Running {
 		return tea.Quit
 	}
-	m.ask = &question{text: "Not finished yet.", answers: []action{
+	m.ask = &question{text: "Not finished yet.", more: "The run can go on without this panel.", answers: []action{
 		{"watch", "Keep watching", func() tea.Cmd { return nil }},
 		{"close", "Close and let it run", func() tea.Cmd { return tea.Quit }},
 	}}

@@ -48,7 +48,7 @@ func newLog(o *run.Overview) *log {
 		return l
 	}
 	// The result is complete, also for runs whose log has no results of steps.
-	l.rows[0].state = run.Passed
+	l.rows[0].state, l.rows[0].begin = run.Passed, o.Started
 	l.rows[0].took = time.Duration(o.Result.Milliseconds) * time.Millisecond
 	for i, step := range o.Result.Steps {
 		if i+1 < len(l.rows) {
@@ -75,8 +75,9 @@ func (l *log) add(events []run.Event) {
 			if l.rows[0].state == run.Running {
 				l.rows[0].state, l.rows[0].took = run.Passed, event.Time.Sub(l.rows[0].begin)
 			}
+			at.begin = event.Time
 			if at.state == "" {
-				at.state, at.begin = run.Running, event.Time
+				at.state = run.Running
 			}
 		case run.End:
 			if event.Result != nil {

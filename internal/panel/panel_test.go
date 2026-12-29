@@ -56,6 +56,7 @@ func save(t *testing.T, data string, number int, name string, events []run.Event
 		result.ID, result.Project, result.Started = id, plan.Project, started
 		write("result.json", result)
 	} else {
+		write("room", 1<<30)
 		file, err := os.Open(filepath.Join(folder, "run.json"))
 		if err != nil {
 			t.Fatal(err)
@@ -72,7 +73,7 @@ func save(t *testing.T, data string, number int, name string, events []run.Event
 func refresh(t *testing.T, m *model) {
 	t.Helper()
 	runs, err := m.watcher.Runs()
-	m.Update(listMsg{runs, err})
+	m.Update(listMsg{runs, diskOf(m.Data), err})
 	for range 5 {
 		m.now = time.Now()
 		if command := m.read(); command != nil {
@@ -118,7 +119,7 @@ func full(t *testing.T) *model {
 	}, failedRun())
 	save(t, data, 2, "live", []run.Event{{Step: "Build", Source: run.Begin, Text: "Build", Time: time.Now()}, {Step: "Build", Source: run.Stdout, Text: "compiling"}}, nil)
 	m := newModel(Options{Data: data, Folder: "/p/other"})
-	m.width, m.height = 120, 34
+	m.width, m.height, m.now = 120, 34, time.Now()
 	refresh(t, m)
 	return m
 }
@@ -128,51 +129,66 @@ var colors = regexp.MustCompile(`\x1b\[[0-9;:]*m`)
 // Every size and view must fill the window exactly. Otherwise the terminal
 // scrolls or wraps, and hostile text could draw outside its pane.
 func TestDrawingFitsTheWindow(t *testing.T) {
-	m := full(t)
-	for _, id := range []string{m.runs[0].ID, m.runs[1].ID, "missing"} {
-		m.choose(id)
-		refresh(t, m)
-		for _, size := range [][2]int{{50, 14}, {60, 20}, {75, 24}, {76, 24}, {80, 24}, {120, 40}, {250, 70}} {
-			m.width, m.height = size[0], size[1]
-			for m.pane = range panes {
-				for _, m.view = range []view{viewBest, viewOutput, viewTests, viewFiles} {
-					for _, m.scroll = range []int{0, 3, 100000} {
-						for i, ask := range []*question{nil, {text: "Sure?", answers: []action{{"a", "Answer one", nil}, {"b", "Better not", nil}}, chosen: 1}} {
-							m.ask = ask
-							text := m.draw()
-							lines := strings.Split(text, "\n")
-							if len(lines) != m.height {
-								t.Fatalf("%v pane %d view %d ask %d: %d lines", size, m.pane, m.view, i, len(lines))
-							}
-							for n, line := range lines {
-								if width := ansi.StringWidth(line); width != m.width {
-									t.Fatalf("%v pane %d view %d: line %d has width %d: %q", size, m.pane, m.view, n, width, line)
-								}
-							}
-							if rest := colors.ReplaceAllString(text, ""); strings.ContainsAny(rest, "\x1b\a\r\t\u202e") {
-								t.Fatalf("a control code is on the screen: %q", rest)
-							}
-						}
-					}
-				}
-			}
-		}
+	for at := range 4 {
+		t.Run(fmt.Sprint(at), func(t *testing.T) {
+			t.Parallel()
+			m := full(t)
+			drawAll(t, m, []string{m.runs[0].ID, m.runs[1].ID, "missing", ""}[at])
+		})
 	}
+	m := full(t)
 	m.width, m.height = 30, 5
 	if text := screen(m); !strings.Contains(text, "larger") {
 		t.Errorf("small window: %q", text)
 	}
 }
 
+func drawAll(t *testing.T, m *model, id string) {
+	m.choose(id)
+	refresh(t, m)
+	for _, size := range [][2]int{{50, 14}, {60, 20}, {75, 24}, {76, 24}, {80, 24}, {120, 40}, {250, 70}} {
+		m.width, m.height = size[0], size[1]
+		for m.pane = range panes {
+			for _, m.view = range []view{viewBest, viewOutput, viewTests, viewFiles} {
+				for _, m.scroll = range []int{0, 3, 100000} {
+					for i, ask := range []*question{nil, nil, {text: "Sure?", more: "Nothing is lost.", answers: []action{{"a", "Answer one", nil}, {"b", "Better not", nil}, {"c", "Close and let it run", nil}}, chosen: 1}} {
+						m.ask, m.help = ask, i == 1
+						text := m.draw()
+						lines := strings.Split(text, "\n")
+						if len(lines) != m.height {
+							t.Fatalf("%v pane %d view %d ask %d: %d lines", size, m.pane, m.view, i, len(lines))
+						}
+						for n, line := range lines {
+							if width := ansi.StringWidth(line); width != m.width {
+								t.Fatalf("%v pane %d view %d: line %d has width %d: %q", size, m.pane, m.view, n, width, line)
+							}
+						}
+						rest := colors.ReplaceAllString(text, "")
+						if strings.ContainsAny(rest, "\x1b\a\r\t\u202e") {
+							t.Fatalf("a control code is on the screen: %q", rest)
+						}
+						if strings.Contains(rest, "╳") {
+							t.Fatalf("%v pane %d ask %d: two lines meet without a sign:\n%s", size, m.pane, i, rest)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestViews(t *testing.T) {
 	m := full(t)
-	if text := screen(m); !strings.Contains(text, "1 running, 1 ended") || !strings.Contains(text, "│ compiling") || !strings.Contains(text, "live") {
+	if text := screen(m); !strings.Contains(text, "1 running, 0 waiting") || !strings.Contains(text, "0 passed, 1 others") || !strings.Contains(text, "╡ RUNNING ╞") || !strings.Contains(text, "│ compiling") || !strings.Contains(text, "live") {
 		t.Errorf("the running run is not shown first:\n%s", text)
 	}
 	press(m, "down")
 	refresh(t, m)
 	if text := screen(m); !strings.Contains(text, "4 passed, 1 failed") || !strings.Contains(text, "a.js:7") {
 		t.Errorf("the failed test is not shown at once:\n%s", text)
+	}
+	if text := screen(m); !strings.Contains(text, "╡ FAILED ╞") || !strings.Contains(text, "► ") {
+		t.Errorf("the result is not named:\n%s", text)
 	}
 	press(m, "o")
 	if text := screen(m); !strings.Contains(text, "● Blocked x") || strings.Contains(text, "a.js:7") {
@@ -195,6 +211,64 @@ func TestMessagesOfHarbourStandOut(t *testing.T) {
 	want := "│ ● Blocked nothing\n● Waiting for another\n  run to end"
 	if got := ansi.Strip(strings.Join(m.output(r, 23, 10), "\n")); got != want {
 		t.Errorf("%q", got)
+	}
+}
+
+func TestHelp(t *testing.T) {
+	m := full(t)
+	press(m, "right")
+	if text := screen(m); !strings.Contains(text, "Ends this run and removes its virtual machine.") {
+		t.Errorf("the chosen entry is not explained:\n%s", text)
+	}
+	press(m, "?")
+	if text := screen(m); !strings.Contains(text, "╡ Help ╞") && !strings.Contains(text, "═╡ Help") || !strings.Contains(text, "go to the next pane") {
+		t.Errorf("no help:\n%s", text)
+	}
+	if quits(press(m, "q")) || m.help {
+		t.Error("a key must only close the help")
+	}
+	press(m, "?")
+	if !quits(press(m, "ctrl+c")) {
+		t.Error("Ctrl+C does not work in the help")
+	}
+}
+
+func TestExplanations(t *testing.T) {
+	m := full(t)
+	m.Folder = "/p/other"
+	for _, o := range m.runs {
+		m.choose(o.ID)
+		refresh(t, m)
+		m.inMenu = true
+		for _, action := range m.actions() {
+			if m.action = action.id; len(ansi.Strip(m.explain())) < 20 {
+				t.Errorf("the entry %s is not explained", action.id)
+			}
+		}
+	}
+}
+
+func TestChart(t *testing.T) {
+	begin := time.Now()
+	at := func(second int) time.Time { return begin.Add(time.Duration(second) * time.Second) }
+	m := &model{now: at(8)}
+	o := &run.Overview{Plan: run.Plan{Started: begin, Project: "/p", Steps: []string{"A", "B", "C"}}, State: run.Running}
+	m.log = &log{rows: []*row{
+		{state: run.Passed, begin: begin, took: 2 * time.Second},
+		{state: run.Failed, begin: at(2), took: 3 * time.Second},
+		{state: run.Running, begin: at(5)},
+		{},
+	}}
+	want := []string{" ██······", " ··███···", " ·····███", " ········"}
+	if got := m.chart(o, 8); ansi.Strip(strings.Join(got, "|")) != strings.Join(want, "|") {
+		t.Errorf("%q", ansi.Strip(strings.Join(got, "|")))
+	}
+	// An earlier run that passed says how long the rest takes.
+	old := &run.Result{Status: run.Passed, Milliseconds: 16000, Steps: []run.StepResult{{Milliseconds: 3000}, {Milliseconds: 7000}, {Milliseconds: 4000}}}
+	m.runs = []*run.Overview{{Plan: o.Plan, State: run.Passed, Result: old}}
+	want = []string{" █·······", " ·█▌·····", " ··▐█····", " ······░░"}
+	if got := m.chart(o, 8); ansi.Strip(strings.Join(got, "|")) != strings.Join(want, "|") {
+		t.Errorf("%q", ansi.Strip(strings.Join(got, "|")))
 	}
 }
 
