@@ -215,7 +215,11 @@ func (m *model) headline(o *run.Overview, width int) []string {
 		full := int(done * float64(size))
 		return []string{paint(cyan, strings.Repeat("━", full)) + paint(faint, strings.Repeat("─", size-full)) + label, ""}
 	case o.State == run.Passed:
-		return []string{paint("1;32", "Passed") + " in " + short(time.Duration(o.Result.Milliseconds)*time.Millisecond), ""}
+		text := paint("1;32", "Passed") + " in " + short(time.Duration(o.Result.Milliseconds)*time.Millisecond)
+		if o.Result.Waited > 0 {
+			text += ", after waiting " + short(time.Duration(o.Result.Waited)*time.Millisecond)
+		}
+		return []string{text, ""}
 	case o.State == run.Canceled:
 		return []string{paint("1;33", "Stopped") + " after " + short(time.Duration(o.Result.Milliseconds)*time.Millisecond), ""}
 	case o.Result == nil:

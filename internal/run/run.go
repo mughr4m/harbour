@@ -52,7 +52,8 @@ type Result struct {
 	ImageChecksum string          `json:"image_checksum,omitempty"`
 	Source        *source.Copy    `json:"source,omitempty"`
 	Started       time.Time       `json:"started"`
-	Milliseconds  int64           `json:"milliseconds"`
+	Waited        int64           `json:"waited_milliseconds,omitempty"` // For other runs to end.
+	Milliseconds  int64           `json:"milliseconds"`                  // Without the time it waited.
 	Steps         []StepResult    `json:"steps,omitempty"`
 	Tests         *Tests          `json:"tests,omitempty"`
 	Files         []File          `json:"files,omitempty"`
@@ -131,7 +132,7 @@ func Run(ctx context.Context, options Options) *Result {
 	r.log = newJournal(options.Emit)
 	err := r.run(ctx)
 	r.conclude(ctx, err)
-	r.result.Milliseconds = time.Since(started).Milliseconds()
+	r.result.Milliseconds = time.Since(started).Milliseconds() - r.result.Waited
 	if err := r.save(); err != nil && r.result.Status == Passed {
 		r.result.Status, r.result.Reason = Broken, "the result could not be saved: "+err.Error()
 	}

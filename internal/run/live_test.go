@@ -176,14 +176,19 @@ func TestRunsShareMemory(t *testing.T) {
 	if result := <-two; result.Status != Canceled || len(big.started) != 0 {
 		t.Errorf("%s: %s", result.Status, result.Reason)
 	}
+	least := (2 * waitEvery).Milliseconds()
 	if result := <-three; result.Status != Passed || len(small.started) != 1 {
 		t.Errorf("%s: %s", result.Status, result.Reason)
+	} else if result.Waited < least || result.Milliseconds >= least || result.Milliseconds < 0 {
+		t.Errorf("waited %d ms and ran for %d ms", result.Waited, result.Milliseconds)
 	}
 	if len(one) != 0 {
 		t.Error("the first run ended too early")
 	}
 	stopFirst()
-	<-one
+	if result := <-one; result.Waited != 0 {
+		t.Errorf("the first run waited %d ms", result.Waited)
+	}
 }
 
 func TestWrongRunNumber(t *testing.T) {
