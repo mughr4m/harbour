@@ -208,7 +208,7 @@ func (m *model) headline(o *run.Overview, width int) []string {
 			return []string{paint(cyan, "Running") + " for " + short(elapsed), ""}
 		}
 		label := fmt.Sprintf(" %3.0f%%  about %s left", done*100, short(left))
-		if left < time.Second {
+		if left == 0 {
 			label = "  longer than last time"
 		}
 		size := max(min(width-len(label), 40), 5)

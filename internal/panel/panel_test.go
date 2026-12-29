@@ -339,4 +339,10 @@ func TestProgress(t *testing.T) {
 	if done, left := m.progress(m.current()); left != 2*time.Second || done < 0.79 || done > 0.81 {
 		t.Errorf("%v done, %v left", done, left)
 	}
+	for after, want := range map[time.Duration]string{1500 * time.Millisecond: "about 0.5s left", 3 * time.Second: "longer than last time"} {
+		m.now = now.Add(after)
+		if got := m.headline(m.current(), 80)[0]; !strings.Contains(got, want) {
+			t.Errorf("after %v: %q", after, got)
+		}
+	}
 }
