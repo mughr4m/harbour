@@ -34,7 +34,7 @@ type background struct {
 	reason  *os.File // Its only output, which says why it could not start.
 }
 
-func launch(folder string) (*background, error) {
+func launch(folder, only string) (*background, error) {
 	program, err := os.Executable()
 	if err != nil {
 		return nil, err
@@ -45,7 +45,7 @@ func launch(folder string) (*background, error) {
 	}
 	_ = os.Remove(reason.Name()) // Both processes keep the open file.
 	id, ended := run.NewID(time.Now()), make(chan struct{})
-	command := exec.Command(program, "run", "--background", id, folder)
+	command := exec.Command(program, "run", "--background", id, "--only", only, folder)
 	command.Stdout, command.Stderr = reason, reason
 	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := command.Start(); err != nil {
@@ -60,7 +60,7 @@ func launch(folder string) (*background, error) {
 }
 
 // explain prints why a run that has ended could not start.
-func (b *background) explain(stdout io.Writer) int {
+func (b *background) explain(stdout, stderr io.Writer) int {
 	if _, err := b.reason.Seek(0, io.SeekStart); err != nil {
 		return exitProblem
 	}
@@ -70,18 +70,19 @@ func (b *background) explain(stdout io.Writer) int {
 	if code := b.command.ProcessState.ExitCode(); code > 0 {
 		return code
 	}
-	return exitProblem // Something ended the process.
+	fmt.Fprintln(stderr, "harbour: the run ended without a result") // Something ended the process.
+	return exitProblem
 }
 
 // openPanel shows the panel, for a new run of a project or to look around.
-func openPanel(project string, stdout, stderr io.Writer) int {
+func openPanel(project, only string, stdout, stderr io.Writer) int {
 	data, err := dataFolder()
 	if err != nil {
 		fmt.Fprintln(stderr, "harbour:", err)
 		return exitProblem
 	}
-	options := panel.Options{Data: data, Launch: func(folder string) (*panel.Launched, error) {
-		started, err := launch(folder)
+	options := panel.Options{Data: data, Launch: func(folder, only string) (*panel.Launched, error) {
+		started, err := launch(folder, only)
 		if err != nil {
 			return nil, err
 		}
@@ -90,7 +91,7 @@ func openPanel(project string, stdout, stderr io.Writer) int {
 	}}
 	var first *background
 	if project != "" {
-		if first, err = launch(project); err != nil {
+		if first, err = launch(project, only); err != nil {
 			fmt.Fprintln(stderr, "harbour:", err)
 			return exitProblem
 		}
@@ -99,27 +100,40 @@ func openPanel(project string, stdout, stderr io.Writer) int {
 	} else if here, err := source.FindRoot("", recipe.FileName); err == nil {
 		options.Folder = here
 	}
-	last, err := panel.Open(options)
-	if err != nil {
+	if err := panel.Open(options); err != nil {
 		fmt.Fprintln(stderr, "harbour: the panel ended:", err)
+		if project == "" {
+			return exitProblem
+		}
 	}
-	switch {
-	case project == "" && err != nil:
-		return exitProblem
-	case project == "":
+	if project == "" {
 		return exitPassed
-	case last != nil && last.Result != nil:
-		newPrinter(stdout, false).result(last.Result)
-		return exitCodes[last.Result.Status]
-	case last != nil && last.State == run.Interrupted:
-		fmt.Fprintln(stderr, "harbour: the run ended without a result")
-		return exitProblem
+	}
+	if !first.over(data) {
+		fmt.Fprintf(stdout, "Run %s goes on in the background. To see it again: harbour\n", first.ID)
+		return exitCanceled
+	}
+	if result, err := run.Find(data, first.ID); err == nil {
+		newPrinter(stdout, false).result(result)
+		return exitCodes[result.Status]
+	}
+	return first.explain(stdout, stderr)
+}
+
+// over reports whether the run has ended. Its process needs a moment after the
+// last result.
+func (b *background) over(data string) bool {
+	if _, err := run.Find(data, b.ID); err == nil {
+		select {
+		case <-b.Ended:
+		case <-time.After(5 * time.Second):
+		}
+		return true
 	}
 	select {
-	case <-first.Ended:
-		return first.explain(stdout)
+	case <-b.Ended:
+		return true
 	default:
+		return false
 	}
-	fmt.Fprintf(stdout, "Run %s goes on in the background. To see it again: harbour\n", first.ID)
-	return exitCanceled
 }

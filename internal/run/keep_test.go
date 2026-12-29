@@ -194,7 +194,7 @@ func TestPruneBySize(t *testing.T) {
 		if err := prune(folder, 100, test.bytes); err != nil {
 			t.Fatal(err)
 		}
-		if left, _ := finishedRuns(folder); len(left) != test.left || filepath.Base(left[len(left)-1]) != "3" {
+		if left, _ := endedSets(folder); len(left) != test.left || filepath.Base(left[len(left)-1][0]) != "3" {
 			t.Errorf("limit %d: %v", test.bytes, left)
 		}
 	}

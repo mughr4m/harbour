@@ -28,7 +28,8 @@ const usage = `Harbour tests a project in a throwaway virtual machine.
 
 Usage:
   harbour                                  Open the live panel with all runs
-  harbour run [--json] [--plain] [folder]  Run the recipe of a project
+  harbour run [--json] [--plain] [--only version] [folder]
+                                           Run the recipe of a project
   harbour check [--json] [--plan] [folder] Check the recipe without running it
   harbour show [--json] [--log] [run]      Show a finished run, or its whole log
   harbour files [--json] [--to folder] [run]
@@ -37,6 +38,9 @@ Usage:
 
 The recipe is the file harbour.yml in the project's root folder. A run is named
 by its number, or by the start of it. Without one, the latest run is used.
+
+A recipe can list several versions of a tool, and then runs once for each. With
+--only, it runs just for the versions with that name or value, such as 3.13.
 
 In a terminal, harbour run opens the live panel. A run goes on when the panel is
 closed. With --plain, or when a program reads the output, it prints lines.
@@ -72,7 +76,7 @@ func main() { os.Exit(command(os.Args[1:], os.Stdout, os.Stderr)) }
 func command(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		if interactive(stdout) {
-			return openPanel("", stdout, stderr)
+			return openPanel("", "", stdout, stderr)
 		}
 		fmt.Fprint(stderr, usage)
 		return exitMistake
@@ -123,15 +127,18 @@ func runCommand(args []string, stdout, stderr io.Writer) int {
 	asJSON := flags.Bool("json", false, "")
 	plain := flags.Bool("plain", false, "")
 	background := flags.String("background", "", "") // Used by the panel.
+	only := flags.String("only", "", "")
 	project, code, ok := argument(flags, args, stdout, stderr)
 	if !ok {
 		return code
 	}
 	if *background == "" && !*asJSON && !*plain && interactive(stdout) {
-		// A mistake in the recipe is easier to read as plain lines.
+		// A mistake is easier to read as plain lines.
 		if root, err := source.FindRoot(project, recipe.FileName); err == nil {
-			if _, err := run.Load(root); err == nil {
-				return openPanel(root, stdout, stderr)
+			if read, err := run.Load(root); err == nil {
+				if _, err = run.Pick(read, *only); err == nil {
+					return openPanel(root, *only, stdout, stderr)
+				}
 			}
 		}
 	}
@@ -158,8 +165,8 @@ func runCommand(args []string, stdout, stderr io.Writer) int {
 	if *background != "" {
 		emit = nil
 	}
-	result := run.Run(ctx, run.Options{ID: *background, Folder: project, Data: data, Engine: apple, Emit: emit})
-	if *background == "" || result.Folder == "" {
+	result := run.Run(ctx, run.Options{ID: *background, Folder: project, Only: *only, Data: data, Engine: apple, Emit: emit})
+	if *background == "" || result.Folder == "" && len(result.Versions) == 0 {
 		show.result(result)
 	}
 	return exitCodes[result.Status]
@@ -217,7 +224,14 @@ func checkCommand(args []string, stdout, stderr io.Writer) int {
 		encoder.SetIndent("", "  ")
 		_ = encoder.Encode(read)
 	default:
-		fmt.Fprintf(stdout, "The recipe is valid. It has %d steps and uses %s.\n", len(read.Steps), read.Image)
+		if len(read.Versions) == 0 {
+			fmt.Fprintf(stdout, "The recipe is valid. It has %s and uses %s.\n", count(len(read.Steps), "step"), read.Image)
+		} else {
+			fmt.Fprintf(stdout, "The recipe is valid. It runs %s for each of %s:\n", count(len(read.Steps), "step"), count(len(read.Versions), "version"))
+			for _, version := range read.Versions {
+				fmt.Fprintf(stdout, "  %s, with %s\n", version.Name, version.Image)
+			}
+		}
 		if most := min(read.Width(), read.Limits.CPUs); most > 1 {
 			fmt.Fprintf(stdout, "Up to %d steps can run at the same time.\n", most)
 		}

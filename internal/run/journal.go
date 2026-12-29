@@ -37,6 +37,8 @@ type Event struct {
 	Source Source      `json:"source"`
 	Text   string      `json:"text"`
 	Result *StepResult `json:"result,omitempty"`
+
+	VersionName string `json:"version_name,omitempty"` // Not in the saved log, because each version has its own.
 }
 
 const (
@@ -189,60 +191,63 @@ func (r *runner) save() error {
 }
 
 // prune removes the oldest ended runs until both limits are met. The newest one
-// always stays.
+// always stays. The versions of a set are one run, and stay until all have ended.
 func prune(folder string, most int, bytes int64) error {
-	finished, err := endedRuns(folder)
+	sets, err := endedSets(folder)
 	if err != nil {
 		return err
 	}
-	sizes := make([]int64, len(finished))
+	sizes := make([]int64, len(sets))
 	var total int64
-	for i, run := range finished {
-		sizes[i] = size(run)
+	for i, set := range sets {
+		for _, run := range set {
+			sizes[i] += size(run)
+		}
 		total += sizes[i]
 	}
-	for i := 0; i < len(finished)-1 && (len(finished)-i > most || total > bytes); i++ {
-		if err := os.RemoveAll(finished[i]); err != nil {
-			return err
+	for i := 0; i < len(sets)-1 && (len(sets)-i > most || total > bytes); i++ {
+		for _, run := range sets[i] {
+			if err := os.RemoveAll(run); err != nil {
+				return err
+			}
 		}
 		total -= sizes[i]
 	}
 	return nil
 }
 
-// finishedRuns lists the folders of runs that have a result, oldest first. Names
-// start with the time, so their order is the order of the runs.
-func finishedRuns(folder string) ([]string, error) {
+// endedSets lists the folders of runs that have ended, oldest first, also of
+// those without a result. Names start with the time, so their order is the order
+// of the runs. The versions of a set are together, and left out while one of
+// them goes on.
+func endedSets(folder string) ([][]string, error) {
 	entries, err := os.ReadDir(folder)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	var finished []string
+	var sets [][]string
+	last, alive := "", false
 	for _, entry := range entries {
-		full := filepath.Join(folder, entry.Name())
-		if _, err := os.Stat(filepath.Join(full, "result.json")); err == nil && entry.IsDir() {
-			finished = append(finished, full)
-		}
-	}
-	return finished, nil
-}
-
-// endedRuns also lists the runs whose process ended without a result.
-func endedRuns(folder string) ([]string, error) {
-	entries, err := os.ReadDir(folder)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
-	}
-	var ended []string
-	for _, entry := range entries {
-		full := filepath.Join(folder, entry.Name())
+		name := entry.Name()
+		full := filepath.Join(folder, name)
 		_, unfinished := os.Stat(filepath.Join(full, "result.json"))
 		_, unknown := os.Stat(filepath.Join(full, planFile))
-		if unfinished == nil || unknown == nil && !locked(full) {
-			ended = append(ended, full)
+		if !entry.IsDir() || unfinished != nil && unknown != nil {
+			continue
 		}
+		if set := name[:min(len(name), setLength)]; set != last || len(sets) == 0 {
+			if alive {
+				sets = sets[:len(sets)-1]
+			}
+			sets, last, alive = append(sets, nil), set, false
+		}
+		sets[len(sets)-1] = append(sets[len(sets)-1], full)
+		alive = alive || unfinished != nil && locked(full)
 	}
-	return ended, nil
+	if alive {
+		sets = sets[:len(sets)-1]
+	}
+	return sets, nil
 }
 
 func size(folder string) (total int64) {

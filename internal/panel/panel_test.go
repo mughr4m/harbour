@@ -5,10 +5,12 @@ package panel
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -489,7 +491,7 @@ func TestKeys(t *testing.T) {
 		t.Error("the keys do not leave")
 	}
 	var folder string
-	m.Launch = func(name string) (*Launched, error) {
+	m.Launch = func(name, _ string) (*Launched, error) {
 		folder = name
 		return &Launched{ID: "20260101-000099-abcdef"}, nil
 	}
@@ -677,5 +679,135 @@ func TestStepsAtTheSameTime(t *testing.T) {
 	o.State, o.Result = run.Failed, &run.Result{Steps: []run.StepResult{{Name: "Lint", Status: run.Failed}, {Name: "Test", Status: run.Failed}}}
 	if got := ansi.Strip(m.outcome(o)); got != "2 steps failed: Lint, Test" {
 		t.Error(got)
+	}
+}
+
+// set saves the versions of one start. A version without a result goes on.
+func set(t *testing.T, data string, number int, all []string, results map[string]*run.Result) string {
+	t.Helper()
+	id := fmt.Sprintf("20260101-0000%02d-abcdef", number)
+	at := 0
+	for _, name := range all {
+		result, started := results[name]
+		if !started {
+			continue
+		}
+		at++
+		o := save(t, data, number, "shop", nil, result)
+		member := run.Member{Set: id, VersionName: name, SetSize: len(results), AllVersions: all}
+		o.Plan.Member, o.Plan.ID = member, fmt.Sprintf("%s-%02d", id, at)
+		write := func(file string, value any) {
+			text, err := json.Marshal(value)
+			if err == nil {
+				err = os.WriteFile(filepath.Join(o.Folder, file), text, 0o600) // The lock stays.
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		write("run.json", o.Plan)
+		if result != nil {
+			result.Member, result.ID = member, o.Plan.ID
+			write("result.json", result)
+		}
+		if err := os.Rename(o.Folder, filepath.Join(filepath.Dir(o.Folder), o.Plan.ID)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return id
+}
+
+func TestVersionsInThePanel(t *testing.T) {
+	data := t.TempDir()
+	passed := func() *run.Result { return &run.Result{Status: run.Passed, Milliseconds: 1000} }
+	set(t, data, 1, []string{"python 3.11", "python 3.12"}, map[string]*run.Result{"python 3.11": passed(), "python 3.12": passed()})
+	all := []string{"python 3.12", "python 3.13", "python 3.14"}
+	set(t, data, 2, all, map[string]*run.Result{"python 3.12": passed(), "python 3.13": failedRun(), "python 3.14": passed()})
+	third := set(t, data, 3, all, map[string]*run.Result{"python 3.13": nil})
+	m := newModel(Options{Data: data})
+	m.width, m.height = 110, 34
+	refresh(t, m)
+
+	// The newest run of each version that the recipe has now, in its order.
+	if len(m.home) != 3 || m.home[0].VersionName != "python 3.12" || m.home[1].Set != third || m.home[2].VersionName != "python 3.14" {
+		t.Fatalf("%d lines", len(m.home))
+	}
+	has(t, m, "shop: python 3.12", "shop: python 3.13", "shop: python 3.14", "RUNNING")
+
+	press(m, "home")
+	if number, total, _ := m.history(m.current()); number != 2 || total != 2 {
+		t.Errorf("run %d of %d, but the first version ran twice", number, total)
+	}
+	var folder, only string
+	m.Launch = func(name, version string) (*Launched, error) {
+		folder, only = name, version
+		return nil, errors.New("not now")
+	}
+	press(m, "o")()
+	if folder != "/p/shop" || only != "python 3.12" {
+		t.Errorf("%q %q", folder, only)
+	}
+	press(m, "r")()
+	if only != "" {
+		t.Errorf("run again must take all versions, not %q", only)
+	}
+	press(m, "down", "6")
+	has(t, m, "Run All Versions Again", "Run Only This Version")
+	press(m, "s")
+	has(t, m, "Stop shop?")
+
+	if m.over(third) || !m.over("20260101-000002-abcdef") {
+		t.Error("a set is over when all of its versions are")
+	}
+}
+
+func TestPanelOpensWithAllVersions(t *testing.T) {
+	data := t.TempDir()
+	id := set(t, data, 1, []string{"a", "b"}, map[string]*run.Result{"a": nil, "b": nil})
+	m := newModel(Options{Data: data, First: &Launched{ID: id}})
+	m.width, m.height = 110, 34
+	refresh(t, m)
+	if m.menu != menuRuns || m.current() == nil || m.current().VersionName != "a" {
+		t.Errorf("menu %d, chosen %q", m.menu, m.chosen)
+	}
+	press(m, "s")
+	has(t, m, "All 2 versions stop.")
+	press(m, "esc", "ctrl+c")
+	has(t, m, "The run is not finished.", "Stop the Run")
+}
+
+func TestShortNamesKeepTheVersion(t *testing.T) {
+	o := &run.Overview{Plan: run.Plan{Member: run.Member{VersionName: "python 3.13"}}}
+	if got := shorten("a very long project name", o, 24); got != "a very lon…: python 3.13" {
+		t.Errorf("%q", got)
+	}
+	for width := 1; width < 40; width++ {
+		if got := shorten("a long project", o, width); ansi.StringWidth(got) > width {
+			t.Errorf("%q is wider than %d", got, width)
+		}
+	}
+	// Two long versions that differ only at the end stay different.
+	o.VersionName = "debian:13-slim, DATABASE=postgres"
+	first := shorten("shop", o, 28)
+	o.VersionName = "debian:13-slim, DATABASE=sqlite"
+	if second := shorten("shop", o, 28); first == second || !strings.HasPrefix(second, "shop: debian") || !strings.HasSuffix(second, "sqlite") {
+		t.Errorf("%q and %q", first, second)
+	}
+}
+
+// Two versions with long names must not look the same in the smallest window.
+func TestLongVersionsInASmallWindow(t *testing.T) {
+	data := t.TempDir()
+	all := []string{"debian:13-slim, DATABASE=postgres", "debian:13-slim, DATABASE=sqlite"}
+	set(t, data, 1, all, map[string]*run.Result{all[0]: {Status: run.Passed}, all[1]: failedRun()})
+	m := newModel(Options{Data: data})
+	m.width, m.height = smallWidth, smallHeight
+	refresh(t, m)
+	for _, end := range []string{"postgres ", "sqlite "} {
+		if !slices.ContainsFunc(strings.Split(screen(m), "\n"), func(line string) bool {
+			return strings.Contains(line, "shop: debian") && strings.Contains(line, end)
+		}) {
+			t.Errorf("%q is missing:\n%s", end, screen(m))
+		}
 	}
 }

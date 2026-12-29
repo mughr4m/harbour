@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,11 +22,11 @@ type printer struct {
 	asJSON bool
 	color  bool
 
-	running map[string]bool // The steps that run now.
+	running map[string]int // For each version, the steps that run now.
 }
 
 func newPrinter(out io.Writer, asJSON bool) *printer {
-	p := &printer{out: out, asJSON: asJSON, running: map[string]bool{}}
+	p := &printer{out: out, asJSON: asJSON, running: map[string]int{}}
 	if file, ok := out.(*os.File); ok && !asJSON && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb" {
 		if info, err := file.Stat(); err == nil {
 			p.color = info.Mode()&os.ModeCharDevice != 0
@@ -56,19 +57,22 @@ func (p *printer) event(event run.Event) {
 	if !p.color {
 		text = logsafe.Plain(text)
 	}
-	// Lines of steps that run at the same time are mixed, so each has a name.
-	name := ""
-	if event.Step != "" && len(p.running) > 1 {
-		name = event.Step
+	// Lines of versions and steps that run at the same time are mixed, so each
+	// has a name.
+	name := event.VersionName
+	if event.Step != "" && p.running[event.VersionName] > 1 {
+		name = joined(name, event.Step)
 	}
 	switch event.Source {
 	case run.Begin:
-		p.running[event.Step] = true
-		fmt.Fprintf(p.out, "\n%s\n", p.paint("1", "● "+text))
+		p.running[event.VersionName]++
+		fmt.Fprintf(p.out, "\n%s\n", p.paint("1", "● "+joined(event.VersionName, text)))
 	case run.End:
-		delete(p.running, event.Step)
+		p.running[event.VersionName]--
 		if event.Result != nil {
-			fmt.Fprintln(p.out, p.stepLine(event.Result))
+			step := *event.Result
+			step.Name = joined(event.VersionName, step.Name)
+			fmt.Fprintln(p.out, p.stepLine(&step))
 		}
 	case run.Harbour:
 		fmt.Fprintln(p.out, p.paint("36", "harbour: "+strings.TrimPrefix(name+": ", ": ")+text))
@@ -77,11 +81,62 @@ func (p *printer) event(event run.Event) {
 	}
 }
 
-func (p *printer) result(result *run.Result) {
-	if p.asJSON {
-		p.encode("result", result)
-		return
+// joined puts a version before the name of its step.
+func joined(version, step string) string {
+	if version == "" {
+		return step
 	}
+	return version + ": " + step
+}
+
+func (p *printer) result(result *run.Result) {
+	switch {
+	case p.asJSON:
+		p.encode("result", result)
+	case len(result.Versions) > 0:
+		p.versions(result)
+	default:
+		p.one(result)
+	}
+}
+
+// versions shows the details of the versions that did not pass, and then a line
+// for each one.
+func (p *printer) versions(result *run.Result) {
+	for _, one := range result.Versions {
+		if one.Status != run.Passed {
+			fmt.Fprintf(p.out, "\n%s\n", p.paint("1", "● "+one.VersionName))
+			p.one(one)
+		}
+	}
+	fmt.Fprintln(p.out)
+	kept := 0
+	for _, one := range result.Versions {
+		line := one.VersionName + " " + seconds(one.Milliseconds)
+		if one.Tests != nil {
+			line += fmt.Sprintf(", %s, %d failed", count(one.Tests.Passed+one.Tests.Failed+one.Tests.Skipped, "test"), one.Tests.Failed)
+		}
+		if one.Status == run.Passed {
+			line = p.paint("32", "✓ "+line)
+		} else {
+			line = p.paint("31", "✗ "+line)
+		}
+		fmt.Fprintln(p.out, line)
+		kept += len(one.Files)
+	}
+	for _, name := range result.NotRun {
+		fmt.Fprintln(p.out, p.paint("2", "- "+name+" (not run)"))
+	}
+	fmt.Fprintln(p.out)
+	if kept > 0 {
+		fmt.Fprintf(p.out, "Kept %s. To copy them: harbour files --to <folder> %s\n\n", count(kept, "file"), result.ID)
+	}
+	p.outcome(result)
+	example := max(slices.IndexFunc(result.Versions, func(one *run.Result) bool { return one.Status != run.Passed }), 0)
+	fmt.Fprintln(p.out, p.paint("2", "To see one version: harbour show --log "+result.Versions[example].ID))
+}
+
+func (p *printer) one(result *run.Result) {
 	for _, problem := range result.Problems {
 		fmt.Fprintln(p.out, problem)
 	}
@@ -107,21 +162,30 @@ func (p *printer) result(result *run.Result) {
 		}
 		fmt.Fprintf(p.out, "Kept %s (%s). To copy them: harbour files --to <folder> %s\n\n", count(len(result.Files), "file"), sizeText(size), result.ID)
 	}
+	p.outcome(result)
+	if result.Folder != "" {
+		fmt.Fprintln(p.out, p.paint("2", "Log: "+result.Folder+"/log.jsonl"))
+	}
+}
+
+// outcome is the last word on a run.
+func (p *printer) outcome(result *run.Result) {
 	total := seconds(result.Milliseconds)
 	if result.Waited > 0 {
 		total += ", after waiting " + seconds(result.Waited)
 	}
 	if result.Status == run.Passed {
-		fmt.Fprintln(p.out, p.paint("1;32", "Passed")+" in "+total)
+		word := "Passed"
+		if len(result.NotRun) > 0 {
+			word = fmt.Sprintf("Passed for %d of %d versions", len(result.Versions), len(result.Versions)+len(result.NotRun))
+		}
+		fmt.Fprintln(p.out, p.paint("1;32", word)+" in "+total)
 	} else {
 		word := map[run.Status]string{
 			run.Failed: "Failed", run.Invalid: "Not started", run.Refused: "Not started",
 			run.Exceeded: "Stopped", run.Canceled: "Canceled", run.Broken: "Harbour had a problem",
 		}[result.Status]
 		fmt.Fprintf(p.out, "%s: %s (%s)\n", p.paint("1;31", word), logsafe.Plain(logsafe.Clean(result.Reason)), total)
-	}
-	if result.Folder != "" {
-		fmt.Fprintln(p.out, p.paint("2", "Log: "+result.Folder+"/log.jsonl"))
 	}
 }
 

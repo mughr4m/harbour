@@ -147,6 +147,22 @@ func TestMistakes(t *testing.T) {
 		"other sites":      {"different-networks", head + "steps: [{run: ls, network: [a.org]}, {run: ls, needs: []}]\n"},
 		"other sites far":  {"different-networks", head + "steps: [{run: ls, name: A}, {run: ls, name: B, needs: [A], network: [a.org]}, {run: ls, name: C, needs: [A]}]\n"},
 		"one report":       {"same-report", head + "steps: [{run: ls, reports: [a/r.xml]}, {run: ls, needs: [], reports: [\"**/r.xml\"]}]\n"},
+		"empty list":       {"wrong-list", "version: 1\ntools: {node: []}\n" + step},
+		"same value twice": {"repeated-value", "version: 1\ntools: {node: [\"22\", \"22\"]}\n" + step},
+		"unquoted value":   {"unquoted-number", "version: 1\ntools: {python: [3.10, 3.11]}\n" + step},
+		"wrong version":    {"wrong-version", "version: 1\ntools: {node: [\"22\", \"-x\"]}\n" + step},
+		"local image too":  {"wrong-image", "version: 1\nimage: [debian:13, localhost/x]\n" + step},
+		"list in a step":   {"wrong-type", head + "steps: [{run: ls, env: {A: [b, c]}}]\n"},
+		"list in a list":   {"wrong-type", head + "env: {A: [[b], c]}\n" + step},
+		"long value":       {"wrong-list", head + "env: {A: [" + strings.Repeat("b", 51) + "]}\n" + step},
+		"tool and env":     {"repeated-key", "version: 1\ntools: {node: [\"22\"]}\nenv: {node: [a]}\n" + step},
+		"21 versions":      {"too-many-versions", head + "env: {A: [a, b, c], B: [a, b, c, d, e, f, g]}\n" + step},
+		"a million":        {"too-many-versions", head + "env: {X1: [a,b,c,d,e,f,g,h,i,j], X2: [a,b,c,d,e,f,g,h,i,j], X3: [a,b,c,d,e,f,g,h,i,j], X4: [a,b,c,d,e,f,g,h,i,j], X5: [a,b,c,d,e,f,g,h,i,j], X6: [a,b,c,d,e,f,g,h,i,j]}\n" + step},
+		"exclude alone":    {"wrong-exclude", head + "exclude: [{A: b}]\n" + step},
+		"exclude all":      {"wrong-exclude", head + "env: {A: [b, c]}\nexclude: [{A: b}, {A: c}]\n" + step},
+		"exclude nothing":  {"wrong-exclude", head + "env: {A: [b, c]}\nexclude: [{}]\n" + step},
+		"exclude unknown":  {"wrong-exclude", head + "env: {A: [b, c]}\nexclude: [{A: d}]\n" + step},
+		"exclude key":      {"unknown-key", head + "env: {A: [b, c]}\nexclude: [{B: b}]\n" + step},
 		"kept outside":     {"wrong-file", head + "steps: [{run: ls, keep: [../x]}]\n"},
 		"kept text":        {"wrong-type", head + "steps: [{run: ls, keep: dist}]\n"},
 		"not a map":        {"wrong-type", "- a\n"},
@@ -272,5 +288,50 @@ func TestManyWrongNeedsAreFast(t *testing.T) {
 	}
 	if took := time.Since(start); took > time.Second {
 		t.Errorf("it took %v", took)
+	}
+}
+
+func TestVersions(t *testing.T) {
+	r, err := Parse([]byte(`version: 1
+tools: {python: ["3.12", "3.13"]}
+env: {DB: [postgres, sqlite], MODE: test}
+exclude: [{python: "3.12", DB: sqlite}]
+steps:
+  - {run: a}
+  - {run: b, env: {DB: own}}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, v := range r.Versions {
+		names = append(names, v.Name)
+	}
+	if want := []string{"python 3.12, DB=postgres", "python 3.13, DB=postgres", "python 3.13, DB=sqlite"}; !slices.Equal(names, want) || r.Image != "" {
+		t.Fatalf("%q, image %q", names, r.Image)
+	}
+	last := r.Versions[2]
+	if !last.Has("3.13") || !last.Has("python 3.13, DB=sqlite") || last.Has("3.1") || last.Has("postgres") {
+		t.Error("a version is found by its name or by one of its whole values")
+	}
+	one := r.For(last)
+	if one.Image != "docker.io/library/python:3.13" || len(one.Versions) != 0 || one.Steps[0].Env["DB"] != "sqlite" || one.Steps[0].Env["MODE"] != "test" || one.Steps[1].Env["DB"] != "own" {
+		t.Errorf("%+v", one)
+	}
+	if r.Steps[0].Env["DB"] != "" || r.For(r.Versions[0]).Steps[0].Env["DB"] != "postgres" {
+		t.Error("one version changed another")
+	}
+	if one.Checksum() == r.For(r.Versions[1]).Checksum() {
+		t.Error("two versions have the same checksum")
+	}
+}
+
+func TestListOfImages(t *testing.T) {
+	r, err := Parse([]byte("version: 1\nimage: [debian:12, ghcr.io/a/b:1]\nsteps: [{run: ls}]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := r.Versions; len(v) != 2 || v[0].Name != "debian:12" || v[0].Image != "docker.io/library/debian:12" || v[1].Image != "ghcr.io/a/b:1" {
+		t.Errorf("%+v", v)
 	}
 }

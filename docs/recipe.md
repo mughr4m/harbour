@@ -22,11 +22,12 @@ steps:
 |---|---|---|
 | `version` | yes | The version of this format. Always `1` |
 | `name` | no | A name for the project |
-| `tools` | one of the two | One tool and its version: `go`, `node`, `php`, `python`, `ruby` or `rust`. Harbour uses the official image of that tool. Put the version in quotes, because YAML reads `3.10` as the number 3.1 |
-| `image` | one of the two | A Linux image, such as `debian:13` or `ghcr.io/owner/name:tag`. A name without a site comes from Docker Hub |
+| `tools` | one of the two | One tool and its version: `go`, `node`, `php`, `python`, `ruby` or `rust`. Harbour uses the official image of that tool. Put the version in quotes, because YAML reads `3.10` as the number 3.1. A list tests [several versions](#several-versions) |
+| `image` | one of the two | A Linux image, such as `debian:13` or `ghcr.io/owner/name:tag`. A name without a site comes from Docker Hub. It can be a list too |
 | `limits` | no | What one run may use. See below |
 | `history` | no | `true` copies the Git history as well. See [Git history](#git-history) |
-| `env` | no | Variables for every step |
+| `env` | no | Variables for every step. A variable can have a list of values |
+| `exclude` | no | Combinations of listed values to leave out. See [Several versions](#several-versions) |
 | `network` | no | Sites for every step that does not have its own list |
 | `steps` | yes | The steps. They run in this order, unless a step has `needs` |
 
@@ -84,6 +85,37 @@ Lint and Test start together after Install. Build has no `needs`, so it waits fo
 - Steps that can overlap must name the same sites, because one step could use the connections of another. `harbour check` refuses a recipe in which they differ.
 - Such steps also need test reports with different names. If two of them keep the same file, the version of the step that ends last is saved.
 
+## Several versions
+
+A project can be tested with several versions of a tool from one recipe. Write a list where one value would be, and Harbour runs all steps once for each value.
+
+```yaml
+version: 1
+tools:
+  python: ["3.12", "3.13"]
+env:
+  DATABASE: [postgres, sqlite]
+exclude:
+  - python: "3.12"
+    DATABASE: sqlite
+steps:
+  - name: Install
+    network: [pypi.org, files.pythonhosted.org]
+    run: pip install -e '.[dev]'
+  - name: Test
+    run: pytest
+```
+
+Several lists are combined. This recipe has three versions: `python 3.12, DATABASE=postgres`, `python 3.13, DATABASE=postgres` and `python 3.13, DATABASE=sqlite`. `harbour check` lists them.
+
+- `tools`, `image` and the recipe's `env` can have lists. A list in the `env` of a step is a mistake.
+- An entry of `exclude` leaves out every version that has all of its values. A recipe can have 20 versions.
+- Each version has its own machine, log, result and kept files. All of them test the same copy of the project, even if you change a file in the meantime.
+- They start in the order of the recipe, so put the version that is most likely to fail first. The `limits` apply to each version. As many run at the same time as fit into half of the computer's memory, and the others wait.
+- The run passes only if every version passes. A failed version does not stop the others.
+
+`harbour run --only 3.13` runs the versions with that value, and `--only "python 3.13, DATABASE=sqlite"` runs exactly one. The result then says which versions were not run. `harbour files --to folder` gives each version a folder of its own.
+
 ## Network
 
 The virtual machine has no network card. Programs reach the internet through a proxy, which Harbour runs outside the machine and sets with the usual variables, such as `HTTPS_PROXY`. A program that ignores those variables has no connection.
@@ -128,7 +160,7 @@ A path starts in the folder of the step. `*` stands for part of a name, `?` for 
 
 - The step fails if one of the paths matches no file. Files are also saved when the command fails, which helps with screenshots and logs.
 - Links are left out, and the log names them. The step fails if a path includes a `.git` folder, because Git can start programs from there.
-- A run can keep 1000 files and 1 GB. Harbour stores the last 100 runs, up to 5 GB, and then removes the oldest.
+- A run, or each version of it, can keep 1000 files and 1 GB. Harbour stores the last 100 runs, up to 5 GB, and then removes the oldest. The versions of one run count as one and are removed together.
 
 `harbour files` lists the files of the latest run. `harbour files --to folder` copies them to a new or empty folder and tests their checksums. The files come from the project's code, so open them with the same care.
 

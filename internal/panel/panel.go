@@ -22,15 +22,15 @@ import (
 
 // Options say what the panel shows.
 type Options struct {
-	Data   string // Harbour's own folder.
-	Folder string // A project that the menu offers to run. Empty for none.
-	Launch func(folder string) (*Launched, error)
-	First  *Launched // A run that was just started. Empty to look around.
+	Data   string                                       // Harbour's own folder.
+	Folder string                                       // A project that the menu offers to run. Empty for none.
+	Launch func(folder, only string) (*Launched, error) // With the name of a version, or all.
+	First  *Launched                                    // A run that was just started. Empty to look around.
 }
 
 // Launched is a run in a process of its own.
 type Launched struct {
-	ID    string
+	ID    string          // Of the run, or of the set if the recipe has versions.
 	Ended <-chan struct{} // Closed when the process has ended.
 }
 
@@ -42,14 +42,10 @@ const (
 	maxLines  = 5000 // Lines kept in memory for each step.
 )
 
-// Open shows the panel until the user closes it, and returns the last known
-// state of the first run. It is empty if that run never got as far as a folder.
-func Open(o Options) (*run.Overview, error) {
-	end, err := tea.NewProgram(newModel(o), tea.WithFPS(maxFrames)).Run()
-	if err != nil {
-		return nil, err
-	}
-	return end.(*model).first(), nil
+// Open shows the panel until the user closes it.
+func Open(o Options) error {
+	_, err := tea.NewProgram(newModel(o), tea.WithFPS(maxFrames)).Run()
+	return err
 }
 
 // menu is one of the menus at the top. The left and right keys go from one to
@@ -85,14 +81,15 @@ type model struct {
 	page    int    // The lines of the text that fit on the screen.
 	ask     *question
 	note    string
-	ending  string // The run that was asked to stop.
+	ending  string          // The run that was asked to stop.
+	gone    map[string]bool // The runs of this panel whose process has ended.
 
 	touched bool      // The user pressed a key, so the panel stays open.
 	closes  time.Time // When it closes by itself.
 
 	now          time.Time
 	free         int64  // Bytes on the disk that holds Harbour's folder.
-	colors       string // The name of the theme that the user wants.
+	colors       string // The name of the chosen theme.
 	text, ground *rgb   // The colors of the terminal, if it tells them.
 	few          bool   // The terminal has only sixteen colors.
 	theme        theme
@@ -151,7 +148,7 @@ type (
 )
 
 func newModel(o Options) *model {
-	m := &model{Options: o, watcher: run.NewWatcher(o.Data), logs: map[string]*log{}, step: follow, now: time.Now(), colors: savedColors(o.Data)}
+	m := &model{Options: o, watcher: run.NewWatcher(o.Data), logs: map[string]*log{}, gone: map[string]bool{}, step: follow, now: time.Now(), colors: savedColors(o.Data)}
 	m.paintUp()
 	if o.First != nil {
 		m.chosen, m.menu = o.First.ID, menuSteps
@@ -217,11 +214,18 @@ func (m *model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.frame(), m.read())
 	case listMsg:
 		m.runs, m.home, m.free, m.failure = message.runs, newest(message.runs), message.free, message.err
+		if members := m.members(m.chosen); m.current() == nil && len(members) > 0 {
+			// A set was started. The first menu shows all of its versions.
+			m.choose(members[0].ID)
+			if !m.touched {
+				m.enter(menuRuns)
+			}
+		}
 		m.settle()
-		if o := m.find(m.ending); o != nil && o.State != run.Running {
+		if m.ending != "" && m.over(m.ending) {
 			m.ending, m.note = "", ""
 		}
-		if first := m.first(); first != nil && first.State != run.Running && m.closes.IsZero() {
+		if m.First != nil && m.closes.IsZero() && m.over(m.First.ID) {
 			m.closes = time.Now().Add(closeTime)
 		}
 		return m, m.list(listTime)
@@ -246,6 +250,7 @@ func (m *model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.read() // There can be more.
 		}
 	case goneMsg:
+		m.gone[string(message)] = true
 		// A run that ends before it has a folder explains itself in the terminal.
 		if m.known(string(message)) {
 			return m, nil
@@ -274,8 +279,12 @@ func (m *model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 
 // known looks at the disk, because the list can be half a second old.
 func (m *model) known(id string) bool {
-	_, err := os.Stat(filepath.Join(m.Data, "runs", id, "run.json"))
-	return err == nil
+	for _, name := range []string{id, id + "-01"} { // The first version of a set.
+		if _, err := os.Stat(filepath.Join(m.Data, "runs", name, "run.json")); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *model) find(id string) *run.Overview {
@@ -289,22 +298,66 @@ func (m *model) find(id string) *run.Overview {
 
 func (m *model) current() *run.Overview { return m.find(m.chosen) }
 
-func (m *model) first() *run.Overview {
-	if m.First == nil {
-		return nil
+// members are the run with this number, or the versions of the set with it, in
+// the order of the recipe.
+func (m *model) members(id string) []*run.Overview {
+	var members []*run.Overview
+	for _, o := range slices.Backward(m.runs) {
+		if o.ID == id || o.Set == id && id != "" {
+			members = append(members, o)
+		}
 	}
-	return m.find(m.First.ID)
+	return members
+}
+
+// over reports whether a run has ended, with all versions that were started.
+func (m *model) over(id string) bool {
+	members := m.members(id)
+	return m.gone[id] || len(members) > 0 && len(members) >= members[0].SetSize && !slices.ContainsFunc(members, goesOn)
+}
+
+func goesOn(o *run.Overview) bool { return o.State == run.Running }
+
+// siblings are the versions that were started together with a run, and the run
+// itself.
+func (m *model) siblings(o *run.Overview) []*run.Overview {
+	if o.Set == "" {
+		return []*run.Overview{o}
+	}
+	return m.members(o.Set)
+}
+
+// alike reports whether two runs test the same version of the same project.
+func alike(a, b *run.Overview) bool {
+	return a.Project == b.Project && a.VersionName == b.VersionName
 }
 
 // newest has each project once, with its newest run, and every run that goes on.
+// A project with versions has a line for each one in its recipe.
 func newest(runs []*run.Overview) []*run.Overview {
-	var home []*run.Overview
-	seen := map[string]bool{}
+	var projects []string
+	rows := map[string][]*run.Overview{}
 	for _, o := range runs {
-		if o.State == run.Running || !seen[o.Project] {
-			home = append(home, o)
+		have := rows[o.Project]
+		switch {
+		case len(have) == 0:
+			projects = append(projects, o.Project)
+		case goesOn(o):
+		case slices.ContainsFunc(have, func(other *run.Overview) bool { return alike(o, other) }):
+			continue
+		case !slices.Contains(have[0].AllVersions, o.VersionName):
+			continue // The recipe does not have this version any more.
 		}
-		seen[o.Project] = true
+		rows[o.Project] = append(have, o)
+	}
+	var home []*run.Overview
+	for _, project := range projects {
+		row := rows[project]
+		order := row[0].AllVersions
+		slices.SortStableFunc(row, func(a, b *run.Overview) int {
+			return slices.Index(order, a.VersionName) - slices.Index(order, b.VersionName)
+		})
+		home = append(home, row...)
 	}
 	return home
 }
@@ -320,13 +373,13 @@ func (m *model) settle() {
 }
 
 // place is the line of the chosen run in the first menu. An older run is in the
-// line of its project.
+// line of its project and version.
 func (m *model) place() int {
 	o := m.current()
 	if at := slices.Index(m.home, o); at >= 0 || o == nil {
 		return max(at, 0)
 	}
-	return max(slices.IndexFunc(m.home, func(other *run.Overview) bool { return other.Project == o.Project }), 0)
+	return max(slices.IndexFunc(m.home, func(other *run.Overview) bool { return alike(o, other) }), 0)
 }
 
 func (m *model) choose(id string) {
@@ -574,16 +627,23 @@ func (m *model) actions() []action {
 	files := action{"C", "Copy Files to Downloads", "Copies the files that this run kept, and compares their checksums.", none, nil}
 	older := action{"-", "Older Run", "Shows the run of this project before this one.", none, nil}
 	newer := action{"+", "Newer Run", "Shows the run of this project after this one.", none, nil}
+	only := action{"O", "Run Only This Version", "Starts a new run of this project for the chosen version alone.", "", nil}
 	fresh := action{"N", "New Run Here", "Starts a run of the project in the folder where Harbour was opened.", "The folder where Harbour was opened has no harbour.yml file.", nil}
 	if o != nil {
 		again.not, stop.not, files.not = "", "This run has already ended.", m.why(menuFiles)
-		again.do = func() tea.Cmd { return m.launch(o.Project) }
+		again.do = func() tea.Cmd { return m.launch(o.Project, "") }
+		only.do = func() tea.Cmd { return m.launch(o.Project, o.VersionName) }
 		stop.do = func() tea.Cmd { return m.confirm(o) }
 		files.do = func() tea.Cmd { return export(o.Result) }
-		if o.State == run.Running {
+		if slices.ContainsFunc(m.siblings(o), goesOn) {
 			again.not, stop.not = "This run goes on. Stop it first.", ""
 		} else if o.Project == "" {
 			again.not = "The folder of this project was not saved."
+		}
+		if o.VersionName != "" {
+			again.label, again.help = "Run All Versions Again", "Starts a new run of this project for every version, with its files as they are now."
+			only.not = again.not
+			stop.help = "Ends this run with all its versions and removes the virtual machines. The logs stay. It asks first."
 		}
 		beside := func(a *action, by int, not string) {
 			other := m.beside(by)
@@ -601,35 +661,42 @@ func (m *model) actions() []action {
 	}
 	if m.Folder != "" {
 		fresh.label = "New Run of " + clean(filepath.Base(m.Folder))
-		fresh.not, fresh.do = "", func() tea.Cmd { return m.launch(m.Folder) }
+		fresh.not, fresh.do = "", func() tea.Cmd { return m.launch(m.Folder, "") }
 	}
-	return []action{again, stop, fresh, files, older, newer,
+	all := []action{again, stop, fresh, files, older, newer,
 		{"V", "Change Colors", "Goes to the next colors: blue, gray, or those of your terminal.", "", func() tea.Cmd { m.recolor(); return nil }},
 		{"Q", "Exit Harbour", "Closes the panel. Runs go on without it.", "", func() tea.Cmd { return tea.Quit }},
 	}
+	if o != nil && o.VersionName != "" {
+		return slices.Insert(all, 1, only)
+	}
+	return all
 }
 
-// beside is the next older or newer run of the same project.
+// beside is the next older or newer run of the same project and version.
 func (m *model) beside(by int) *run.Overview {
 	o := m.current()
 	for at := slices.Index(m.runs, o) + by; o != nil && at >= 0 && at < len(m.runs); at += by {
-		if m.runs[at].Project == o.Project {
+		if alike(m.runs[at], o) {
 			return m.runs[at]
 		}
 	}
 	return nil
 }
 
-func (m *model) launch(folder string) tea.Cmd {
+func (m *model) launch(folder, only string) tea.Cmd {
 	m.note = "Starting…"
 	return func() tea.Msg {
-		launched, err := m.Launch(folder)
+		launched, err := m.Launch(folder, only)
 		return launchedMsg{launched, err}
 	}
 }
 
 func (m *model) stop(o *run.Overview) tea.Cmd {
 	m.note, m.ending = "Stopping. The virtual machine is removed first.", o.ID
+	if o.Set != "" {
+		m.ending = o.Set
+	}
 	return func() tea.Msg {
 		if err := o.Stop(); err != nil {
 			return noteMsg(err.Error())
@@ -639,7 +706,11 @@ func (m *model) stop(o *run.Overview) tea.Cmd {
 }
 
 func (m *model) confirm(o *run.Overview) tea.Cmd {
-	m.ask = &question{text: "Stop " + clean(o.Name) + "?", more: "Its virtual machine is removed. The log stays.", answers: []answer{
+	more := "Its virtual machine is removed. The log stays."
+	if all := m.siblings(o); len(all) > 1 {
+		more = fmt.Sprintf("All %d versions stop. The logs stay.", len(all))
+	}
+	m.ask = &question{text: "Stop " + clean(o.Name) + "?", more: more, answers: []answer{
 		{"No", func() tea.Cmd { return nil }},
 		{"Yes", func() tea.Cmd { return m.stop(o) }},
 	}}
@@ -649,16 +720,16 @@ func (m *model) confirm(o *run.Overview) tea.Cmd {
 // leave is for Ctrl+C, which usually ends what a command started. So it asks
 // while the run that the panel was opened for goes on.
 func (m *model) leave() tea.Cmd {
-	o := m.first()
-	if m.First == nil || o != nil && o.State != run.Running {
+	if m.First == nil || m.over(m.First.ID) {
 		return tea.Quit
 	}
 	m.ask = &question{text: "The run is not finished.", more: "It can go on without the panel.", answers: []answer{
 		{"Keep Watching", func() tea.Cmd { return nil }},
 		{"Exit, Let It Run", func() tea.Cmd { return tea.Quit }},
 	}}
-	if o != nil {
-		m.ask.answers = append(m.ask.answers, answer{"Stop the Run", func() tea.Cmd { return m.stop(o) }})
+	members := m.members(m.First.ID)
+	if at := slices.IndexFunc(members, goesOn); at >= 0 {
+		m.ask.answers = append(m.ask.answers, answer{"Stop the Run", func() tea.Cmd { return m.stop(members[at]) }})
 	}
 	return nil
 }
