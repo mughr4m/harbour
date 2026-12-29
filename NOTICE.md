@@ -36,4 +36,6 @@ Ahmed Mughram keeps the copyright in Harbour. The license gives you the right to
 
 The license covers the code and documents, except the [code of conduct](CODE_OF_CONDUCT.md). That text is adapted from the Contributor Covenant and is under the [Creative Commons BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) license.
 
+The logo files in [`assets/brand/`](assets/brand/) are not under the license, and all rights in them are reserved.
+
 The license does not give permission to present a modified version as the official Harbour project or as endorsed by its author.
