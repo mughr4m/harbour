@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mughr4m/harbour/internal/engine"
@@ -65,6 +66,7 @@ type StepResult struct {
 	Name         string         `json:"name"`
 	Status       Status         `json:"status"`
 	ExitCode     int            `json:"exit_code"`
+	Began        int64          `json:"began_milliseconds"` // After the start of the run, without its wait.
 	Milliseconds int64          `json:"milliseconds"`
 	Sent         int64          `json:"bytes_sent"`
 	Received     int64          `json:"bytes_received"`
@@ -85,7 +87,9 @@ const (
 	stepUser   = 1000
 	home       = "/home/harbour"
 	work       = "/work"
-	proxy      = "127.0.0.1:3128"
+	firstPort  = 3128 // Of the proxies inside the machine, one for each step that runs at the same time.
+	stepMark   = "HARBOUR_STEP"
+	doorMark   = "HARBOUR_DOOR"
 	keepRuns   = 100
 	keepBytes  = 5 << 30 // For all saved runs together.
 	diskEvery  = time.Second
@@ -114,6 +118,9 @@ type runner struct {
 	log    *journal
 	result *Result
 	recipe *recipe.Recipe
+	doors  int // The most steps that run at the same time.
+
+	collecting sync.Mutex // Guards what the steps hand over, which is the next group and parts of the result.
 
 	tests     []junit.Test
 	keptFiles int
@@ -314,6 +321,7 @@ func (r *runner) copy(ctx context.Context, project, folder string) (*os.File, er
 
 func (r *runner) inMachine(ctx context.Context, helper string, archive io.Reader) (err error) {
 	limits := r.recipe.Limits
+	r.doors = min(r.recipe.Width(), limits.CPUs)
 	setup, cancelSetup := context.WithTimeoutCause(ctx, setupTime, errors.New("the virtual machine was not ready in time"))
 	defer cancelSetup()
 	machine, err := r.Engine.Start(setup, engine.Spec{
@@ -323,6 +331,7 @@ func (r *runner) inMachine(ctx context.Context, helper string, archive io.Reader
 		Memory: limits.Memory,
 		Time:   limits.Time + graceTime,
 		Helper: helper,
+		Doors:  r.doors,
 	})
 	if err != nil {
 		return cause(setup, err)
@@ -371,9 +380,14 @@ func watchDisk(ctx context.Context, machine engine.Machine, limit int64, exceed 
 
 // inside runs one of the helper's own commands as root.
 func (r *runner) inside(ctx context.Context, machine engine.Machine, in io.Reader, args ...string) error {
+	return r.insideAs(ctx, machine, 0, in, args...)
+}
+
+func (r *runner) insideAs(ctx context.Context, machine engine.Machine, user int, in io.Reader, args ...string) error {
 	var problems strings.Builder
 	code, err := machine.Exec(ctx, engine.Command{
 		Args:   append([]string{engine.HelperPath}, args...),
+		User:   user,
 		Stdin:  in,
 		Stdout: io.Discard,
 		Stderr: &problems,

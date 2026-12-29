@@ -5,6 +5,7 @@ package recipe
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -139,6 +140,13 @@ func TestMistakes(t *testing.T) {
 		"absolute folder":  {"wrong-folder", head + "steps: [{run: ls, dir: /etc}]\n"},
 		"name with escape": {"wrong-name", head + "steps: [{run: ls, name: \"a\\e[2J\"}]\n"},
 		"time":             {"wrong-time", head + "limits: {time: 0s}\n" + step},
+		"need as text":     {"wrong-type", head + "steps: [{run: ls, name: A}, {run: ls, needs: A}]\n"},
+		"unknown need":     {"wrong-need", head + "steps: [{run: ls, name: A}, {run: ls, needs: [B]}]\n"},
+		"later need":       {"wrong-need", head + "steps: [{run: ls, needs: [B]}, {run: ls, name: B}]\n"},
+		"own need":         {"wrong-need", head + "steps: [{run: ls, name: A, needs: [A]}]\n"},
+		"other sites":      {"different-networks", head + "steps: [{run: ls, network: [a.org]}, {run: ls, needs: []}]\n"},
+		"other sites far":  {"different-networks", head + "steps: [{run: ls, name: A}, {run: ls, name: B, needs: [A], network: [a.org]}, {run: ls, name: C, needs: [A]}]\n"},
+		"one report":       {"same-report", head + "steps: [{run: ls, reports: [a/r.xml]}, {run: ls, needs: [], reports: [\"**/r.xml\"]}]\n"},
 		"kept outside":     {"wrong-file", head + "steps: [{run: ls, keep: [../x]}]\n"},
 		"kept text":        {"wrong-type", head + "steps: [{run: ls, keep: dist}]\n"},
 		"not a map":        {"wrong-type", "- a\n"},
@@ -196,4 +204,73 @@ func FuzzParse(f *testing.F) {
 			t.Fatal("a recipe or an error is expected, never both")
 		}
 	})
+}
+
+func TestNeeds(t *testing.T) {
+	r, err := Parse([]byte(`version: 1
+image: debian:13
+steps:
+  - {name: Install, run: a, network: [a.org, b.org]}
+  - {name: Tools, run: a, needs: [], network: [b.org, a.org, a.org]}
+  - {name: Lint, run: a, needs: [Install, Install], reports: [lint.xml], network: [a.org, b.org]}
+  - {name: Test, run: a, needs: [Install, Tools], reports: [test.xml], network: [a.org, b.org]}
+  - {name: Build, run: a, reports: [test.xml]}
+  - {name: Pack, run: a}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, step := range r.Steps {
+		got = append(got, strings.Join(step.Needs, "+"))
+	}
+	if want := []string{"", "", "Install", "Install+Tools", "Lint+Test", "Build"}; !slices.Equal(got, want) {
+		t.Errorf("needs %q, want %q", got, want)
+	}
+	if got := r.Width(); got != 2 {
+		t.Errorf("%d at the same time, want 2", got)
+	}
+}
+
+func TestWidth(t *testing.T) {
+	for want, test := range map[int][]string{
+		1: {"", "A", "B", "C"},
+		2: {"", "A", "-", "C", "D"}, // Two chains of different length.
+		3: {"", "A", "A", "A", "BCD"},
+		4: {"", "-", "A", "A", "B", "B"},
+	} {
+		r := &Recipe{}
+		for i, needs := range test {
+			step := Step{Name: string(rune('A' + i))}
+			for _, name := range strings.Trim(needs, "-") {
+				step.Needs = append(step.Needs, string(name))
+			}
+			r.Steps = append(r.Steps, step)
+		}
+		if got := r.Width(); got != want {
+			t.Errorf("%v: %d, want %d", test, got, want)
+		}
+	}
+}
+
+func TestManyWrongNeedsAreFast(t *testing.T) {
+	var text strings.Builder
+	text.WriteString("version: 1\nimage: debian:13\nsteps:\n")
+	for i := range maxSteps {
+		fmt.Fprintf(&text, "- {run: a, name: %s%d, needs: [", strings.Repeat("a", 36), i)
+		for j := range maxSteps - 50 {
+			fmt.Fprintf(&text, "%s%d,", strings.Repeat("b", 38), 10+j)
+		}
+		text.WriteString("]}\n")
+	}
+	if text.Len() > maxSize {
+		t.Fatalf("the recipe has %d bytes, so it was not read", text.Len())
+	}
+	start := time.Now()
+	if _, err := Parse([]byte(text.String())); err == nil {
+		t.Fatal("wrong needs were accepted")
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Errorf("it took %v", took)
+	}
 }

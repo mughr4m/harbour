@@ -50,18 +50,31 @@ func newLog(o *run.Overview) *log {
 		return l
 	}
 	// The result is complete, also for runs whose log has no results of steps.
-	l.rows[0].state, l.rows[0].begin = run.Passed, o.Started
-	l.rows[0].took = time.Duration(o.Result.Milliseconds) * time.Millisecond
+	l.rows[0].state, l.rows[0].begin, l.rows[0].took = run.Passed, o.Started, prepared(o.Result)
 	for i, step := range o.Result.Steps {
 		if i+1 < len(l.rows) {
 			l.rows[i+1].finish(&step)
-			l.rows[0].took -= l.rows[i+1].took
 		}
 	}
 	if len(o.Result.Steps) == 0 || o.Result.Steps[0].Status == run.Skipped {
 		l.rows[0].state = o.Result.Status
 	}
 	return l
+}
+
+// prepared is the time before the first step.
+func prepared(result *run.Result) time.Duration {
+	first, steps := int64(0), int64(0)
+	for _, step := range result.Steps {
+		if step.Began > 0 && (first == 0 || step.Began < first) {
+			first = step.Began
+		}
+		steps += step.Milliseconds
+	}
+	if first == 0 { // An older run, whose steps did not overlap.
+		first = result.Milliseconds - steps
+	}
+	return time.Duration(first) * time.Millisecond
 }
 
 func (r *row) finish(step *run.StepResult) {
@@ -123,16 +136,43 @@ func (l *log) join(tests *run.Tests) {
 	l.tests.Failures = append(l.tests.Failures, tests.Failures...)
 }
 
-// latest is the step that a viewer wants to see: the one that runs now, the one
-// that ended the run, or the last one.
+// latest is the step that a viewer wants to see: the first one with a problem,
+// the first one that runs now, or the last one.
 func (l *log) latest() int {
-	latest := 0
+	latest, running := 0, -1
 	for i, r := range l.rows {
-		if r.state != "" && r.state != run.Skipped {
+		switch r.state {
+		case "", run.Skipped:
+		case run.Passed:
 			latest = i
+		case run.Running:
+			if running < 0 {
+				running = i
+			}
+		default:
+			if i > 0 {
+				return i
+			}
 		}
 	}
+	if running >= 0 {
+		return running
+	}
 	return latest
+}
+
+// failed lists the steps that keep the others from starting.
+func (l *log) failed() []string { return l.names(run.Failed, run.Exceeded) }
+
+// names lists the steps in one of the states.
+func (l *log) names(states ...run.Status) []string {
+	var names []string
+	for _, r := range l.rows[1:] {
+		if slices.Contains(states, r.state) {
+			names = append(names, r.name)
+		}
+	}
+	return names
 }
 
 func (l *log) close() {

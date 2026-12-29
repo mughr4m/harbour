@@ -623,3 +623,59 @@ func TestGaugeOfTheChosenItem(t *testing.T) {
 		}
 	}
 }
+
+// together is a run with two steps that go on at the same time.
+func together(o *run.Overview, lint, test run.Status, now time.Time) *log {
+	l := newLog(o)
+	l.rows[0].state = run.Passed
+	for i, state := range map[int]run.Status{1: run.Passed, 2: lint, 3: test} {
+		l.rows[i].state, l.rows[i].begin = state, now.Add(-2*time.Second)
+	}
+	return l
+}
+
+func TestStepsAtTheSameTime(t *testing.T) {
+	steps := []string{"Install", "Lint", "Test", "Build"}
+	needs := [][]int{{}, {0}, {0}, {1, 2}}
+	old := &run.Overview{Plan: run.Plan{ID: "1", Project: "/p", Name: "x", Steps: steps, Needs: needs}, State: run.Passed, Result: &run.Result{Milliseconds: 21000, Steps: []run.StepResult{
+		{Name: "Install", Status: run.Passed, Began: 1000, Milliseconds: 5000},
+		{Name: "Lint", Status: run.Passed, Began: 6000, Milliseconds: 4000},
+		{Name: "Test", Status: run.Passed, Began: 6000, Milliseconds: 10000},
+		{Name: "Build", Status: run.Passed, Began: 16000, Milliseconds: 5000},
+	}}}
+	now := time.Now()
+	o := &run.Overview{Plan: run.Plan{ID: "2", Project: "/p", Name: "x", Steps: steps, Needs: needs, Started: now}, State: run.Running}
+	m := newModel(Options{Data: t.TempDir()})
+	m.width, m.height, m.now, m.menu = 100, 30, now, menuSteps
+	m.runs, m.home, m.chosen = []*run.Overview{o, old}, []*run.Overview{o}, "2"
+	m.logs["2"] = together(o, run.Running, run.Running, now)
+
+	if got := m.expected(o)[0]; got != time.Second {
+		t.Errorf("the first step began after %v", got)
+	}
+	// Test needs 8 more seconds and Build 5, of 21 in all. Lint does not count.
+	if p := m.progress(o, m.logs["2"]); p.left != 13*time.Second || p.done < 0.38 || p.done > 0.39 {
+		t.Errorf("%v done, %v left", p.done, p.left)
+	}
+	if got := ansi.Strip(m.outcome(o)); got != "Running 2 of 4 steps: Lint, Test" {
+		t.Error(got)
+	}
+	m.step = 4
+	has(t, m, "Waits for Lint, Test.")
+	m.logs["2"] = together(o, run.Passed, run.Running, now)
+	has(t, m, "Waits for Test.")
+
+	m.logs["2"] = together(o, run.Failed, run.Running, now)
+	has(t, m, "Does not start, because of a", "problem in Lint.")
+	if p := m.progress(o, m.logs["2"]); p.left != 8*time.Second {
+		t.Errorf("after a failure, only the step that runs is left: %v", p.left)
+	}
+	m.step = follow
+	if got := ansi.Strip(m.outcome(o)); got != "Problem in Lint. Running step 3 of 4: Test" || m.shown(m.logs["2"]) != 2 {
+		t.Errorf("%q, step %d", got, m.shown(m.logs["2"]))
+	}
+	o.State, o.Result = run.Failed, &run.Result{Steps: []run.StepResult{{Name: "Lint", Status: run.Failed}, {Name: "Test", Status: run.Failed}}}
+	if got := ansi.Strip(m.outcome(o)); got != "2 steps failed: Lint, Test" {
+		t.Error(got)
+	}
+}

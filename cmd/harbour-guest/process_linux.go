@@ -114,9 +114,13 @@ func step(args []string) error {
 }
 
 // sweep ends every process except the first one and itself, so a process that a
-// step left behind cannot use the network access of the next step.
-func sweep() error {
+// step left behind cannot use the network access of the next step. With marks,
+// it ends only the processes that have one of them.
+func sweep(marks []string) error {
 	self := os.Getpid()
+	if len(marks) > 0 {
+		return sweepMarked(self, marks)
+	}
 	for range 200 {
 		pids, err := others(self)
 		if err != nil {
@@ -131,6 +135,38 @@ func sweep() error {
 		time.Sleep(10 * time.Millisecond)
 	}
 	return errors.New("a process of the last step could not be stopped")
+}
+
+// sweepMarked tidies up after one step while others go on. A process can remove
+// its mark, so this is no protection. The steps that run at the same time have
+// the same network access, and before that changes, sweep ends everything.
+func sweepMarked(self int, marks []string) error {
+	ending := map[int]bool{}
+	for range 200 {
+		pids, err := others(self)
+		if err != nil {
+			return err
+		}
+		left := 0
+		for _, pid := range pids {
+			// The kernel lets only the same user read this. A process that ends
+			// loses its variables before it closes its files.
+			if !ending[pid] {
+				environment, err := os.ReadFile(fmt.Sprintf("/proc/%d/environ", pid))
+				if err != nil || !marked(string(environment), marks) {
+					continue
+				}
+				ending[pid] = true
+			}
+			left++
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+		if left == 0 {
+			return nil
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return nil
 }
 
 func others(self int) ([]int, error) {

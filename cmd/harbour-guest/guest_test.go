@@ -112,3 +112,12 @@ func TestFoldersStayInside(t *testing.T) {
 		}
 	}
 }
+
+func TestMarked(t *testing.T) {
+	environment := "PATH=/bin\x00HARBOUR_STEP=3\x00TEXT=HARBOUR_STEP=4\x00"
+	for mark, want := range map[string]bool{"HARBOUR_STEP=3": true, "HARBOUR_STEP=4": false, "HARBOUR_STEP=": false, "HARBOUR_STEP=33": false} {
+		if got := marked(environment, []string{"HARBOUR_DOOR=0", mark}); got != want {
+			t.Errorf("%s: %v", mark, got)
+		}
+	}
+}

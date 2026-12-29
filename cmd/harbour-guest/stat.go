@@ -3,7 +3,10 @@
 
 package main
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // inactive reports whether a line from /proc/<pid>/stat belongs to a finished
 // process or a kernel thread. The process name is in parentheses and may itself
@@ -26,6 +29,17 @@ func inactive(stat string) bool {
 func hasID(text, id string) bool {
 	for line := range strings.Lines(text) {
 		if fields := strings.Split(strings.TrimSpace(line), ":"); len(fields) > 2 && fields[2] == id {
+			return true
+		}
+	}
+	return false
+}
+
+// marked reports whether a process has one of the variables. The text is from
+// /proc/<pid>/environ, where a zero byte ends each variable.
+func marked(environment string, marks []string) bool {
+	for variable := range strings.SplitSeq(environment, "\x00") {
+		if slices.Contains(marks, variable) {
 			return true
 		}
 	}

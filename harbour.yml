@@ -8,8 +8,12 @@ env:
 steps:
   - name: Download modules
     network: [proxy.golang.org, sum.golang.org]
-    run: go mod download
+    run: |
+      go mod download
+      make helpers
   - name: Check
+    needs: [Download modules]
     run: make check
   - name: Test
+    needs: [Download modules]
     run: make test

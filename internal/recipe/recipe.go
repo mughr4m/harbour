@@ -52,6 +52,7 @@ type Step struct {
 	Env     map[string]string `json:"env"`
 	Root    bool              `json:"root"`
 	Time    time.Duration     `json:"time_ns,omitempty"`
+	Needs   []string          `json:"needs"` // The steps above it that must pass first.
 
 	// Keep and Reports are patterns, relative to the project's root folder.
 	Keep    []string `json:"keep,omitempty"`
