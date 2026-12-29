@@ -28,6 +28,7 @@ type row struct {
 	begin  time.Time
 	took   time.Duration
 	tests  *run.Tests
+	result *run.StepResult
 	lines  []line
 	missed int // Lines that are no longer in memory.
 }
@@ -64,9 +65,11 @@ func newLog(o *run.Overview) *log {
 }
 
 func (r *row) finish(step *run.StepResult) {
-	r.state, r.tests = step.Status, step.Tests
+	r.state, r.tests, r.result = step.Status, step.Tests, step
 	r.took = time.Duration(step.Milliseconds) * time.Millisecond
 }
+
+func (r *row) failed() bool { return r.tests != nil && r.tests.Failed > 0 }
 
 func (l *log) add(events []run.Event) {
 	for _, event := range events {

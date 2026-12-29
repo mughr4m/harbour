@@ -35,7 +35,8 @@ type Launched struct {
 }
 
 const (
-	frameTime = 100 * time.Millisecond
+	frameTime = 250 * time.Millisecond // More often costs much and shows nothing new.
+	maxFrames = 20                     // A second. Keys are answered at the next one.
 	listTime  = 500 * time.Millisecond
 	closeTime = 10 * time.Second
 	maxLines  = 5000 // Lines kept in memory for each step.
@@ -44,58 +45,56 @@ const (
 // Open shows the panel until the user closes it, and returns the last known
 // state of the first run. It is empty if that run never got as far as a folder.
 func Open(o Options) (*run.Overview, error) {
-	end, err := tea.NewProgram(newModel(o)).Run()
+	end, err := tea.NewProgram(newModel(o), tea.WithFPS(maxFrames)).Run()
 	if err != nil {
 		return nil, err
 	}
 	return end.(*model).first(), nil
 }
 
-// level is how deep the user has gone. Every level has one list or text, which
-// the up and down keys move, and one menu, which the left and right keys move.
-type level int
+// menu is one of the menus at the top. The left and right keys go from one to
+// the next, and the up and down keys move inside it.
+type menu int
 
 const (
-	levelRuns level = iota // The projects with their newest runs.
-	levelRun               // The steps of one run.
-	levelText              // One text over the whole window.
-)
-
-type view int
-
-const (
-	viewOutput view = iota
-	viewTests
-	viewFiles
+	menuRuns    menu = iota // Each project with its newest run.
+	menuSteps               // The steps of the chosen run.
+	menuOutput              // What the chosen step printed.
+	menuTests               // The failed tests of the chosen run.
+	menuFiles               // The files that it kept.
+	menuControl             // Everything that can be done, with its key.
+	menus
 )
 
 type model struct {
 	Options
 	watcher *run.Watcher
 	runs    []*run.Overview
-	home    []*run.Overview // The runs on the first level.
+	home    []*run.Overview // The runs in the first menu.
 	chosen  string          // The number of the chosen run.
-	logs    map[string]*log // The runs that go on, and the one that is open.
+	pinned  bool            // It was chosen instead of a newer one.
+	logs    map[string]*log // The runs that go on, and the chosen one.
 	failure error
 
-	level  level
-	view   view   // What the last level shows.
-	action string // The chosen entry of the menu. Empty for the first.
-	step   int    // The chosen step, or follow.
-	scroll int    // Lines from the end of the output, or from the top of a list.
-	most   int    // The limit of scroll in the last drawing.
-	page   int    // The lines of the text that fit on the screen.
-	ask    *question
-	note   string
-	ending string // The run that was asked to stop.
+	menu    menu
+	before  menu   // Where the user was before the last menu.
+	step    int    // The chosen step, or follow.
+	control string // The key of the chosen action.
+	scroll  int    // Lines from the end of the output, or from the top of a list.
+	most    int    // The limit of scroll in the last drawing.
+	page    int    // The lines of the text that fit on the screen.
+	ask     *question
+	note    string
+	ending  string // The run that was asked to stop.
 
 	touched bool      // The user pressed a key, so the panel stays open.
 	closes  time.Time // When it closes by itself.
 
 	now          time.Time
-	free         int64 // Bytes on the disk that holds Harbour's folder.
-	text, ground *rgb  // The colors of the terminal, if it tells them.
-	few          bool  // The terminal has only sixteen colors.
+	free         int64  // Bytes on the disk that holds Harbour's folder.
+	colors       string // The name of the theme that the user wants.
+	text, ground *rgb   // The colors of the terminal, if it tells them.
+	few          bool   // The terminal has only sixteen colors.
 	theme        theme
 
 	width, height int
@@ -103,10 +102,10 @@ type model struct {
 
 const follow = -1
 
-// question replaces the menu until it is answered.
+// question is shown in a window until it is answered.
 type question struct {
 	text, more string
-	answers    []action
+	answers    []answer
 	chosen     int
 }
 
@@ -118,9 +117,16 @@ func freeDisk(folder string) int64 {
 	return int64(stat.Bavail) * int64(stat.Bsize)
 }
 
+type answer struct {
+	label string // Its first letter is its key.
+	do    func() tea.Cmd
+}
+
+// action is something that the user can do from every menu with one key.
 type action struct {
-	id, label string
-	do        func() tea.Cmd
+	key, label, help string
+	not              string // Why it is not possible now.
+	do               func() tea.Cmd
 }
 
 type (
@@ -145,9 +151,10 @@ type (
 )
 
 func newModel(o Options) *model {
-	m := &model{Options: o, watcher: run.NewWatcher(o.Data), logs: map[string]*log{}, step: follow, now: time.Now(), theme: simple}
+	m := &model{Options: o, watcher: run.NewWatcher(o.Data), logs: map[string]*log{}, step: follow, now: time.Now(), colors: savedColors(o.Data)}
+	m.paintUp()
 	if o.First != nil {
-		m.chosen, m.level = o.First.ID, levelRun
+		m.chosen, m.menu = o.First.ID, menuSteps
 	}
 	return m
 }
@@ -188,19 +195,19 @@ func (m *model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = message.Width, message.Height
 	case tea.ColorProfileMsg:
-		m.few = message.String() == "ANSI"
-		m.color()
+		m.few = !slices.Contains([]string{"TrueColor", "ANSI256"}, message.String())
+		m.paintUp()
 	case tea.ForegroundColorMsg:
 		if message.Color != nil {
 			text := rgbOf(message.Color)
 			m.text = &text
-			m.color()
+			m.paintUp()
 		}
 	case tea.BackgroundColorMsg:
 		if message.Color != nil {
 			ground := rgbOf(message.Color)
 			m.ground = &ground
-			m.color()
+			m.paintUp()
 		}
 	case frameMsg:
 		m.now = time.Time(message)
@@ -221,7 +228,7 @@ func (m *model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	case logMsg:
 		l := message.log
 		l.reading, l.known = false, true
-		if m.level == levelText && m.view == viewOutput && m.scroll > 0 && l == m.log() {
+		if m.menu == menuOutput && m.scroll > 0 && l == m.log() {
 			// The text on screen stays where it is when more is printed.
 			r := l.rows[m.shown(l)]
 			before := len(r.lines) + r.missed
@@ -253,7 +260,7 @@ func (m *model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.choose(message.run.ID)
-		m.enter(levelRun)
+		m.enter(menuSteps)
 		m.note = ""
 		return m, gone(message.run)
 	case noteMsg:
@@ -302,44 +309,66 @@ func newest(runs []*run.Overview) []*run.Overview {
 	return home
 }
 
-// settle keeps the choice on the first level on something that is there. The
-// newest run of the same project takes the place of an older one.
+// settle keeps the choice in the first menu on something that is there. The
+// newest run of the same project takes the place of an older one, unless the
+// user went back to that one.
 func (m *model) settle() {
-	if m.level != levelRuns || len(m.home) == 0 || slices.Contains(m.home, m.current()) {
+	if m.menu != menuRuns || len(m.home) == 0 || slices.Contains(m.home, m.current()) || m.pinned && m.current() != nil {
 		return
 	}
-	at := 0
-	if old := m.current(); old != nil {
-		at = max(slices.IndexFunc(m.home, func(o *run.Overview) bool { return o.Project == old.Project }), 0)
+	m.choose(m.home[m.place()].ID)
+}
+
+// place is the line of the chosen run in the first menu. An older run is in the
+// line of its project.
+func (m *model) place() int {
+	o := m.current()
+	if at := slices.Index(m.home, o); at >= 0 || o == nil {
+		return max(at, 0)
 	}
-	m.choose(m.home[at].ID)
+	return max(slices.IndexFunc(m.home, func(other *run.Overview) bool { return other.Project == o.Project }), 0)
 }
 
 func (m *model) choose(id string) {
 	if id != m.chosen {
-		m.chosen, m.step, m.scroll, m.action = id, follow, 0, ""
+		m.chosen, m.pinned, m.step, m.scroll = id, false, follow, 0
+		if m.why(m.menu) != "" {
+			m.enter(menuSteps)
+		}
 	}
 }
 
-// enter goes to another level.
-func (m *model) enter(to level) {
-	m.level, m.scroll, m.action = to, 0, ""
+// enter goes to another menu.
+func (m *model) enter(to menu) {
+	if to == menuControl && m.menu != menuControl {
+		m.before = m.menu
+		m.control = ""
+	}
+	m.menu, m.scroll = to, 0
 	m.settle()
 }
 
-func (m *model) color() {
-	m.theme = simple
-	if m.text != nil && m.ground != nil && !m.few {
-		m.theme = newTheme(*m.text, *m.ground)
+// why says why a menu has nothing to show. It is empty for one that has.
+func (m *model) why(of menu) string {
+	o := m.current()
+	switch {
+	case of == menuRuns || of == menuControl:
+	case o == nil:
+		return "There is no run yet."
+	case of == menuTests && m.tests() == nil:
+		return "This run has no test reports."
+	case of == menuFiles && (o.Result == nil || len(o.Result.Files) == 0):
+		return "This run kept no files."
 	}
+	return ""
 }
 
-// read continues with the logs of the runs that go on, and of the open one.
+// read continues with the logs of the runs that go on, and of the chosen one.
 func (m *model) read() tea.Cmd {
 	var commands []tea.Cmd
 	wanted := map[string]bool{}
 	for _, o := range m.runs {
-		if o.State == run.Running || o.ID == m.chosen && m.level != levelRuns {
+		if o.State == run.Running || o.ID == m.chosen {
 			wanted[o.ID] = true
 			commands = append(commands, m.readLog(o))
 		}
@@ -406,19 +435,30 @@ func (m *model) key(key string) tea.Cmd {
 		m.turn(-1)
 	case "right", "l", "tab":
 		m.turn(1)
-	case "enter":
-		if actions := m.actions(); len(actions) > 0 {
-			return actions[m.at(actions)].do()
+	case "1", "2", "3", "4", "5", "6":
+		to := menu(key[0] - '1')
+		if m.note = m.why(to); m.note == "" {
+			m.enter(to)
 		}
+	case "enter":
+		return m.open()
 	case "esc", "backspace":
 		m.back()
-	case "q":
-		return tea.Quit
+	case "?", "f1":
+		m.enter(menuControl)
 	case "ctrl+c":
 		return m.leave()
 	default:
+		// These work like the letters, for people who know them from a BIOS.
+		if letter := map[string]string{"=": "+", "_": "-", "f2": "v", "f10": "q"}[key]; letter != "" {
+			key = letter
+		}
 		for _, action := range m.actions() {
-			if strings.EqualFold(action.label[:1], key) {
+			if strings.EqualFold(action.key, key) {
+				if action.not != "" {
+					m.note = action.not
+					return nil
+				}
 				return action.do()
 			}
 		}
@@ -427,30 +467,32 @@ func (m *model) key(key string) tea.Cmd {
 }
 
 func (m *model) leap() int {
-	if m.level == levelText {
+	switch m.menu {
+	case menuOutput, menuTests, menuFiles:
 		return max(m.page-1, 1)
 	}
 	return 5
 }
 
-// move goes up or down. It also puts the menu back on its first entry, which
-// only shows something, so that Enter never does what is out of sight.
+// move goes up or down in the menu.
 func (m *model) move(by int) {
-	m.action = ""
-	switch m.level {
-	case levelRuns:
-		if at := slices.Index(m.home, m.current()); at >= 0 {
-			m.choose(m.home[min(max(at+by, 0), len(m.home)-1)].ID)
+	within := func(at, count int) int { return min(max(at+by, 0), count-1) }
+	switch m.menu {
+	case menuRuns:
+		if len(m.home) > 0 {
+			m.choose(m.home[within(m.place(), len(m.home))].ID)
 		}
-	case levelRun:
+	case menuSteps:
 		if l := m.log(); l != nil {
-			m.step = min(max(m.shown(l)+by, 0), len(l.rows)-1)
-			if m.step == l.latest() {
+			if m.step = within(m.shown(l), len(l.rows)); m.step == l.latest() {
 				m.step = follow
 			}
 		}
-	case levelText:
-		if m.view == viewOutput {
+	case menuControl:
+		possible := slices.DeleteFunc(m.actions(), func(a action) bool { return a.not != "" })
+		m.control = possible[within(m.at(possible), len(possible))].key
+	default:
+		if m.menu == menuOutput {
 			by = -by // The output is read from its end.
 		}
 		m.scroll = min(max(m.scroll+by, 0), m.most)
@@ -465,105 +507,106 @@ func (m *model) shown(l *log) int {
 	return m.step
 }
 
-// best is what a viewer wants to see of the chosen step first.
-func (m *model) best() view {
-	if l := m.log(); l != nil {
-		if tests := l.rows[m.shown(l)].tests; tests != nil && tests.Failed > 0 {
-			return viewTests
+// turn goes to the next menu that has something to show, and from the last one
+// to the first.
+func (m *model) turn(by int) {
+	to := m.menu
+	for {
+		to = (to + menu(by) + menus) % menus
+		if m.why(to) == "" {
+			m.enter(to)
+			return
 		}
 	}
-	return viewOutput
 }
 
-// turn goes left or right in the menu.
-func (m *model) turn(by int) {
-	if actions := m.actions(); len(actions) > 0 {
-		m.action = actions[min(max(m.at(actions)+by, 0), len(actions)-1)].id
-	}
-}
-
-func (m *model) at(actions []action) int {
-	// An entry can disappear, for example when a run ends. The first one only
-	// shows something, so a key pressed at that moment does no harm.
-	return max(slices.IndexFunc(actions, func(a action) bool { return a.id == m.action }), 0)
-}
-
-func (m *model) back() tea.Cmd {
-	if m.level > levelRuns {
-		m.enter(m.level - 1)
+// open goes deeper. In the last menu it does the chosen action.
+func (m *model) open() tea.Cmd {
+	switch m.menu {
+	case menuRuns:
+		if m.note = m.why(menuSteps); m.note == "" {
+			m.enter(menuSteps)
+		}
+	case menuSteps:
+		if l := m.log(); l != nil && l.rows[m.shown(l)].failed() {
+			m.enter(menuTests)
+		} else {
+			m.enter(menuOutput)
+		}
+	case menuControl:
+		actions := m.actions()
+		return actions[m.at(actions)].do()
 	}
 	return nil
 }
 
-func (m *model) open(at view) func() tea.Cmd {
-	return func() tea.Cmd {
-		m.enter(levelText)
-		m.view = at
-		return nil
+func (m *model) back() {
+	switch m.menu {
+	case menuRuns:
+		m.ask = &question{text: "Exit Harbour?", more: "Runs go on without the panel.", answers: []answer{
+			{"Yes", func() tea.Cmd { return tea.Quit }},
+			{"No", func() tea.Cmd { return nil }},
+		}}
+	case menuSteps:
+		m.enter(menuRuns)
+	case menuControl:
+		m.enter(m.before)
+	default:
+		m.enter(menuSteps)
 	}
 }
 
-// actions are the entries of the menu. Every label of one level starts with a
-// different letter, which is also its key.
+// at is the chosen action, or else the first one that is possible.
+func (m *model) at(actions []action) int {
+	at := slices.IndexFunc(actions, func(a action) bool { return a.key == m.control && a.not == "" })
+	if at < 0 {
+		at = slices.IndexFunc(actions, func(a action) bool { return a.not == "" })
+	}
+	return at
+}
+
+// actions are always in the same order, and a key never changes its meaning.
 func (m *model) actions() []action {
 	o := m.current()
-	var actions []action
-	add := func(id, label string, do func() tea.Cmd) { actions = append(actions, action{id, label, do}) }
-	if m.level == levelText {
-		add("back", "Back", m.back)
-	}
-	if o != nil && m.level == levelRuns {
-		add("open", "Open", func() tea.Cmd { m.enter(levelRun); return nil })
-	}
-	if o != nil && m.level != levelRuns {
-		texts := []view{viewOutput}
-		if tests := m.tests(); tests != nil && tests.Failed > 0 {
-			texts = append(texts, viewTests)
-			if m.level == levelRun && m.best() == viewTests {
-				slices.Reverse(texts)
-			}
-		}
-		if o.Result != nil && len(o.Result.Files) > 0 {
-			texts = append(texts, viewFiles)
-		}
-		for _, text := range texts {
-			switch {
-			case m.level == levelText && text == m.view:
-			case text == viewOutput:
-				add("output", "Output", m.open(text))
-			case text == viewTests:
-				add("tests", "Tests", m.open(text))
-			case text == viewFiles:
-				add("files", "Files", m.open(text))
-			}
-		}
-		if m.level == levelText && m.view == viewFiles && o.Result != nil {
-			add("copy", "Copy to Downloads", func() tea.Cmd { return export(o.Result) })
-		}
-	}
-	if o != nil && m.level != levelText {
+	none := "There is no run yet."
+	again := action{"R", "Run Again", "Starts a new run of this project, with its files as they are now.", none, nil}
+	stop := action{"S", "Stop This Run", "Ends this run and removes its virtual machine. The log stays. It asks first.", none, nil}
+	files := action{"C", "Copy Files to Downloads", "Copies the files that this run kept, and compares their checksums.", none, nil}
+	older := action{"-", "Older Run", "Shows the run of this project before this one.", none, nil}
+	newer := action{"+", "Newer Run", "Shows the run of this project after this one.", none, nil}
+	fresh := action{"N", "New Run Here", "Starts a run of the project in the folder where Harbour was opened.", "The folder where Harbour was opened has no harbour.yml file.", nil}
+	if o != nil {
+		again.not, stop.not, files.not = "", "This run has already ended.", m.why(menuFiles)
+		again.do = func() tea.Cmd { return m.launch(o.Project) }
+		stop.do = func() tea.Cmd { return m.confirm(o) }
+		files.do = func() tea.Cmd { return export(o.Result) }
 		if o.State == run.Running {
-			add("stop", "Stop", func() tea.Cmd { return m.confirm(o) })
-		} else if o.Project != "" {
-			add("again", "Run again", func() tea.Cmd { return m.launch(o.Project) })
+			again.not, stop.not = "This run goes on. Stop it first.", ""
+		} else if o.Project == "" {
+			again.not = "The folder of this project was not saved."
 		}
+		beside := func(a *action, by int, not string) {
+			other := m.beside(by)
+			if a.not = not; other != nil {
+				a.not = ""
+			}
+			a.do = func() tea.Cmd {
+				m.choose(other.ID)
+				m.pinned = m.beside(-1) != nil
+				return nil
+			}
+		}
+		beside(&older, 1, "This is the oldest run of this project.")
+		beside(&newer, -1, "This is the newest run of this project.")
 	}
-	switch m.level {
-	case levelRuns:
-		if m.Folder != "" && (o == nil || o.Project != m.Folder) {
-			add("new", "New run of "+clean(filepath.Base(m.Folder)), func() tea.Cmd { return m.launch(m.Folder) })
-		}
-		add("quit", "Quit", func() tea.Cmd { return tea.Quit })
-	case levelRun:
-		if older := m.beside(1); older != nil {
-			add("earlier", "Earlier run", func() tea.Cmd { m.choose(older.ID); return nil })
-		}
-		if newer := m.beside(-1); newer != nil {
-			add("newer", "Newer run", func() tea.Cmd { m.choose(newer.ID); return nil })
-		}
-		add("back", "Back", m.back)
+	if m.Folder != "" {
+		fresh.label = "New Run of " + clean(filepath.Base(m.Folder))
+		fresh.not, fresh.do = "", func() tea.Cmd { return m.launch(m.Folder) }
 	}
-	return actions
+	return []action{again, stop, fresh, files, older, newer,
+		{"V", "Change Colors", "Goes to the next colors: blue, gray, or those of your terminal.", "", func() tea.Cmd { m.recolor(); return nil }},
+		{"Q", "Exit Harbour", "Closes the panel. Runs go on without it.", "", func() tea.Cmd { return tea.Quit }},
+	}
 }
 
 // beside is the next older or newer run of the same project.
@@ -596,9 +639,9 @@ func (m *model) stop(o *run.Overview) tea.Cmd {
 }
 
 func (m *model) confirm(o *run.Overview) tea.Cmd {
-	m.ask = &question{text: "Stop " + clean(o.Name) + "?", more: "Its virtual machine is removed, and the log stays.", answers: []action{
-		{"no", "No", func() tea.Cmd { return nil }},
-		{"yes", "Yes, stop it", func() tea.Cmd { return m.stop(o) }},
+	m.ask = &question{text: "Stop " + clean(o.Name) + "?", more: "Its virtual machine is removed. The log stays.", answers: []answer{
+		{"No", func() tea.Cmd { return nil }},
+		{"Yes", func() tea.Cmd { return m.stop(o) }},
 	}}
 	return nil
 }
@@ -610,12 +653,12 @@ func (m *model) leave() tea.Cmd {
 	if m.First == nil || o != nil && o.State != run.Running {
 		return tea.Quit
 	}
-	m.ask = &question{text: "The run is not finished.", more: "It can go on without this panel.", answers: []action{
-		{"watch", "Keep watching", func() tea.Cmd { return nil }},
-		{"close", "Close and let it run", func() tea.Cmd { return tea.Quit }},
+	m.ask = &question{text: "The run is not finished.", more: "It can go on without the panel.", answers: []answer{
+		{"Keep Watching", func() tea.Cmd { return nil }},
+		{"Exit, Let It Run", func() tea.Cmd { return tea.Quit }},
 	}}
 	if o != nil {
-		m.ask.answers = append(m.ask.answers, action{"stop", "Stop the run", func() tea.Cmd { return m.stop(o) }})
+		m.ask.answers = append(m.ask.answers, answer{"Stop the Run", func() tea.Cmd { return m.stop(o) }})
 	}
 	return nil
 }

@@ -53,14 +53,21 @@ type area struct{ x, y, width, height int }
 type canvas struct {
 	width, height int
 	cells         []cell
+	readable      map[style]style // What became of the colors of programs.
 }
 
-func newCanvas(width, height int) *canvas {
-	c := &canvas{width, height, make([]cell, width*height)}
-	for i := range c.cells {
-		c.cells[i].text = " "
-	}
+func newCanvas(width, height int, base style) *canvas {
+	c := &canvas{width, height, make([]cell, width*height), map[style]style{}}
+	c.fill(area{0, 0, width, height}, base)
 	return c
+}
+
+func (c *canvas) fill(a area, s style) {
+	for y := a.y; y < a.y+a.height; y++ {
+		for x := a.x; x < a.x+a.width; x++ {
+			c.set(x, y, " ", 1, s)
+		}
+	}
 }
 
 func (c *canvas) String() string {
@@ -103,23 +110,60 @@ func (c *canvas) set(x, y int, text string, width int, s style) {
 	}
 }
 
-// band gives an area another background and keeps its text.
-func (c *canvas) band(a area, bg ink) {
-	for y := max(a.y, 0); y < min(a.y+a.height, c.height); y++ {
-		for x := max(a.x, 0); x < min(a.x+a.width, c.width); x++ {
-			if s := &c.cells[y*c.width+x].style; s.bg == "" && !s.invert {
-				s.bg = bg
-			}
+// across draws a line. It joins the lines that it meets at its ends.
+func (c *canvas) across(x, y, to int, s style) {
+	for at := x; at <= to; at++ {
+		sign := "─"
+		switch c.cells[y*c.width+at].text {
+		case "│":
+			sign = map[bool]string{true: "├", false: "┤"}[at == x]
+		case "┌", "┐", "└", "┘":
+			continue
+		}
+		c.set(at, y, sign, 1, s)
+	}
+}
+
+// down draws a line between two others.
+func (c *canvas) down(x, y, to int, s style) {
+	c.set(x, y, "┬", 1, s)
+	for at := y + 1; at < to; at++ {
+		c.set(x, at, "│", 1, s)
+	}
+	c.set(x, to, "┴", 1, s)
+}
+
+func (c *canvas) box(a area, s style) {
+	right, bottom := a.x+a.width-1, a.y+a.height-1
+	for x := a.x + 1; x < right; x++ {
+		c.set(x, a.y, "─", 1, s)
+		c.set(x, bottom, "─", 1, s)
+	}
+	for y := a.y + 1; y < bottom; y++ {
+		c.set(a.x, y, "│", 1, s)
+		c.set(right, y, "│", 1, s)
+	}
+	c.set(a.x, a.y, "┌", 1, s)
+	c.set(right, a.y, "┐", 1, s)
+	c.set(a.x, bottom, "└", 1, s)
+	c.set(right, bottom, "┘", 1, s)
+}
+
+// shadow makes a part of the screen dark.
+func (c *canvas) shadow(a area) {
+	for y := a.y; y < min(a.y+a.height, c.height); y++ {
+		for x := a.x; x < min(a.x+a.width, c.width); x++ {
+			c.cells[y*c.width+x].style = style{fg: exact(0x808080), bg: exact(0)}
 		}
 	}
 }
 
 // text writes one line and fills the rest of its width. It understands colors
 // and ignores every other control code.
-func (c *canvas) text(x, y, width int, text string) {
+func (c *canvas) text(x, y, width int, base style, text string) {
 	parser := ansi.GetParser()
 	defer ansi.PutParser(parser)
-	var now style
+	now := base
 	end, state := x+width, byte(0)
 	for len(text) > 0 {
 		parser.Reset()
@@ -129,32 +173,64 @@ func (c *canvas) text(x, y, width int, text string) {
 		case wide > 0 && x+wide > end:
 			text = ""
 		case wide > 0:
-			c.set(x, y, part, wide, now)
+			c.set(x, y, part, wide, c.legible(now))
 			x += wide
 		case ansi.HasCsiPrefix(part) && parser.Command() == 'm':
-			now = now.apply(parser.Params())
+			now = now.apply(parser.Params(), base)
 		}
 	}
-	for ; x < end; x++ {
-		c.set(x, y, " ", 1, style{})
+	c.fill(area{x, y, end - x, 1}, base)
+}
+
+// legible changes a color that a program chose for another background.
+func (c *canvas) legible(s style) style {
+	if s.bg == "" || s.fg == "" {
+		return s // These depend on the terminal, which knows what fits.
 	}
+	out, known := c.readable[s]
+	if !known {
+		out = s
+		if s.invert {
+			out = out.turn()
+		}
+		text, ground := out.fg.rgb(), out.bg.rgb()
+		if s.faint {
+			out.fg, out.faint = exact(mix(text, ground, 0.4)), false
+			text = out.fg.rgb()
+		}
+		if contrast(text, ground) < minContrast {
+			out.fg = exact(toward(text, ground))
+		}
+		if s.invert {
+			out = out.turn()
+		}
+		c.readable[s] = out
+	}
+	return out
 }
 
 // apply follows a color code.
-func (s style) apply(params ansi.Params) style {
+func (s style) apply(params ansi.Params, base style) style {
+	if base.invert {
+		// The two inks of such a style are exchanged when they are shown.
+		base.invert, s.invert = false, false
+		s = s.turn().apply(params, base.turn()).turn()
+		s.invert = true
+		return s
+	}
 	if len(params) == 0 {
-		return style{}
+		return base
 	}
 	for i := 0; i < len(params); i++ {
 		switch code := params[i].Param(0); {
 		case code == 0:
-			s = style{}
+			s = base
 		case code == 1:
 			s.bold = true
 		case code == 2:
 			s.faint = true
 		case code == 22:
-			s.bold, s.faint = false, false
+			s.bold, s.faint = base.bold, false
 		case code == 4:
 			s.underline = true
 		case code == 24:
@@ -172,9 +248,9 @@ func (s style) apply(params ansi.Params) style {
 		case code >= 100 && code <= 107:
 			s.bg = indexed(code - 92)
 		case code == 39:
-			s.fg = ""
+			s.fg = base.fg
 		case code == 49:
-			s.bg = ""
+			s.bg = base.bg
 		case code == 38 || code == 48 || code == 58:
 			var found color.Color
 			if read := ansi.ReadStyleColor(params[i:], &found); read > 0 {
@@ -201,6 +277,26 @@ func (s style) apply(params ansi.Params) style {
 	return s
 }
 
+func (s style) turn() style {
+	s.fg, s.bg = s.bg, s.fg
+	return s
+}
+
 func indexed(n int) ink { return ink(fmt.Sprintf("5;%d", n)) }
 
 func exact(c rgb) ink { return ink(fmt.Sprintf("2;%d;%d;%d", c>>16, c>>8&255, c&255)) }
+
+// rgb is the color of an ink. The first sixteen are those of a VGA card.
+func (i ink) rgb() rgb {
+	var r, g, b, n int
+	if read, _ := fmt.Sscanf(string(i), "2;%d;%d;%d", &r, &g, &b); read == 3 {
+		return rgb(r<<16 | g<<8 | b)
+	}
+	_, _ = fmt.Sscanf(string(i), "5;%d", &n)
+	vga := [16]rgb{0, 0xaa0000, 0x00aa00, 0xaa5500, 0x0000aa, 0xaa00aa, 0x00aaaa, 0xaaaaaa,
+		0x555555, 0xff5555, 0x55ff55, 0xffff55, 0x5555ff, 0xff55ff, 0x55ffff, 0xffffff}
+	if n < len(vga) {
+		return vga[n]
+	}
+	return rgbOf(ansi.IndexedColor(n))
+}

@@ -4,7 +4,6 @@
 package panel
 
 import (
-	"fmt"
 	"strings"
 	"testing"
 
@@ -21,11 +20,11 @@ func TestTextStaysInItsPlace(t *testing.T) {
 		"\x1b[31mred\x1b[0m":         "··red   ··",
 		"":                           "··      ··",
 	} {
-		c := newCanvas(10, 1)
+		c := newCanvas(10, 1, style{})
 		for x := range 10 {
 			c.set(x, 0, "·", 1, style{})
 		}
-		c.text(2, 0, 6, text)
+		c.text(2, 0, 6, style{}, text)
 		if got := ansi.Strip(c.String()); got != want {
 			t.Errorf("%q: %q", text, got)
 		}
@@ -34,8 +33,8 @@ func TestTextStaysInItsPlace(t *testing.T) {
 
 func TestHalfOfAWideCharacter(t *testing.T) {
 	for x, want := range map[int]string{0: "x 界", 1: " x界", 2: "世x ", 3: "世 x"} {
-		c := newCanvas(4, 1)
-		c.text(0, 0, 4, "世界")
+		c := newCanvas(4, 1, style{})
+		c.text(0, 0, 4, style{}, "世界")
 		c.set(x, 0, "x", 1, style{})
 		if got := ansi.Strip(c.String()); got != want || ansi.StringWidth(got) != c.width {
 			t.Errorf("at %d: %q", x, got)
@@ -58,8 +57,8 @@ func TestColorsOfPrograms(t *testing.T) {
 		"\x1b[7m":                   {invert: true},
 		"\x1b[7m\x1b[27m":           {},
 	} {
-		c := newCanvas(1, 1)
-		c.text(0, 0, 1, code+"x")
+		c := newCanvas(1, 1, style{})
+		c.text(0, 0, 1, style{}, code+"x")
 		if got := c.cells[0].style; got != want {
 			t.Errorf("%q: %+v", code, got)
 		}
@@ -70,49 +69,94 @@ func TestColorsOfPrograms(t *testing.T) {
 	}
 }
 
-func TestBand(t *testing.T) {
-	c := newCanvas(4, 1)
-	c.text(0, 0, 4, "a\x1b[41mb\x1b[0m\x1b[7mc")
-	c.band(area{0, 0, 9, 9}, "5;8")
-	want := "\x1b[0;48;5;8ma\x1b[0;48;5;1mb\x1b[0;7mc\x1b[0;48;5;8m \x1b[0m"
-	if got := c.String(); got != want {
-		t.Errorf("%q", got)
+// A program does not know the background of the panel.
+func TestColorsOfProgramsOnAPage(t *testing.T) {
+	page := style{fg: exact(0xd7d7d7), bg: exact(0x0000af)}
+	c := newCanvas(9, 1, page)
+	c.text(0, 0, 9, page, "a\x1b[34mb\x1b[2;37mc\x1b[0md\x1b[42;32me\x1b[mf\x1b[7;34mg\x1b[27;39mh")
+	for x, at := range c.cells {
+		shown := at.style
+		if shown.invert {
+			shown = shown.turn()
+		}
+		if got := contrast(shown.fg.rgb(), shown.bg.rgb()); got < minContrast || shown.faint {
+			t.Errorf("%d: %q has %.2f, %+v", x, at.text, got, at.style)
+		}
+	}
+	for x, want := range map[int]style{0: page, 3: page, 5: page, 7: page, 8: page} {
+		if c.cells[x].style != want {
+			t.Errorf("%d: %+v", x, c.cells[x].style)
+		}
+	}
+	// The end of a color goes back to a bar with exchanged inks, too.
+	bar := style{fg: exact(0x00afaf), bg: exact(0x00005f), invert: true}
+	c.text(0, 0, 9, bar, "\x1b[38;5;15ma\x1b[39mb")
+	if c.cells[0].style.bg.rgb() == bar.bg.rgb() || c.cells[0].style.fg != bar.fg || c.cells[1].style != bar || c.cells[8].style != bar {
+		t.Errorf("%+v", c.cells)
 	}
 }
 
-// Text must be readable with the colors of any terminal, also on the band.
+func TestLinesJoin(t *testing.T) {
+	c := newCanvas(7, 5, style{})
+	c.box(area{0, 0, 7, 5}, style{})
+	c.down(4, 0, 4, style{})
+	c.across(0, 2, 4, style{})
+	want := "┌───┬─┐\n│   │ │\n├───┤ │\n│   │ │\n└───┴─┘"
+	if got := ansi.Strip(c.String()); got != want {
+		t.Errorf("\n%s", got)
+	}
+}
+
+func colorOf(t *testing.T, code string) rgb {
+	t.Helper()
+	_, code, _ = strings.Cut(code, "38;") // Bold can come first.
+	if !strings.HasPrefix(code, "2;") {
+		t.Fatalf("%q is not an exact color", code)
+	}
+	return ink(code).rgb()
+}
+
+func checkContrast(t *testing.T, name string, look theme, page style, least float64) {
+	t.Helper()
+	ground := page.bg.rgb()
+	for part, code := range map[string]string{"label": look.label, "value": look.value, "good": look.good, "bad": look.bad, "notice": look.notice, "busy": look.busy, "faint": look.faint} {
+		if code == "1" {
+			continue // The text of the terminal.
+		}
+		least := minContrast
+		if part == "faint" { // It cannot be more readable than the text.
+			least = min(least, contrast(page.fg.rgb(), ground))
+		}
+		if got := contrast(colorOf(t, code), ground); got < least {
+			t.Errorf("%s: %s has %.2f", name, part, got)
+		}
+	}
+	for part, s := range map[string]style{"page": page, "bar": look.bar, "menus": look.menus, "menu": look.menu, "chosen": look.chosen, "window": look.window} {
+		if s.bg == "" {
+			continue
+		}
+		if got := contrast(s.fg.rgb(), s.bg.rgb()); got < least {
+			t.Errorf("%s: %s has %.2f", name, part, got)
+		}
+	}
+	if !look.chosen.invert || !look.menu.invert {
+		t.Errorf("%s: the choice cannot be seen without colors", name)
+	}
+}
+
 func TestContrast(t *testing.T) {
 	if got := contrast(0xffffff, 0); got < 20.9 || got > 21.1 {
 		t.Fatalf("white on black: %f", got)
 	}
-	read := func(code string) rgb {
-		var r, g, b rgb
-		if _, err := fmt.Sscanf(strings.ReplaceAll(strings.TrimPrefix(code, "38;"), ";", " "), "2 %d %d %d", &r, &g, &b); err != nil {
-			t.Fatalf("%q: %v", code, err)
-		}
-		return r<<16 | g<<8 | b
-	}
+	checkContrast(t, "blue", blue, blue.page, minContrast)
+	checkContrast(t, "gray", gray, gray.page, minContrast)
 	for name, colors := range map[string][2]rgb{
 		"white on black": {0xffffff, 0x000000}, "black on white": {0x000000, 0xffffff},
 		"dark": {0xd6d8dc, 0x16181c}, "light": {0x24262b, 0xfbfaf7},
 		"solarized dark": {0x839496, 0x002b36}, "solarized light": {0x657b83, 0xfdf6e3},
-		"gray": {0xffffff, 0x5a5a5a}, "blue": {0xffffff, 0x0000aa},
+		"middle": {0xffffff, 0x5a5a5a}, "old blue": {0xffffff, 0x0000aa},
 	} {
 		text, ground := colors[0], colors[1]
-		theme, band := newTheme(text, ground), mix(ground, text, 0.08)
-		if theme.band != exact(band) {
-			t.Errorf("%s: another band", name)
-		}
-		for part, code := range map[string]string{"accent": theme.accent, "good": theme.good, "bad": theme.bad, "notice": theme.notice, "muted": theme.muted} {
-			for _, behind := range []rgb{ground, band} {
-				least := minContrast
-				if part == "muted" { // It cannot be more readable than the text of the terminal.
-					least = min(least, contrast(text, behind))
-				}
-				if got := contrast(read(code), behind); got < least {
-					t.Errorf("%s: %s has %.2f", name, part, got)
-				}
-			}
-		}
+		checkContrast(t, name, ownColors(text, ground), style{fg: exact(text), bg: exact(ground)}, min(minContrast, contrast(text, ground)))
 	}
 }

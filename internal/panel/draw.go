@@ -20,11 +20,9 @@ import (
 )
 
 const (
-	smallWidth  = 40
-	smallHeight = 10
-	measure     = 100 // Lines longer than this are hard to follow.
-	twoColumns  = 110
-	oneLine     = 72 // A list this wide has room for a project in one line.
+	smallWidth  = 60
+	smallHeight = 16
+	twoPanes    = 76
 	lowDisk     = 10 << 30
 	strong      = "1"
 )
@@ -75,37 +73,52 @@ func (m *model) View() tea.View {
 	return view
 }
 
-// draw puts the screen together: where the user is, the list or text of this
-// level, and the menu.
+// draw puts the screen together like the setup of a BIOS: the title, the menus,
+// a frame with the items and the help for the chosen one, and the keys.
 func (m *model) draw() string {
 	if m.width <= 0 || m.height <= 0 {
 		return ""
 	}
-	c := newCanvas(m.width, m.height)
+	c := newCanvas(m.width, m.height, m.theme.page)
 	if m.width < smallWidth || m.height < smallHeight {
-		c.text(0, 0, m.width, "Make this window larger.")
+		c.text(0, 0, m.width, m.theme.page, "Make this window larger.")
 		return c.String()
 	}
-	a := area{2, 0, m.width - 4, m.height}
-	if m.height >= 20 {
-		a.y, a.height = 1, m.height-2
+	m.drawTitle(c)
+	m.drawMenus(c)
+	frame := area{0, 2, m.width, m.height - 4}
+	c.box(frame, m.theme.lines)
+	list := area{1, 3, m.width - 2, m.height - 6}
+	switch m.menu {
+	case menuRuns, menuSteps, menuControl:
+		var side area
+		if m.width >= twoPanes {
+			right := min(max(m.width*3/10, 28), 46)
+			at := m.width - right - 2
+			c.down(at, 2, m.height-3, m.theme.lines)
+			list.width, side = at-1, area{at + 1, 3, right, list.height}
+			c.text(side.x, side.y, side.width, m.theme.page, center(paint(m.theme.label, "Item Help"), side.width))
+			c.across(at, side.y+1, m.width-1, m.theme.lines)
+			side.y, side.height = side.y+2, side.height-2
+		} else {
+			below := min(list.height/3, 7)
+			at := list.y + list.height - below - 1
+			c.across(0, at, m.width-1, m.theme.lines)
+			list.height, side = at-list.y, area{1, at + 1, list.width, below}
+		}
+		m.drawHelp(c, side, m.drawItems(c, list))
+	default:
+		m.drawText(c, list)
 	}
-	if m.level == levelRuns || m.level == levelRun && m.width < twoColumns {
-		a.width = min(a.width, measure)
+	m.drawKeys(c)
+	if m.ask != nil {
+		m.drawQuestion(c)
 	}
-	m.drawHead(c, a)
-	body, info := area{a.x, a.y + 2, a.width, a.height - 4}, ""
-	switch m.level {
-	case levelRuns:
-		info = m.drawRuns(c, body)
-	case levelRun:
-		m.drawRun(c, body)
-	case levelText:
-		info = m.drawText(c, body)
-	}
-	c.text(a.x, a.y+a.height-2, a.width, m.message(info, a.width))
-	m.drawMenu(c, area{a.x, a.y + a.height - 1, a.width, 1})
 	return c.String()
+}
+
+func center(text string, width int) string {
+	return strings.Repeat(" ", max(width-ansi.StringWidth(text), 0)/2) + text
 }
 
 func (m *model) count() (running, waiting int) {
@@ -119,107 +132,225 @@ func (m *model) count() (running, waiting int) {
 	return running, waiting
 }
 
-// drawHead says where the user is, and what goes on elsewhere.
-func (m *model) drawHead(c *canvas, a area) {
-	path := []string{"Harbour"}
-	if o := m.current(); o != nil && m.level != levelRuns {
-		path = append(path, clean(o.Name))
-		if m.level == levelText {
-			path = append(path, m.name())
-		}
-	}
-	last := len(path) - 1
-	left := paint(strong, path[last])
-	if last > 0 {
-		left = paint(m.theme.muted, strings.Join(path[:last], " › ")+" › ") + left
-	}
-	var facts []string
+func (m *model) drawTitle(c *canvas) {
+	left, right := "", ""
 	if m.free > 0 && m.free < lowDisk {
-		facts = append(facts, paint(m.theme.notice, "Only "+size(m.free)+" of disk left"))
+		left = " Disk almost full: " + size(m.free) + " left"
 	}
 	running, waiting := m.count()
-	if running > 0 {
-		facts = append(facts, paint(m.theme.muted, fmt.Sprintf("%d running", running)))
+	if running+waiting > 0 {
+		right = fmt.Sprintf("%d running", running)
 	}
 	if waiting > 0 {
-		facts = append(facts, paint(m.theme.muted, fmt.Sprintf("%d waiting", waiting)))
+		right += fmt.Sprintf(", %d waiting", waiting)
 	}
-	c.text(a.x, a.y, a.width, spread(left, strings.Join(facts, paint(m.theme.muted, ", ")), a.width))
+	c.text(0, 0, c.width, m.theme.bar, spread(left, right+" ", c.width))
+	title := "Harbour CI/CD Utility"
+	if at := (c.width - len(title)) / 2; at > len(left) && at+len(title)+len(right)+2 < c.width {
+		c.text(at, 0, len(title), m.theme.bar, paint(m.theme.key, title))
+	}
 }
 
-// name says what the last level shows.
-func (m *model) name() string {
-	switch l := m.log(); {
-	case m.view == viewTests:
-		return "Tests"
-	case m.view == viewFiles:
-		return "Files"
-	case l != nil:
-		return l.rows[m.shown(l)].name
+// drawMenus draws the names of the menus, and the chosen run on the right.
+func (m *model) drawMenus(c *canvas) {
+	c.fill(area{0, 1, c.width, 1}, m.theme.menus)
+	x := 1
+	for i, name := range []string{"Runs", "Steps", "Output", "Tests", "Files", "Control"} {
+		s, text := m.theme.menus, " "+name+" "
+		if menu(i) == m.menu {
+			s = m.theme.menu
+		} else if m.why(menu(i)) != "" {
+			text = " " + paint(m.theme.faint, name) + " "
+		}
+		c.text(x, 1, len(name)+2, s, text)
+		x += len(name) + 3
 	}
-	return "Output"
-}
-
-// item draws an entry of a list. A bar marks the chosen one, also without
-// colors.
-func (m *model) item(c *canvas, a area, lines []string, chosen bool) {
-	for i, line := range lines {
-		c.text(a.x, a.y+i, a.width, line)
-		if chosen {
-			c.text(0, a.y+i, 1, paint(m.theme.accent, "▌"))
+	if o := m.current(); o != nil {
+		right := ansi.Truncate(clean(o.Name), 24, "…") + " [" + stateOf(o.State, o.Waiting) + "] "
+		if at := c.width - ansi.StringWidth(right); at > x {
+			c.text(at, 1, c.width-at, m.theme.menus, right)
 		}
 	}
-	if chosen && m.theme.band != "" {
-		c.band(area{1, a.y, a.x + a.width, len(lines)}, m.theme.band)
-	}
 }
 
-// drawRuns draws one line for each project, or two in a narrow window.
-func (m *model) drawRuns(c *canvas, a area) (info string) {
+// stateOf is one word for what became of a run or a step.
+func stateOf(state run.Status, waiting bool) string {
+	switch {
+	case waiting && state == run.Running:
+		return "WAITING"
+	case state == "":
+		return "PENDING"
+	}
+	if word := map[run.Status]string{
+		run.Running: "RUNNING", run.Passed: "PASSED", run.Failed: "FAILED", run.Canceled: "STOPPED",
+		run.Exceeded: "LIMIT", run.Interrupted: "LOST", run.Skipped: "NOT RUN",
+	}[state]; word != "" {
+		return word
+	}
+	return "ERROR"
+}
+
+func (m *model) colorOf(state run.Status, waiting bool) string {
+	switch {
+	case waiting && state == run.Running:
+		return m.theme.notice
+	case state == run.Running:
+		return m.theme.busy
+	case state == run.Passed:
+		return m.theme.good
+	case state == "" || state == run.Skipped:
+		return m.theme.faint
+	case state == run.Canceled || state == run.Interrupted || state == run.Exceeded:
+		return m.theme.notice
+	}
+	return m.theme.bad
+}
+
+// entry is a line of a list. Dots lead from its name to its state, as in the
+// self test of a computer. While it goes on, a bar fills their place.
+type entry struct {
+	name    string
+	state   run.Status
+	waiting bool
+	done    float64 // Negative if it is not known.
+	note    string  // Takes the first dots, if there is room for it.
+	time    string
+	timed   bool // It has a column for the time.
+}
+
+const (
+	stateWidth = 9
+	timeWidth  = 7
+)
+
+func (m *model) line(e entry, names, width int) string {
+	name := ansi.Truncate(e.name, names, "…")
+	end := " "
+	if e.timed {
+		end = fmt.Sprintf(" %*s ", timeWidth, e.time)
+	}
+	// All bars and notes start at the same place.
+	before := names - ansi.StringWidth(name)
+	space := max(width-3-names-1-1-stateWidth-len(end), 0)
+	lead := paint(m.theme.faint, strings.Repeat(".", before+space))
+	switch {
+	case e.state == run.Running && !e.waiting && e.done >= 0:
+		lead = strings.Repeat(" ", before) + m.gauge(e.done, space)
+	case e.note != "" && space >= 14:
+		note := ansi.Truncate(e.note, space, "…") + " "
+		dots := max(space-ansi.StringWidth(note), 0)
+		lead = strings.Repeat(" ", before) + fit(note+paint(m.theme.faint, strings.Repeat(".", dots)), space)
+	}
+	state := stateOf(e.state, e.waiting)
+	return "   " + name + " " + lead + " " + fit("["+paint(m.colorOf(e.state, e.waiting), state)+"]", stateWidth) + end
+}
+
+// columns is the first line of a list.
+func (m *model) columns(name string, width int, timed bool) string {
+	right := fit("State", stateWidth) + " "
+	if timed {
+		right += fmt.Sprintf("%*s ", timeWidth, "Time")
+	}
+	return paint(m.theme.label, spread("   "+name, right, width))
+}
+
+// gauge is full to a part between 0 and 1.
+func (m *model) gauge(part float64, width int) string {
+	width = max(width, 0)
+	full := int(min(max(part, 0), 1)*float64(width) + 0.5)
+	return paint(m.theme.busy, strings.Repeat("█", full)) + paint(m.theme.faint, strings.Repeat("░", width-full))
+}
+
+// put draws a line of a list. The chosen one has another background and a sign.
+func (m *model) put(c *canvas, x, y, width int, line string, chosen bool) {
+	if chosen {
+		c.text(x, y, width, m.theme.chosen, " ►"+strings.TrimPrefix(ansi.Strip(line), "  "))
+		return
+	}
+	c.text(x, y, width, m.theme.page, line)
+}
+
+func longest(names []string, width int) int {
+	most := 0
+	for _, name := range names {
+		most = max(most, ansi.StringWidth(name))
+	}
+	return min(most, max(width/3, 14))
+}
+
+// drawItems draws the list of a menu, and returns the help for its chosen item.
+func (m *model) drawItems(c *canvas, a area) help {
+	switch m.menu {
+	case menuControl:
+		return m.drawControl(c, a)
+	case menuSteps:
+		return m.drawSteps(c, a)
+	}
 	if len(m.home) == 0 {
-		c.text(a.x, a.y, a.width, paint(strong, "No runs yet"))
-		for i, line := range wrap("Type harbour run in a folder that has a harbour.yml file.", a.width) {
-			c.text(a.x, a.y+2+i, a.width, paint(m.theme.muted, line))
+		c.text(a.x, a.y+1, a.width, m.theme.page, "   "+paint(m.theme.value, "No runs yet."))
+		return help{{text: "Type"}, {text: paint(m.theme.value, "harbour run")}, {text: "in a folder that has a harbour.yml file."}}
+	}
+	timed := a.width >= 60 // A narrow list needs the room for what failed.
+	c.text(a.x, a.y, a.width, m.theme.page, m.columns("Project", a.width, timed))
+	a.y, a.height = a.y+1, a.height-1
+	if below := max(a.height-len(m.home), a.height/3); below >= 5 && m.current() != nil {
+		a.height -= below
+		m.drawBelow(c, area{a.x, a.y + a.height, a.width, below})
+	}
+	names := make([]string, len(m.home))
+	for i, o := range m.home {
+		names[i] = m.called(o)
+	}
+	most, at := longest(names, a.width), m.place()
+	from := min(max(at-a.height/2, 0), max(len(m.home)-a.height, 0))
+	for i, o := range m.home[from:min(from+a.height, len(m.home))] {
+		if from+i == at && m.current() != nil {
+			o = m.current()
 		}
-		return ""
-	}
-	lines, names := 1, 0
-	if a.width < oneLine {
-		lines = 2
-	}
-	for _, o := range m.home {
-		names = max(names, ansi.StringWidth(m.called(o)))
-	}
-	names = min(names, a.width/4)
-	each := lines + 1
-	if len(m.home)*each-1 > a.height {
-		each = lines // Without empty lines between them.
-	}
-	fits := min((a.height+each-lines)/each, len(m.home))
-	at := max(slices.Index(m.home, m.current()), 0)
-	from := min(max(at-fits/2, 0), len(m.home)-fits)
-	for i, o := range m.home[from : from+fits] {
-		chosen := from+i == at
-		name, when := m.called(o), ago(m.now.Sub(o.Started))
-		if chosen {
-			name = paint(strong, name)
+		e := entry{name: names[from+i], state: o.State, waiting: o.Waiting, done: -1, time: m.time(o), timed: timed}
+		if o.State != run.Passed {
+			e.note = m.outcome(o)
 		}
-		if o.State == run.Running {
-			when = lasting(m.now.Sub(o.Started))
+		if l := m.logs[o.ID]; l != nil && o.State == run.Running {
+			e.done = m.progress(o, l).done
 		}
-		sign, when := m.sign(o.State, o.Waiting)+"  ", paint(m.theme.muted, when)
-		var text []string
-		if lines == 1 {
-			text = []string{sign + fit(name, names) + "   " + spread(m.fact(o, a.width-names-6-14), when, a.width-names-6)}
-		} else {
-			text = []string{sign + spread(name, when, a.width-3), "   " + fit(m.fact(o, a.width-3), a.width-3)}
-		}
-		m.item(c, area{a.x, a.y + i*each, a.width, lines}, text, chosen)
+		m.put(c, a.x, a.y+i, a.width, m.line(e, most, a.width), from+i == at)
 	}
-	if fits < len(m.home) {
-		return fmt.Sprintf("%d of %d", at+1, len(m.home))
+	if total := len(m.home); total > a.height { // The frame says how much is out of sight.
+		text := fmt.Sprintf(" %d to %d of %d ", from+1, from+a.height, total)
+		c.text(a.x+a.width-len(text)-1, a.y+a.height, len(text), m.theme.page, paint(m.theme.label, text))
 	}
-	return ""
+	return m.aboutRun(m.current())
+}
+
+// drawBelow draws the steps of the chosen run under the projects.
+func (m *model) drawBelow(c *canvas, a area) {
+	o, l := m.current(), m.log()
+	c.across(a.x-1, a.y, a.x+a.width, m.theme.lines)
+	c.text(a.x, a.y+1, a.width, m.theme.page, m.columns("Steps of "+m.called(o), a.width, true))
+	a.y, a.height = a.y+2, a.height-2
+	if l == nil {
+		return
+	}
+	names := make([]string, len(l.rows))
+	for i, r := range l.rows {
+		names[i] = r.name
+	}
+	from := min(max(l.latest()-a.height/2, 0), max(len(l.rows)-a.height, 0))
+	for i := range min(len(l.rows), a.height) {
+		c.text(a.x, a.y+i, a.width, m.theme.page, m.line(m.stepEntry(o, l, from+i), longest(names, a.width), a.width))
+	}
+}
+
+// time is how long a run took, or how long it goes on.
+func (m *model) time(o *run.Overview) string {
+	switch {
+	case o.State == run.Running:
+		return lasting(m.now.Sub(o.Started))
+	case o.Result != nil:
+		return short(time.Duration(o.Result.Milliseconds) * time.Millisecond)
+	}
+	return "-"
 }
 
 // called is the name of a run. It has the folder too if two projects have the
@@ -232,40 +363,6 @@ func (m *model) called(o *run.Overview) string {
 	return name
 }
 
-// fact is the one thing to know about a run.
-func (m *model) fact(o *run.Overview, width int) string {
-	if o.State != run.Running {
-		text := m.outcome(o)
-		if tests := failures(o); len(tests) > 0 {
-			text += paint(m.theme.muted, ": ") + testName(tests[0])
-		}
-		return text
-	}
-	l := m.logs[o.ID]
-	if o.Waiting || l == nil {
-		return m.outcome(o)
-	}
-	names := 0
-	for _, r := range l.rows {
-		names = max(names, ansi.StringWidth(r.name))
-	}
-	at := l.latest()
-	step := fit(l.rows[at].name, min(names, width/3))
-	done, left := m.progress(o, l)
-	if left < 0 {
-		return step + paint(m.theme.muted, fmt.Sprintf("  step %d of %d", max(at, 1), len(l.rows)-1))
-	}
-	// All lines have one length, whatever the text after them says.
-	return step + "  " + m.line(done, min(width-ansi.StringWidth(step)-len(remaining(0))-4, 40)) + "  " + paint(m.theme.muted, remaining(left))
-}
-
-func failures(o *run.Overview) []junit.Test {
-	if o.State != run.Failed || o.Result == nil || o.Result.Tests == nil {
-		return nil
-	}
-	return o.Result.Tests.Failures
-}
-
 func testName(test junit.Test) string {
 	name := clean(test.Name)
 	if test.Group != "" && test.Group != "test" { // Node calls every group so.
@@ -274,41 +371,49 @@ func testName(test junit.Test) string {
 	return name
 }
 
-// outcome says in a few words what became of a run, or what it does.
+// outcome says what became of a run, or what it does.
 func (m *model) outcome(o *run.Overview) string {
-	muted, result := m.theme.muted, o.Result
+	result := o.Result
 	switch {
 	case o.Waiting:
-		return paint(m.theme.notice, "Waiting for memory") + paint(muted, ", starts when another run ends")
+		return paint(m.theme.notice, "Waiting for memory.") + " It starts when another run ends."
 	case o.State == run.Running:
-		return "Running for " + lasting(m.now.Sub(o.Started))
-	case o.State == run.Interrupted || result == nil:
-		return paint(m.theme.notice, "Interrupted") + paint(muted, ", because Harbour ended before the run did")
-	}
-	took := short(time.Duration(result.Milliseconds) * time.Millisecond)
-	switch o.State {
-	case run.Passed:
-		text := "Passed in " + took
-		if result.Tests != nil {
-			text += ", " + several(result.Tests.Passed, "test")
+		text := paint(m.theme.busy, "Running")
+		if l := m.logs[o.ID]; l != nil {
+			at := l.latest()
+			text += fmt.Sprintf(" step %d of %d: %s", max(at, 1), len(l.rows)-1, l.rows[at].name)
+			if at == 0 {
+				text = paint(m.theme.busy, "Preparing") + " the virtual machine"
+			}
 		}
-		return paint(muted, text)
-	case run.Canceled:
-		return paint(m.theme.notice, "Stopped") + paint(muted, " after "+took)
-	case run.Exceeded:
-		return paint(m.theme.notice, "Over the limit") + paint(muted, ": ") + clean(result.Reason)
-	case run.Failed:
+		return text
+	case o.State == run.Interrupted || result == nil:
+		return paint(m.theme.notice, "Lost.") + " Harbour ended before the run did."
+	case o.State == run.Passed:
+		if result.Tests != nil {
+			return paint(m.theme.good, "Passed") + " with " + several(result.Tests.Passed, "test")
+		}
+		return paint(m.theme.good, "Passed")
+	case o.State == run.Canceled:
+		return paint(m.theme.notice, "Stopped") + " before its end"
+	case o.State == run.Exceeded:
+		return paint(m.theme.notice, "Over the limit:") + " " + clean(result.Reason)
+	case o.State == run.Failed:
 		if result.Tests != nil && result.Tests.Failed > 0 {
-			return paint(m.theme.bad, several(result.Tests.Failed, "test")+" failed")
+			text := paint(m.theme.bad, several(result.Tests.Failed, "test")+" failed")
+			if len(result.Tests.Failures) > 0 {
+				text += ": " + testName(result.Tests.Failures[0])
+			}
+			return text
 		}
 		for _, step := range result.Steps {
 			if step.Status == run.Failed {
-				return paint(m.theme.bad, clean(step.Name)+" failed") + paint(muted, fmt.Sprintf(" with exit code %d", step.ExitCode))
+				return paint(m.theme.bad, clean(step.Name)+" failed") + fmt.Sprintf(" with exit code %d", step.ExitCode)
 			}
 		}
-		return paint(m.theme.bad, "Failed") + paint(muted, ": ") + clean(result.Reason)
+		return paint(m.theme.bad, "Failed:") + " " + clean(result.Reason)
 	}
-	return paint(m.theme.bad, "Harbour had a problem") + paint(muted, ": ") + clean(result.Reason)
+	return paint(m.theme.bad, "Harbour had a problem:") + " " + clean(result.Reason)
 }
 
 func several(n int, word string) string {
@@ -318,185 +423,317 @@ func several(n int, word string) string {
 	return fmt.Sprintf("%d %ss", n, word)
 }
 
-// line is a progress line that is full to a part between 0 and 1.
-func (m *model) line(part float64, width int) string {
-	if width < 5 {
-		return ""
-	}
-	halves := int(min(max(part, 0), 1)*float64(2*width) + 0.5)
-	full, rest := strings.Repeat("━", halves/2), width-halves/2
-	if halves%2 == 1 {
-		full += "╾"
-		rest--
-	}
-	return paint(m.theme.accent, full) + paint(m.theme.rule, strings.Repeat("─", rest))
+// about is one part of the help: a text, a named value or a bar.
+type about struct {
+	name, text string
+	bar        bool // It has no text.
+	done       float64
 }
 
-// drawRun draws one run: what became of it, its steps, and the text of the
-// chosen step.
-func (m *model) drawRun(c *canvas, a area) {
-	o, l := m.current(), m.log()
-	if o == nil || l == nil {
-		c.text(a.x, a.y, a.width, paint(m.theme.muted, "Starting…"))
-		return
+type help []about
+
+func (h *help) say(text string) { *h = append(*h, about{text: text}) }
+
+func (h *help) gauge(done float64) { *h = append(*h, about{bar: true, done: done}) }
+
+// fact leaves out what is not known.
+func (h *help) fact(name, value string) {
+	if value != "" {
+		*h = append(*h, about{name: name, text: value})
 	}
-	top := m.summary(o, l, min(a.width, measure))
-	for i, line := range top {
-		c.text(a.x, a.y+i, a.width, line)
-	}
-	a.y, a.height = a.y+len(top)+1, a.height-len(top)-1
-	if m.width >= twoColumns {
-		names := 0
-		for _, r := range l.rows {
-			names = max(names, ansi.StringWidth(r.name))
-		}
-		left := min(max(names+22, 34), 48)
-		m.drawSteps(c, area{a.x, a.y, left, a.height}, o, l)
-		m.drawPreview(c, area{a.x + left + 4, a.y, a.width - left - 4, a.height}, o, l)
-		return
-	}
-	steps := area{a.x, a.y, min(a.width, 60), min(len(l.rows), max(a.height/2, 1))}
-	m.drawSteps(c, steps, o, l)
-	m.drawPreview(c, area{a.x, a.y + steps.height + 1, a.width, a.height - steps.height - 1}, o, l)
 }
 
-// summary has the result or the progress in the first lines, and the facts
-// about the run in the last one.
-func (m *model) summary(o *run.Overview, l *log, width int) []string {
-	const most = 2
-	sign, right := m.sign(o.State, o.Waiting)+"  ", ago(m.now.Sub(o.Started))
-	var lines []string
-	if o.State == run.Running {
-		right = ""
-		if done, left := m.progress(o, l); left >= 0 && !o.Waiting {
-			right = remaining(left)
-			lines = append(lines, "   "+m.line(done, width-3))
-		}
-	} else if o.State != run.Passed && o.State != run.Canceled && o.Result != nil {
-		right = "after " + short(time.Duration(o.Result.Milliseconds)*time.Millisecond) + ", " + right
+func (m *model) aboutRun(o *run.Overview) (a help) {
+	if o == nil {
+		return nil
 	}
-	outcome := m.outcome(o)
-	if len(failures(o)) > 0 {
-		outcome += paint(m.theme.muted, fmt.Sprintf(", %d passed", o.Result.Tests.Passed))
-	}
-	text := wrap(outcome, max(width-3-len(right)-2, 20))
-	first := make([]string, 0, most+2)
-	for i, part := range text[:min(len(text), most)] {
-		if i == 0 {
-			first = append(first, sign+spread(part, paint(m.theme.muted, right), width-3))
-		} else {
-			first = append(first, "   "+part)
+	a.say(m.outcome(o))
+	if l := m.logs[o.ID]; l != nil && o.State == run.Running && !o.Waiting {
+		if p := m.progress(o, l); p.done >= 0 {
+			a.gauge(p.done)
+			if p.left > 0 {
+				a.fact("Left", "about "+lasting(p.left.Round(time.Second)))
+			} else {
+				a.say("It takes longer than last time.")
+			}
 		}
 	}
-	return append(append(first, lines...), "   "+paint(m.theme.muted, fit(m.facts(o), width-3)))
-}
-
-func (m *model) facts(o *run.Overview) string {
+	a.say("")
+	started := o.Started.Local()
+	when := started.Format("15:04:05")
+	if y, d := started.Year(), started.YearDay(); y != m.now.Year() || d != m.now.YearDay() {
+		when = started.Format("2 Jan 15:04")
+	}
+	a.fact("Started", when)
+	if o.Result != nil && o.Result.Waited > 0 {
+		a.fact("Waited", short(time.Duration(o.Result.Waited)*time.Millisecond))
+	}
+	if o.Memory > 0 {
+		a.fact("Machine", several(o.CPUs, "CPU")+", "+size(o.Memory))
+	}
+	a.fact("Image", strings.TrimPrefix(strings.TrimPrefix(clean(o.Image), "docker.io/"), "library/"))
+	if o.Result != nil && o.Result.Source != nil && o.Result.Source.Commit != "" {
+		a.fact("Commit", fmt.Sprintf("%.7s on %s", o.Result.Source.Commit, clean(o.Result.Source.Branch)))
+	}
+	number, total, letters := m.history(o)
+	a.fact("Run", fmt.Sprintf("%d of %d", number, total))
+	a.fact("History", letters)
 	project := clean(o.Project)
 	if home, err := os.UserHomeDir(); err == nil && strings.HasPrefix(project, home+string(filepath.Separator)) {
 		project = "~" + project[len(home):]
 	}
-	if over := ansi.StringWidth(project) - 40; over > 0 {
-		project = ansi.TruncateLeft(project, over+1, "…")
-	}
-	facts := []string{project, strings.TrimPrefix(strings.TrimPrefix(clean(o.Image), "docker.io/"), "library/")}
-	if o.Memory > 0 {
-		facts = append(facts, several(o.CPUs, "CPU")+", "+size(o.Memory))
-	}
-	if o.Result != nil && o.Result.Source != nil && o.Result.Source.Commit != "" {
-		facts = append(facts, fmt.Sprintf("%s %.7s", clean(o.Result.Source.Branch), o.Result.Source.Commit))
-	}
-	if o.Result != nil && o.Result.Waited > 0 {
-		facts = append(facts, "waited "+short(time.Duration(o.Result.Waited)*time.Millisecond))
-	}
-	return strings.Join(slices.DeleteFunc(facts, func(s string) bool { return s == "" }), " · ")
+	a.fact("Folder", project)
+	return a
 }
 
-func (m *model) drawSteps(c *canvas, a area, o *run.Overview, l *log) {
-	height := min(a.height, len(l.rows))
-	from := min(max(m.shown(l)-height/2, 0), len(l.rows)-height)
-	for i, r := range l.rows[from : from+height] {
-		state, name, right := r.state, r.name, ""
-		if state == run.Running && o.State != run.Running {
-			state = o.State // Its process ended before it could say so.
+// history says which run of its project this is. The letters are the results of
+// the last ones, with the newest on the right.
+func (m *model) history(o *run.Overview) (number, total int, letters string) {
+	const most = 12
+	for _, other := range m.runs { // The newest is first.
+		if other.Project != o.Project {
+			continue
 		}
-		switch state {
-		case "", run.Skipped:
-			name = paint(m.theme.muted, name)
-			if o.State != run.Running {
-				right = "not run"
-			}
+		total++
+		if other.ID <= o.ID {
+			number++
+		}
+		if total <= most && other.State != run.Running {
+			letters = paint(m.colorOf(other.State, false), stateOf(other.State, false)[:1]) + letters
+		}
+	}
+	return number, total, letters
+}
+
+// drawSteps draws the steps, and below them the failed tests or the newest
+// output of the chosen one.
+func (m *model) drawSteps(c *canvas, a area) help {
+	o, l := m.current(), m.log()
+	if o == nil || l == nil {
+		c.text(a.x, a.y+1, a.width, m.theme.page, "   Starting…")
+		return nil
+	}
+	c.text(a.x, a.y, a.width, m.theme.page, m.columns("Step", a.width, true))
+	a.y, a.height = a.y+1, a.height-1
+	names := make([]string, len(l.rows))
+	for i, r := range l.rows {
+		names[i] = r.name
+	}
+	most, at := longest(names, a.width), m.shown(l)
+	height := min(len(l.rows), max(a.height/2, 3))
+	from := min(max(at-height/2, 0), len(l.rows)-height)
+	for i := range height {
+		m.put(c, a.x, a.y+i, a.width, m.line(m.stepEntry(o, l, from+i), most, a.width), from+i == at)
+	}
+	m.drawPreview(c, area{a.x, a.y + height, a.width, a.height - height}, o, l)
+	return m.aboutStep(o, l)
+}
+
+func (m *model) stepEntry(o *run.Overview, l *log, at int) entry {
+	r := l.rows[at]
+	e := entry{name: r.name, state: r.state, waiting: o.Waiting, done: -1, timed: true}
+	if r.failed() {
+		e.note = paint(m.theme.bad, several(r.tests.Failed, "test")+" failed")
+	} else if r.result != nil && r.state == run.Failed {
+		e.note = paint(m.theme.bad, fmt.Sprintf("exit code %d", r.result.ExitCode))
+	}
+	if o.State != run.Running {
+		switch r.state {
 		case run.Running:
-			if !o.Waiting {
-				right = lasting(m.now.Sub(r.begin))
-			}
-		default:
-			right = short(r.took)
+			e.state = o.State // Its process ended before it could say so.
+		case "":
+			e.state = run.Skipped
 		}
-		chosen := from+i == m.shown(l)
-		if chosen {
-			name = paint(strong, r.name)
-		}
-		right = paint(m.theme.muted, fmt.Sprintf("%7s", right))
-		if r.tests != nil && r.tests.Failed > 0 {
-			right = paint(m.theme.bad, fmt.Sprintf("%d failed", r.tests.Failed)) + " " + right
-		}
-		m.item(c, area{a.x, a.y + i, a.width, 1}, []string{m.sign(state, o.Waiting) + "  " + spread(name, right, a.width-3)}, chosen)
 	}
+	switch e.state {
+	case "", run.Skipped:
+	case run.Running:
+		if !o.Waiting {
+			took := m.now.Sub(r.begin)
+			e.time = lasting(took)
+			if expected := m.expected(o); expected != nil && expected[at] > 0 {
+				e.done = float64(took) / float64(expected[at])
+			}
+		}
+	default:
+		e.time = short(r.took)
+	}
+	return e
 }
 
-// drawPreview shows the failed tests or the newest output of the chosen step.
+func (m *model) aboutStep(o *run.Overview, l *log) (a help) {
+	r := l.rows[m.shown(l)]
+	e := m.stepEntry(o, l, m.shown(l))
+	color := m.colorOf(e.state, e.waiting)
+	switch e.state {
+	case "":
+		a.say("Waits for the steps before it.")
+	case run.Skipped:
+		a.say("Not run, because the run ended before it.")
+	case run.Running:
+		if o.Waiting {
+			a.say(m.outcome(o))
+			break
+		}
+		a.say(paint(color, "Running") + " for " + e.time)
+		if e.done >= 0 {
+			a.gauge(e.done)
+		}
+	case run.Passed:
+		a.say(paint(color, "Passed") + " in " + e.time)
+	case run.Failed:
+		text := paint(color, "Failed")
+		if r.result != nil {
+			text += fmt.Sprintf(" with exit code %d", r.result.ExitCode)
+		}
+		a.say(text + " after " + e.time)
+	default:
+		a.say(m.outcome(o))
+	}
+	a.say("")
+	if m.shown(l) == 0 {
+		a.say("Copies the project and starts its virtual machine.")
+		a.say("")
+	} else {
+		a.fact("Step", fmt.Sprintf("%d of %d", m.shown(l), len(l.rows)-1))
+	}
+	if !r.begin.IsZero() {
+		a.fact("Started", r.begin.Local().Format("15:04:05"))
+	}
+	if expected := m.expected(o); expected != nil && expected[m.shown(l)] > 0 {
+		a.fact("Previous", short(expected[m.shown(l)]))
+	}
+	if r.tests != nil {
+		a.fact("Tests", fmt.Sprintf("%d passed", r.tests.Passed))
+		if r.tests.Failed > 0 {
+			a.fact(" ", paint(m.theme.bad, fmt.Sprintf("%d failed", r.tests.Failed)))
+		}
+		if r.tests.Skipped > 0 {
+			a.fact(" ", fmt.Sprintf("%d skipped", r.tests.Skipped))
+		}
+	}
+	if r.result != nil {
+		if r.result.Received > 0 || r.result.Sent > 0 {
+			a.fact("Received", size(r.result.Received))
+			a.fact("Sent", size(r.result.Sent))
+		}
+		for i, blocked := range r.result.Blocked {
+			a.fact(map[bool]string{true: "Blocked", false: " "}[i == 0], clean(blocked.Site))
+		}
+	}
+	return a
+}
+
+// drawPreview is the lower half of the steps.
 func (m *model) drawPreview(c *canvas, a area, o *run.Overview, l *log) {
-	if a.height < 2 {
+	if a.height < 4 {
 		return
 	}
-	r, top := l.rows[m.shown(l)], 1
-	if a.height >= 10 {
-		top = 2
-	}
+	r := l.rows[m.shown(l)]
+	c.across(a.x-1, a.y, a.x+a.width, m.theme.lines)
 	title, info := "Output of "+r.name, ""
 	var lines []string
-	if m.best() == viewTests {
-		title = "Failed tests"
-		lines = m.testLines(r.tests, a.width)
-		if len(lines) > a.height-top {
-			info = "Enter shows all"
-		}
+	if r.failed() {
+		title = "Failed Tests"
+		lines = m.testLines(r.tests, a.width-4)
 	} else {
-		lines, _ = m.output(l, r, a.width, a.height-top, 0)
+		lines, _ = m.output(l, r, a.width-4, a.height-2, 0)
 		if o.State == run.Running && r.state == run.Running {
 			info = "live"
 		}
 	}
-	c.text(a.x, a.y, a.width, "   "+spread(paint(m.theme.muted, title), paint(m.theme.muted, info), a.width-3))
-	for i, line := range lines[:min(len(lines), a.height-top)] {
-		c.text(a.x, a.y+top+i, a.width, line)
+	if len(lines) > a.height-2 {
+		info = "Enter shows all"
+	}
+	c.text(a.x, a.y+1, a.width, m.theme.page, paint(m.theme.label, spread("   "+title, info+" ", a.width)))
+	for i, line := range lines[:min(len(lines), a.height-2)] {
+		c.text(a.x, a.y+2+i, a.width, m.theme.page, " "+line)
 	}
 }
 
-// drawText draws the last level. It also notes how far the text can move.
-func (m *model) drawText(c *canvas, a area) (info string) {
+func (m *model) drawControl(c *canvas, a area) help {
+	c.text(a.x, a.y, a.width, m.theme.page, paint(m.theme.label, spread("   Action", "Key ", a.width)))
+	actions := m.actions()
+	at := m.at(actions)
+	height := min(len(actions), a.height-1)
+	from := min(max(at-height/2, 0), len(actions)-height)
+	for i, action := range actions[from : from+height] {
+		dots := strings.Repeat(".", max(a.width-3-ansi.StringWidth(action.label)-1-1-4, 0))
+		line := "   " + action.label + " " + paint(m.theme.faint, dots) + " [" + paint(m.theme.value, action.key) + "] "
+		if action.not != "" { // It has no key while it is not possible.
+			line = "   " + paint(m.theme.faint, action.label)
+		}
+		m.put(c, a.x, a.y+1+i, a.width, line, from+i == at)
+	}
+	var all help
+	all.say(actions[at].help)
+	all.say("")
+	all.say("The keys work in every menu.")
+	all.say("")
+	all.fact("1 to 6", "go to a menu")
+	all.fact("PgUp Dn", "move faster")
+	all.fact("Home End", "first, last")
+	return all
+}
+
+// drawHelp wraps the texts. Values stay in their column.
+func (m *model) drawHelp(c *canvas, a area, lines help) {
+	y := a.y
+	write := func(line string) {
+		if y < a.y+a.height {
+			c.text(a.x, y, a.width, m.theme.page, " "+line)
+		}
+		y++
+	}
+	for _, line := range lines {
+		if line.bar {
+			write(m.gauge(line.done, a.width-7) + fmt.Sprintf("%4.0f%%", min(line.done, 1)*100))
+			continue
+		}
+		before := ""
+		if line.name != "" {
+			before = paint(m.theme.label, fit(line.name, 9))
+		}
+		for _, part := range wrap(line.text, a.width-2-ansi.StringWidth(before)) {
+			write(before + part)
+			before = strings.Repeat(" ", ansi.StringWidth(before))
+		}
+	}
+}
+
+// drawText draws a menu that has one text. It also notes how far it can move.
+func (m *model) drawText(c *canvas, a area) {
 	o, l := m.current(), m.log()
 	if o == nil || l == nil {
-		return ""
+		return
 	}
+	r := l.rows[m.shown(l)]
+	head, info := "", ""
 	var lines []string
-	m.page = a.height
-	switch m.view {
-	case viewTests:
+	height, width := a.height-2, a.width-2
+	m.page = height
+	switch m.menu {
+	case menuTests:
 		if tests := m.tests(); tests != nil {
-			counts := fmt.Sprintf("%d failed, %d passed, %d skipped", tests.Failed, tests.Passed, tests.Skipped)
-			lines = append([]string{paint(m.theme.muted, counts), ""}, m.testLines(tests, a.width)...)
-		}
-	case viewFiles:
-		if o.Result != nil {
-			for _, file := range o.Result.Files {
-				lines = append(lines, spread(clean(file.Path), paint(m.theme.muted, size(file.Bytes)), min(a.width, measure)))
+			head = "   " + paint(m.theme.label, fmt.Sprintf("%d failed, %d passed, %d skipped", tests.Failed, tests.Passed, tests.Skipped))
+			lines = m.testLines(tests, width)
+			if tests.Failed == 0 {
+				lines = []string{"  No test failed."}
 			}
 		}
+	case menuFiles:
+		if o.Result != nil {
+			var all int64
+			for _, file := range o.Result.Files {
+				all += file.Bytes
+				name := ansi.Truncate(clean(file.Path), width-14, "…")
+				lines = append(lines, "  "+name+" "+paint(m.theme.faint, strings.Repeat(".", max(width-14-ansi.StringWidth(name), 0)))+fmt.Sprintf(" %9s", size(file.Bytes)))
+			}
+			head = "   " + paint(m.theme.label, several(len(o.Result.Files), "file")+", "+size(all))
+		}
 	default:
-		r := l.rows[m.shown(l)]
-		lines, m.most = m.output(l, r, a.width, a.height, m.scroll)
+		head = m.line(m.stepEntry(o, l, m.shown(l)), min(ansi.StringWidth(r.name), a.width/3), a.width)
+		lines, m.most = m.output(l, r, width, height, m.scroll)
 		m.scroll = min(m.scroll, m.most)
 		if m.scroll > 0 {
 			info = several(m.scroll, "line") + " below"
@@ -504,101 +741,143 @@ func (m *model) drawText(c *canvas, a area) (info string) {
 			info = "live"
 		}
 	}
-	if m.view != viewOutput {
-		m.most = max(len(lines)-a.height, 0)
+	if m.menu != menuOutput {
+		m.most = max(len(lines)-height, 0)
 		m.scroll = min(m.scroll, m.most)
 		if m.scroll < m.most {
 			info = several(m.most-m.scroll, "line") + " below"
 		}
 		lines = lines[m.scroll:]
 	}
-	for i, line := range lines[:min(len(lines), a.height)] {
-		c.text(a.x, a.y+i, a.width, line)
+	c.text(a.x, a.y, a.width, m.theme.page, head)
+	c.across(a.x-1, a.y+1, a.x+a.width, m.theme.lines)
+	for i, line := range lines[:min(len(lines), height)] {
+		c.text(a.x, a.y+2+i, a.width, m.theme.page, " "+line)
 	}
-	return info
+	if info != "" {
+		c.text(a.x+a.width-len(info)-3, m.height-3, len(info)+2, m.theme.page, paint(m.theme.label, " "+info+" "))
+	}
 }
 
-// message is the line above the menu.
-func (m *model) message(info string, width int) string {
+// message takes the place of the first line of keys.
+func (m *model) message() string {
 	switch {
-	case m.ask != nil:
-		if text := paint(strong, m.ask.text) + " " + m.ask.more; ansi.StringWidth(text) <= width {
-			return text
-		}
-		return paint(strong, m.ask.text)
 	case m.failure != nil:
-		return paint(m.theme.bad, "The runs could not be read: "+clean(m.failure.Error()))
+		return "The runs could not be read: " + clean(m.failure.Error())
 	case m.note != "":
 		return m.note
 	case !m.closes.IsZero() && !m.touched:
 		return fmt.Sprintf("Closes in %ds. Press any key to stay.", int(m.closes.Sub(m.now).Seconds())+1)
 	}
-	return spread("", paint(m.theme.muted, info), width)
+	return ""
 }
 
-// drawMenu draws the entries, and the keys if there is room.
-func (m *model) drawMenu(c *canvas, a area) {
-	entries, at := m.actions(), 0
-	if m.ask != nil {
-		entries, at = m.ask.answers, m.ask.chosen
-	} else {
-		at = m.at(entries)
+// drawKeys draws the legend. A key has the same place in every menu, and the
+// place is empty while the key does nothing.
+func (m *model) drawKeys(c *canvas) {
+	possible := map[string]bool{}
+	for _, action := range m.actions() {
+		possible[action.key] = action.not == ""
 	}
-	var parts []string
-	for i, entry := range entries {
-		if i == at {
-			parts = append(parts, paint("1;7;"+m.theme.accent, " "+entry.label+" "))
-		} else {
-			parts = append(parts, " "+paint("4", entry.label[:1])+entry.label[1:]+" ")
+	open := map[menu]string{menuRuns: "Open", menuSteps: "Open", menuControl: "Do It"}[m.menu]
+	back := "Back"
+	if m.menu == menuRuns {
+		back = "Exit"
+	}
+	item := "Select Item"
+	if m.menu == menuOutput || m.menu == menuTests || m.menu == menuFiles {
+		item = "Scroll"
+	}
+	type legend struct {
+		key, text string
+		on        bool
+	}
+	columns := []struct {
+		width int
+		rows  [2]legend
+	}{
+		{16, [2]legend{{"↑↓", item, true}, {"←→", "Select Menu", true}}},
+		{13, [2]legend{{"Enter", open, open != ""}, {"Esc  ", back, true}}},
+		{13, [2]legend{{"R", "Run Again", possible["R"]}, {"S", "Stop Run", possible["S"]}}},
+		{14, [2]legend{{"-", "Older Run", possible["-"]}, {"+", "Newer Run", possible["+"]}}},
+		{14, [2]legend{{"C", "Copy Files", possible["C"]}, {"V", "Colors", true}}},
+		{10, [2]legend{{"?", "Help", true}, {"Q", "Exit", true}}},
+	}
+	// The files are the first to go in a narrow window, then the older runs.
+	for _, at := range []int{4, 3, 2} {
+		total := 2
+		for _, column := range columns {
+			total += column.width
+		}
+		if total > c.width {
+			columns = slices.Delete(columns, at, at+1)
 		}
 	}
-	// The chosen entry must be in sight.
-	from := 0
-	for from < at && ansi.StringWidth(strings.Join(parts[from:at+1], " ")) > a.width {
-		from++
+	total := 0
+	for _, column := range columns {
+		total += column.width
 	}
-	// The most useful keys come last, because the first ones are left out in a
-	// narrow window.
-	keys := []string{"↑↓ project", "←→ action", "Enter confirm"}
-	switch {
-	case m.ask != nil:
-		keys = []string{"←→ answer", "Enter confirm", "Esc cancel"}
-	case m.level == levelRun:
-		keys = []string{"←→ action", "Enter confirm", "↑↓ step", "Esc back"}
-	case m.level == levelText:
-		keys = []string{"←→ action", "↑↓ scroll", "Esc back"}
+	gap := min((c.width-2-total)/len(columns), 6)
+	for row := range 2 {
+		line := " "
+		for _, column := range columns {
+			text := ""
+			if l := column.rows[row]; l.on {
+				text = paint(m.theme.key, l.key) + " " + l.text
+			}
+			line += fit(text, column.width+gap)
+		}
+		c.text(0, c.height-2+row, c.width, m.theme.bar, line)
 	}
-	menu := strings.Join(parts[from:], " ")
-	for len(keys) > 0 && ansi.StringWidth(menu+strings.Join(keys, "   "))+4 > a.width {
-		keys = keys[1:]
+	if text := m.message(); text != "" {
+		c.text(0, c.height-2, c.width, m.theme.bar, " "+paint(m.theme.key, fit(text, c.width-2)))
 	}
-	// The labels start where the text above starts.
-	c.text(a.x-1, a.y, a.width+1, spread(menu, paint(m.theme.muted, strings.Join(keys, "   ")), a.width+1))
 }
 
-// sign repeats a state for people who scan the screen. Waiting is for a run
-// that has no memory yet.
-func (m *model) sign(state run.Status, waiting bool) string {
-	switch {
-	case waiting && state == run.Running:
-		return paint(m.theme.notice, "○")
-	case state == run.Running:
-		return paint(m.theme.accent, "●")
-	case state == run.Passed:
-		return paint(m.theme.good, "✓")
-	case state == "" || state == run.Skipped:
-		return paint(m.theme.muted, "○")
-	case state == run.Canceled || state == run.Interrupted || state == run.Exceeded:
-		return paint(m.theme.notice, "■")
+func (m *model) drawQuestion(c *canvas) {
+	buttons, width := make([]string, len(m.ask.answers)), 0
+	for i, answer := range m.ask.answers {
+		buttons[i] = "[" + answer.label + "]"
+		width += len(buttons[i]) + 2
 	}
-	return paint(m.theme.bad, "✗")
+	text := wrap(m.ask.more, c.width-12)
+	for _, line := range append(text, "  "+m.ask.text) {
+		width = max(width, ansi.StringWidth(line)+2)
+	}
+	width = min(width+6, c.width-4)
+	a := area{(c.width - width) / 2, (c.height - len(text) - 6) / 2, width, len(text) + 6}
+	if m.theme.window.bg != "" {
+		c.shadow(area{a.x + 2, a.y + 1, a.width, a.height})
+	}
+	s := m.theme.window
+	c.fill(a, s)
+	c.box(a, s)
+	title := " " + ansi.Truncate(m.ask.text, width-6, "…") + " "
+	c.text(a.x+(width-ansi.StringWidth(title))/2, a.y, ansi.StringWidth(title), s, paint(strong, title))
+	for i, line := range text {
+		c.text(a.x+1, a.y+2+i, width-2, s, center(line, width-2))
+	}
+	x := a.x + (width-ansi.StringWidth(strings.Join(buttons, "  ")))/2
+	for i, button := range buttons {
+		look := s
+		if i == m.ask.chosen {
+			look = m.theme.chosen
+		}
+		c.text(x, a.y+len(text)+3, len(button), look, button)
+		x += len(button) + 2
+	}
+}
+
+// progress is how far a run is. Done is negative if nobody knows.
+type progress struct {
+	done float64
+	left time.Duration
 }
 
 // progress compares a run with the last one of the same project that passed.
-// The time left is negative if there is none.
-func (m *model) progress(o *run.Overview, l *log) (done float64, left time.Duration) {
+func (m *model) progress(o *run.Overview, l *log) progress {
 	expected := m.expected(o)
-	var total time.Duration
+	var total, left time.Duration
 	for i, r := range l.rows {
 		if expected == nil {
 			break
@@ -612,16 +891,16 @@ func (m *model) progress(o *run.Overview, l *log) (done float64, left time.Durat
 		}
 	}
 	if total <= 0 {
-		return 0, -1
+		return progress{-1, 0}
 	}
-	return min(max(1-float64(left)/float64(total), 0), 1), left
+	return progress{min(max(1-float64(left)/float64(total), 0), 1), left}
 }
 
 // expected is how long each step took in the last run of the same project that
-// passed. It is empty if there is none.
+// passed before this one. It is empty if there is none.
 func (m *model) expected(o *run.Overview) []time.Duration {
 	at := slices.IndexFunc(m.runs, func(old *run.Overview) bool {
-		return old.State == run.Passed && old.Project == o.Project && len(old.Result.Steps) == len(o.Steps) && slices.Equal(old.Steps, o.Steps)
+		return old.ID < o.ID && old.State == run.Passed && old.Project == o.Project && len(old.Result.Steps) == len(o.Steps) && slices.Equal(old.Steps, o.Steps)
 	})
 	if at < 0 {
 		return nil
@@ -637,18 +916,18 @@ func (m *model) expected(o *run.Overview) []time.Duration {
 }
 
 // output draws the lines of a step, up to the one that is scroll lines from the
-// end. Most is the scroll that shows the first line at the top. A bar marks the
+// end. Most is the scroll that shows the first line at the top. A sign marks the
 // messages of Harbour, and nothing that a project prints can be in its place.
 func (m *model) output(l *log, r *row, width, height, scroll int) (out []string, most int) {
 	draw := func(at line) (lines []string) {
 		if at.harbour {
-			for _, part := range wrap(at.text, width-3) {
-				lines = append(lines, paint(m.theme.accent, "┃  "+part))
+			for _, part := range wrap(at.text, width-2) {
+				lines = append(lines, paint(m.theme.label, "> "+part))
 			}
 			return lines
 		}
-		for _, part := range cut(at.text, width-3) {
-			lines = append(lines, "   "+part)
+		for _, part := range cut(at.text, width-2) {
+			lines = append(lines, "  "+part)
 		}
 		return lines
 	}
@@ -665,9 +944,11 @@ func (m *model) output(l *log, r *row, width, height, scroll int) (out []string,
 	case len(out) >= height:
 		return out[len(out)-height:], most
 	case r.missed > 0:
-		return append([]string{paint(m.theme.muted, fmt.Sprintf("   %d earlier lines are in the log file.", r.missed))}, out...), most
+		return append([]string{paint(m.theme.faint, fmt.Sprintf("  %d earlier lines are in the log file.", r.missed))}, out...), most
+	case r.state == run.Running && len(out) == 0:
+		return []string{paint(m.theme.faint, "  Nothing was printed yet.")}, most
 	case len(out) == 0 && l.known:
-		return []string{paint(m.theme.muted, "   Nothing was printed.")}, most
+		return []string{paint(m.theme.faint, "  Nothing was printed.")}, most
 	}
 	return out, most
 }
@@ -678,44 +959,33 @@ func (m *model) testLines(tests *run.Tests, width int) []string {
 		if i > 0 {
 			lines = append(lines, "")
 		}
-		for j, part := range wrap(testName(test), width-3) {
-			sign := "   "
+		for j, part := range wrap(testName(test), width-2) {
+			sign := "  "
 			if j == 0 {
-				sign = paint(m.theme.bad, "✗") + "  "
+				sign = paint(m.theme.bad, "- ")
 			}
-			lines = append(lines, sign+paint(strong, part))
+			lines = append(lines, sign+paint(m.theme.value, part))
 		}
 		if test.File != "" {
 			place := clean(test.File)
 			if test.Line > 0 {
 				place += fmt.Sprintf(":%d", test.Line)
 			}
-			lines = append(lines, paint(m.theme.muted, "   "+place))
+			lines = append(lines, paint(m.theme.faint, "  "+place))
 		}
-		for _, part := range wrap(clean(strings.ReplaceAll(test.Message, "\n", " ")), width-3) {
-			lines = append(lines, "   "+part)
+		for _, part := range wrap(clean(strings.ReplaceAll(test.Message, "\n", " ")), width-2) {
+			lines = append(lines, "  "+part)
 		}
 		for text := range strings.SplitSeq(test.Details, "\n") {
-			for _, part := range cut(clean(text), width-3) {
-				lines = append(lines, paint(m.theme.muted, "   "+part))
+			for _, part := range cut(clean(text), width-2) {
+				lines = append(lines, paint(m.theme.faint, "  "+part))
 			}
 		}
 	}
 	if more := tests.Failed - len(tests.Failures); more > 0 {
-		lines = append(lines, "", fmt.Sprintf("%d more failed tests are in the file tests.json of this run.", more))
+		lines = append(lines, "", fmt.Sprintf("  %d more failed tests are in the file tests.json of this run.", more))
 	}
 	return lines
-}
-
-// remaining is rounded, because it is an estimate.
-func remaining(left time.Duration) string {
-	switch {
-	case left <= 0:
-		return "longer than last time"
-	case left <= 90*time.Second:
-		return fmt.Sprintf("about %ds left", (int(left.Seconds())/5+1)*5)
-	}
-	return fmt.Sprintf("about %d min left", int(left.Minutes()+0.5))
 }
 
 // lasting is for a time that goes on, so it changes once a second at most.
@@ -734,21 +1004,9 @@ func short(d time.Duration) string {
 	case d < time.Minute:
 		return fmt.Sprintf("%ds", int(d.Seconds()))
 	case d < time.Hour:
-		return fmt.Sprintf("%dm %02ds", int(d.Minutes()), int(d.Seconds())%60)
+		return fmt.Sprintf("%d:%02d", int(d.Minutes()), int(d.Seconds())%60)
 	}
-	return fmt.Sprintf("%dh %02dm", int(d.Hours()), int(d.Minutes())%60)
-}
-
-func ago(d time.Duration) string {
-	switch {
-	case d < time.Minute:
-		return "just now"
-	case d < time.Hour:
-		return fmt.Sprintf("%d min ago", int(d.Minutes()))
-	case d < 48*time.Hour:
-		return fmt.Sprintf("%d h ago", int(d.Hours()))
-	}
-	return fmt.Sprintf("%d days ago", int(d.Hours()/24))
+	return fmt.Sprintf("%d:%02d:%02d", int(d.Hours()), int(d.Minutes())%60, int(d.Seconds())%60)
 }
 
 func size(n int64) string {
