@@ -10,6 +10,8 @@ The logo files are in [`assets/brand/`](../assets/brand/).
 
 The files contain no colors. They are black until the page that shows them sets a color, so there is one file for every background. Do not save a colored copy.
 
+The README is the only exception, because GitHub cannot color a picture. `make readme-logo` creates its two copies in `assets/readme/`, one for the light theme and one for the dark theme. Change `brandmark.svg` and run the command again, and never edit the copies.
+
 ## Colors
 
 | Name | Value |
