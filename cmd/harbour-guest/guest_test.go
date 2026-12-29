@@ -41,6 +41,8 @@ func TestExtract(t *testing.T) {
 	_ = w.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: "a/b/run.sh", Mode: 0o755, Size: 2})
 	_, _ = w.Write([]byte("hi"))
 	_ = w.WriteHeader(&tar.Header{Typeflag: tar.TypeSymlink, Name: "link", Linkname: "a/b/run.sh"})
+	_ = w.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: "empty/folder", Mode: 0o755})
+	_ = w.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: "a", Mode: 0o755})
 	_ = w.Close()
 	folder := t.TempDir()
 	if err := extract(folder, &archive, nobody); err != nil {
@@ -51,6 +53,9 @@ func TestExtract(t *testing.T) {
 		t.Errorf("%q, %v", text, err)
 	}
 	if info, err := os.Stat(filepath.Join(folder, "a/b/run.sh")); err != nil || info.Mode().Perm() != 0o755 {
+		t.Errorf("%v, %v", info, err)
+	}
+	if info, err := os.Stat(filepath.Join(folder, "empty/folder")); err != nil || !info.IsDir() {
 		t.Errorf("%v, %v", info, err)
 	}
 }
@@ -78,6 +83,32 @@ func TestExtractStaysInside(t *testing.T) {
 		}
 		if _, err := os.Stat(filepath.Join(parent, "out.txt")); err == nil {
 			t.Errorf("%s was written outside the folder", name)
+		}
+	}
+}
+
+func TestFoldersStayInside(t *testing.T) {
+	for _, name := range []string{"link/out", "link/out/deeper", "../out"} {
+		var archive bytes.Buffer
+		w := tar.NewWriter(&archive)
+		_ = w.WriteHeader(&tar.Header{Typeflag: tar.TypeSymlink, Name: "link", Linkname: ".."})
+		_ = w.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: name, Mode: 0o755})
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		parent := t.TempDir()
+		folder := filepath.Join(parent, "work")
+		if err := os.Mkdir(folder, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := extract(folder, &archive, nobody); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+		if _, err := os.Lstat(filepath.Join(folder, "link")); err != nil {
+			t.Errorf("%s: the archive was refused before its second entry: %v", name, err)
+		}
+		if _, err := os.Stat(filepath.Join(parent, "out")); err == nil {
+			t.Errorf("%s was made outside the folder", name)
 		}
 	}
 }

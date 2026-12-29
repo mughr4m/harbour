@@ -38,6 +38,10 @@ type Copy struct {
 	Branch   string   `json:"branch,omitempty"`
 	Secrets  []string `json:"left_out_secrets,omitempty"`
 	Folders  []string `json:"left_out_folders,omitempty"`
+
+	// These describe the Git history, if it was copied.
+	Commits    int      `json:"history_commits,omitempty"`
+	OldSecrets []string `json:"history_secrets,omitempty"` // Files in the history that look like secrets.
 }
 
 // FindRoot walks up from a folder to the first one that contains a file.
@@ -60,8 +64,8 @@ func FindRoot(start, file string) (string, error) {
 }
 
 // Write copies the project into a tar stream. Files that Git ignores and files
-// that look like secrets are left out.
-func Write(ctx context.Context, folder string, out io.Writer) (*Copy, error) {
+// that look like secrets are left out. The Git history is added on request.
+func Write(ctx context.Context, folder string, out io.Writer, history bool) (*Copy, error) {
 	names, inGit, err := list(ctx, folder)
 	if err != nil {
 		return nil, err
@@ -109,6 +113,11 @@ func Write(ctx context.Context, folder string, out io.Writer) (*Copy, error) {
 		}
 		if result.Files > maxFiles || result.Bytes > maxBytes {
 			return nil, fmt.Errorf("the project is larger than %d files or %d GB. Add large folders to .gitignore", maxFiles, maxBytes>>30)
+		}
+	}
+	if history {
+		if err := result.history(ctx, folder, archive); err != nil {
+			return nil, err
 		}
 	}
 	result.Checksum = "sha256:" + hex.EncodeToString(sum.Sum(nil))
@@ -215,12 +224,21 @@ func hasGit(folder string) bool {
 func git(ctx context.Context, folder string, args ...string) ([]byte, error) {
 	safe := []string{"--no-pager", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", folder}
 	command := exec.CommandContext(ctx, "git", append(safe, args...)...)
+	command.Env = gitEnv()
+	return output(command)
+}
+
+func gitEnv() []string {
+	var env []string
 	for _, variable := range os.Environ() {
 		if !strings.HasPrefix(variable, "GIT_") {
-			command.Env = append(command.Env, variable)
+			env = append(env, variable)
 		}
 	}
-	command.Env = append(command.Env, "GIT_TERMINAL_PROMPT=0", "GIT_NO_LAZY_FETCH=1")
+	return append(env, "GIT_TERMINAL_PROMPT=0", "GIT_NO_LAZY_FETCH=1", "GIT_NO_REPLACE_OBJECTS=1")
+}
+
+func output(command *exec.Cmd) ([]byte, error) {
 	var stderr bytes.Buffer
 	command.Stderr = &stderr
 	out, err := command.Output()

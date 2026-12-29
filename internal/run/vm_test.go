@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -31,6 +32,15 @@ func inVM(t *testing.T, ctx context.Context, recipe string, files map[string]str
 	t.Cleanup(func() { os.RemoveAll(data) })
 	folder := t.TempDir()
 	files["harbour.yml"] = "version: 1\nimage: " + testImage + "\n" + recipe
+	if strings.Contains(recipe, "history: true") {
+		script := "git init -q && git commit -q --allow-empty -m first && git tag v1 && echo old > a.txt && git add . && git commit -q -m second"
+		command := exec.Command("sh", "-c", script)
+		command.Dir = folder
+		command.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_AUTHOR_NAME=a", "GIT_AUTHOR_EMAIL=a@example.org", "GIT_COMMITTER_NAME=a", "GIT_COMMITTER_EMAIL=a@example.org")
+		if out, err := command.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
 	for name, text := range files {
 		if err := os.WriteFile(filepath.Join(folder, name), []byte(text), 0o644); err != nil {
 			t.Fatal(err)
@@ -235,6 +245,28 @@ steps:
 	if info, err := os.Stat(filepath.Join(target, "dist/sub/large")); err != nil || info.Size() != 20000000 {
 		t.Errorf("%v %v", info, err)
 	}
+}
+
+func TestVMHistory(t *testing.T) {
+	t.Parallel()
+	result, out := inVM(t, t.Context(), `
+limits: {memory: 512MB}
+history: true
+steps:
+  - name: Install Git
+    root: true
+    network: [dl-cdn.alpinelinux.org]
+    run: |
+      apk add -q git
+      git status > /tmp/root 2>&1 || grep -o 'dubious ownership' /tmp/root
+  - name: Use the history
+    run: |
+      git describe --tags | sed 's/^/version /'
+      git status --porcelain | sed 's/^/changed: /'
+      git fsck --strict && echo complete
+      git -c user.name=a -c user.email=a@example.org commit -qam next && git log --format=%s | tr '\n' ','
+`, map[string]string{"a.txt": "changed"})
+	want(t, result, out, Passed, "history with 2 commits", "stdout|dubious ownership", "stdout|version v1-1-g", "stdout|changed:  M a.txt", "stdout|complete", "stdout|next,second,first,")
 }
 
 // A file that claims to be huge must be refused before it is copied.

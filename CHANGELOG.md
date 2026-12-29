@@ -10,6 +10,7 @@ This file lists the changes that users will notice. The format follows [Keep a C
 - A step can keep files, which `harbour files` lists and copies. It can also name test reports, and Harbour then lists the failed tests
 - `harbour run` shows the run in a live panel, and `harbour` opens the panel for all runs. A menu shows the output, failed tests and kept files, stops a run and starts it again. A run goes on when the panel is closed. `--plain` prints lines instead
 - Several runs share at most half of the computer's memory. A run that does not fit waits for the others
+- `history: true` in a recipe gives the machine the Git history of the project, with its tags
 - `harbour show` prints a finished run and its log
 - `harbour check` finds the mistakes in a recipe and shows what would run
 - License, project documents and repository checks

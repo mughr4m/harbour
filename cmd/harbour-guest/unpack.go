@@ -70,6 +70,12 @@ func extract(folder string, in io.Reader, own func(root *os.Root, name string) e
 		if !filepath.IsLocal(name) {
 			return fmt.Errorf("the name %q leads outside the folder", header.Name)
 		}
+		if header.Typeflag == tar.TypeDir {
+			if err := makeParents(name); err != nil {
+				return err
+			}
+			continue
+		}
 		if err := makeParents(path.Dir(name)); err != nil {
 			return err
 		}

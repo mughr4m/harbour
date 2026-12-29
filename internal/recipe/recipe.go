@@ -28,6 +28,7 @@ type Recipe struct {
 	Name    string `json:"name,omitempty"`
 	Image   string `json:"image"`
 	Limits  Limits `json:"limits"`
+	History bool   `json:"history,omitempty"` // Copy the Git history as well.
 	Steps   []Step `json:"steps"`
 }
 
