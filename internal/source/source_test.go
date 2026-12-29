@@ -41,7 +41,7 @@ func run(t *testing.T, folder string, args ...string) {
 func write(t *testing.T, folder string) (*Copy, map[string]string) {
 	t.Helper()
 	var out bytes.Buffer
-	result, err := Write(t.Context(), folder, &out)
+	result, err := Write(t.Context(), folder, &out, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +134,7 @@ func TestLinksOutsideAreRefused(t *testing.T) {
 		if err := os.Symlink(target, filepath.Join(folder, "link")); err != nil {
 			t.Fatal(err)
 		}
-		_, err := Write(t.Context(), folder, io.Discard)
+		_, err := Write(t.Context(), folder, io.Discard, false)
 		if err == nil || !strings.Contains(err.Error(), "outside the project") {
 			t.Errorf("%s: %v", target, err)
 		}

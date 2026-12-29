@@ -280,7 +280,7 @@ func (r *runner) copy(ctx context.Context, project, folder string) (*os.File, er
 		archive.Close()
 		return nil, err
 	}
-	r.result.Source, err = source.Write(ctx, project, archive)
+	r.result.Source, err = source.Write(ctx, project, archive, r.recipe.History)
 	if err == nil {
 		_, err = archive.Seek(0, io.SeekStart)
 	}
@@ -289,10 +289,19 @@ func (r *runner) copy(ctx context.Context, project, folder string) (*os.File, er
 		if ctx.Err() != nil {
 			return nil, err
 		}
+		if errors.Is(err, source.ErrHistory) {
+			return nil, stop(Invalid, "%v", err)
+		}
 		return nil, fmt.Errorf("the project could not be copied: %w", err)
 	}
 	copied := r.result.Source
 	r.log.say("", "Copied %d %s, with uncommitted changes.", copied.Files, plural(copied.Files, "file", "files"))
+	if copied.Commits > 0 {
+		r.log.say("", "Copied the Git history with %d %s.", copied.Commits, plural(copied.Commits, "commit", "commits"))
+	}
+	if len(copied.OldSecrets) > 0 {
+		r.log.say("", "The Git history has files that look like secrets, and every step can read them: %s", some(copied.OldSecrets))
+	}
 	if len(copied.Secrets) > 0 {
 		r.log.say("", "Left out files that look like secrets: %s", some(copied.Secrets))
 	}

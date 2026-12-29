@@ -31,7 +31,7 @@ const (
 )
 
 var (
-	recipeKeys = []string{"version", "name", "image", "tools", "limits", "env", "network", "steps"}
+	recipeKeys = []string{"version", "name", "image", "tools", "limits", "history", "env", "network", "steps"}
 	limitKeys  = []string{"cpus", "memory", "disk", "time"}
 	stepKeys   = []string{"name", "run", "dir", "network", "env", "root", "time", "keep", "reports"}
 
@@ -183,6 +183,9 @@ func (p *parser) recipe(node *yaml.Node) *Recipe {
 	recipe.Image = p.image(node, fields["image"], fields["tools"])
 	if limits := fields["limits"]; limits != nil {
 		p.limits(limits, &recipe.Limits)
+	}
+	if history := fields["history"]; history != nil {
+		recipe.History = p.yes(history, "\"history\"")
 	}
 	env := map[string]string{}
 	if fields["env"] != nil {
@@ -358,10 +361,7 @@ func (p *parser) steps(recipe, node *yaml.Node, env map[string]string, network [
 			step.Network = p.sites(n)
 		}
 		if n := fields["root"]; n != nil {
-			if n.Kind != yaml.ScalarNode || n.Tag != "!!bool" {
-				p.add(n, "wrong-type", "\"root\" must be true or false", "")
-			}
-			step.Root = n.Value == "true"
+			step.Root = p.yes(n, "\"root\"")
 		}
 		if n := fields["time"]; n != nil {
 			step.Time = p.duration(n)
@@ -378,6 +378,13 @@ func (p *parser) steps(recipe, node *yaml.Node, env map[string]string, network [
 }
 
 // files reads patterns, which start in the folder of their step.
+func (p *parser) yes(node *yaml.Node, what string) bool {
+	if node.Kind != yaml.ScalarNode || node.Tag != "!!bool" {
+		p.add(node, "wrong-type", what+" must be true or false", "")
+	}
+	return strings.EqualFold(node.Value, "true")
+}
+
 func (p *parser) files(node *yaml.Node, dir string) []string {
 	if node.Kind != yaml.SequenceNode || len(node.Content) == 0 || len(node.Content) > maxFiles {
 		p.add(node, "wrong-type", fmt.Sprintf("this must be a list of 1 to %d files or folders", maxFiles), "Example: [dist/*.whl, coverage]")

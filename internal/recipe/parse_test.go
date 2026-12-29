@@ -46,6 +46,7 @@ image: debian:13
 limits: {cpus: 2, memory: 512MB, disk: 3GB, time: 1h30m}
 env: {A: one, B: 2}
 network: [Example.org]
+history: true
 steps:
   - run: "true"
   - name: Own
@@ -53,7 +54,7 @@ steps:
     dir: packages/../web
     env: {B: three, C: }
     network: []
-    root: true
+    root: True
     time: 90s
     keep: [dist/*.whl]
     reports: ["**/junit.xml"]
@@ -61,7 +62,7 @@ steps:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Image != "docker.io/library/debian:13" || r.Limits != (Limits{2, 512 << 20, 3 << 30, 90 * time.Minute}) {
+	if r.Image != "docker.io/library/debian:13" || !r.History || r.Limits != (Limits{2, 512 << 20, 3 << 30, 90 * time.Minute}) {
 		t.Fatalf("unexpected recipe: %+v", r)
 	}
 	first, own := r.Steps[0], r.Steps[1]
@@ -133,6 +134,7 @@ func TestMistakes(t *testing.T) {
 		"every site":       {"wrong-site", head + "steps: [{run: ls, network: [\"*.com\"]}]\n"},
 		"local name":       {"wrong-site", head + "steps: [{run: ls, network: [localhost]}]\n"},
 		"variable":         {"wrong-variable", head + "env: {\"A=B\": c}\n" + step},
+		"history":          {"wrong-type", head + "history: 50\nsteps: [{run: ls}]\n"},
 		"root":             {"wrong-type", head + "steps: [{run: ls, root: maybe}]\n"},
 		"absolute folder":  {"wrong-folder", head + "steps: [{run: ls, dir: /etc}]\n"},
 		"name with escape": {"wrong-name", head + "steps: [{run: ls, name: \"a\\e[2J\"}]\n"},

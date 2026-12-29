@@ -25,6 +25,7 @@ steps:
 | `tools` | one of the two | One tool and its version: `go`, `node`, `php`, `python`, `ruby` or `rust`. Harbour uses the official image of that tool. Put the version in quotes, because YAML reads `3.10` as the number 3.1 |
 | `image` | one of the two | A Linux image, such as `debian:13` or `ghcr.io/owner/name:tag`. A name without a site comes from Docker Hub |
 | `limits` | no | What one run may use. See below |
+| `history` | no | `true` copies the Git history as well. See [Git history](#git-history) |
 | `env` | no | Variables for every step |
 | `network` | no | Sites for every step that does not have its own list |
 | `steps` | yes | The steps, in order |
@@ -67,6 +68,22 @@ Addresses made of numbers cannot be named. A name that leads to this computer or
 Harbour sees the name of a site and not what is sent, because the connection is encrypted. A step can send anything it can read to a site that it may reach. Whoever can change the recipe chooses these sites, so review a change to it like a change to code.
 
 When a step ends, Harbour stops every process it left behind, so that the process cannot use the sites of the next step. A step with `root: true` has more ways to get around this, so treat a recipe with such a step as if all its steps shared one list of sites.
+
+## Git history
+
+The machine gets the files of a project without its `.git` folder. Some checks need more, for example to scan old commits for secrets, to calculate a version from a tag, or to ask Git which files changed. For these, add one line to the recipe:
+
+```yaml
+history: true
+```
+
+Harbour then makes a new `.git` folder with the commit that is checked out, all commits before it and the tags of those commits. Other branches, stashes, settings, hooks and remote addresses stay on your computer. `git status` in the machine shows your uncommitted changes. A file that was left out because it looks like a secret appears there as deleted if Git tracks it.
+
+- Old commits can hold secrets that were removed later. Every step can read them and can send them to the sites that it may reach. The log names files in the history that look like secrets.
+- The image must contain Git, or a step must install it.
+- Git refuses to work in a step with `root: true`, because the project belongs to another user.
+- The recipe must be in the root folder of the repository, and the history can have 1 GB.
+- Linked worktrees and shallow clones work. A repository that borrows objects from another one is refused, and so is a `.git` entry that leads to another repository. Submodules and Git LFS files are not fetched.
 
 ## Kept files
 
@@ -111,6 +128,6 @@ The tested code writes the report, so a report shows what the tests said and doe
 
 ## Inside the machine
 
-- The project is in `/work`, without its `.git` folder. The next step sees the files that a step changes there. Your own copy does not change.
+- The project is in `/work`, without its `.git` folder unless the recipe asks for the [Git history](#git-history). The next step sees the files that a step changes there. Your own copy does not change.
 - Steps run as the user `harbour`, or as the image's own user with the ID 1000. The home folder is `/home/harbour`.
 - `CI` and `HARBOUR` are set to `true`. No variable of your own computer is passed on.
