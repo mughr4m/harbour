@@ -75,6 +75,7 @@ The panel fits a window of 80 columns, works without a mouse, and shows a sign o
 - AI agents will have their own identities and permissions.
 - The first versions have no approval system and never stop to ask. A run that wants more than your limits does not start. Approval rules, with proof that a person agreed, are planned for after the first stable release.
 - Everything can be done from the terminal. A local dashboard will show live runs, logs and statistics, and let you cancel and rerun.
+- After the first release, `harbour scan` will look for leaked keys and unsafe packages, and later for risky code. Harbour will also suggest package updates and test each one. The scans will work without sending the code or its package names anywhere.
 - Harbour will contain no telemetry and will not need an account.
 
 Harbour is meant for one owner, their AI agents and their own repositories. Support for a small team may follow later. macOS on Apple silicon comes first, followed by Windows and Linux. Harbour will not host the projects it deploys.
@@ -90,8 +91,8 @@ Each stage is a [milestone](https://github.com/mughr4m/harbour/milestones), and 
 | [1. Agree on the plan](https://github.com/mughr4m/harbour/milestone/1) | Record the main design decisions |
 | [2. VM engine trial](https://github.com/mughr4m/harbour/milestone/2) | Measure the candidate engines and choose one |
 | [3. First useful version](https://github.com/mughr4m/harbour/milestone/3) | Test uncommitted code with one command, released as 0.1.0 |
-| [4. The local hub](https://github.com/mughr4m/harbour/milestone/4) | Add parallel runs, a queue, profiles, triggers and a cache |
-| [5. Fast fixes](https://github.com/mughr4m/harbour/milestone/5) | Continue, inspect, compare and explain failed runs |
+| [4. The local hub](https://github.com/mughr4m/harbour/milestone/4) | Add parallel runs, a queue, profiles, triggers, a cache and the first scans |
+| [5. Fast fixes](https://github.com/mughr4m/harbour/milestone/5) | Continue, inspect, compare and explain failed runs, find risky code and test package updates |
 | [6. Agents and records](https://github.com/mughr4m/harbour/milestone/6) | Add agent identities, permissions and signed records |
 | [7. GitHub and deployment](https://github.com/mughr4m/harbour/milestone/7) | Post results to GitHub and deploy approved builds |
 | [8. Dashboard](https://github.com/mughr4m/harbour/milestone/8) | Follow and control runs in the browser |
