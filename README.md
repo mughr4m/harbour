@@ -1,4 +1,9 @@
-# Harbour
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/logo-dark.svg">
+    <img src="assets/readme/logo-light.svg" alt="Harbour" width="318">
+  </picture>
+</h1>
 
 Harbour is a CI/CD server that runs on your own computer. People and AI agents will be able to send it code at any time. It will test that code in throwaway virtual machines and deploy only the versions that pass your rules.
 

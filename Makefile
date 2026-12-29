@@ -4,7 +4,7 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo unknown)
 HELPERS = internal/guest/bin/harbour-guest-linux-arm64 internal/guest/bin/harbour-guest-linux-amd64
 
-.PHONY: build helpers test test-vm check clean
+.PHONY: build helpers test test-vm check readme-logo clean
 
 build: helpers
 	go build -trimpath -ldflags '-X main.version=$(VERSION)' -o bin/harbour ./cmd/harbour
@@ -26,6 +26,17 @@ check: helpers
 	test -z "$$(gofmt -l cmd internal)"
 	go vet ./...
 	GOOS=linux go vet ./...
+	$(call logo,#1F3DFF,#1B0B4D) | cmp - assets/readme/logo-light.svg
+	$(call logo,#1F3DFF,#E8EDFF) | cmp - assets/readme/logo-dark.svg
+
+# GitHub cannot color a picture in the README, so it needs a copy of the logo
+# for each of its themes. The colors are those of the icon and of the name.
+logo = sed -e 's/class="iconmark" fill="currentColor"/fill="$(1)"/' -e 's/class="wordmark" fill="currentColor"/fill="$(2)"/' assets/brand/brandmark.svg
+
+readme-logo:
+	mkdir -p assets/readme
+	$(call logo,#1F3DFF,#1B0B4D) > assets/readme/logo-light.svg
+	$(call logo,#1F3DFF,#E8EDFF) > assets/readme/logo-dark.svg
 
 clean:
 	rm -rf bin $(HELPERS)
