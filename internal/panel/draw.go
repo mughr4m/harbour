@@ -264,7 +264,9 @@ func (m *model) gauge(part float64, width int) string {
 // put draws a line of a list. The chosen one has another background and a sign.
 func (m *model) put(c *canvas, x, y, width int, line string, chosen bool) {
 	if chosen {
-		c.text(x, y, width, m.theme.chosen, " ►"+strings.TrimPrefix(ansi.Strip(line), "  "))
+		// A full block here would have the color of the page and look like a gap.
+		line = strings.ReplaceAll(ansi.Strip(line), "█", "▓")
+		c.text(x, y, width, m.theme.chosen, " ►"+strings.TrimPrefix(line, "  "))
 		return
 	}
 	c.text(x, y, width, m.theme.page, line)

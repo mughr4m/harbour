@@ -40,32 +40,23 @@ In a terminal, `harbour run` shows all of this live. When a program reads the ou
 
 ## The live panel
 
-`harbour` without a command opens the same panel for all runs on the computer.
+`harbour` without a command opens the same panel for all runs on the computer. It looks like the setup utility of a BIOS.
 
-```text
- harbour   1 running, 2 ended
-╭─ Runs ─────────────────╮╭─ shop ────────────────────────────── started 13:49:32 ─╮
-│ › ⠋ shop          2.8s ││ ━━━━━━━━━━━━━───────────────────  41%  about 5.4s left │
-│   ✓ shop           now ││                                                        │
-│   ✓ website        now ││   ✓ Prepare                                       0.8s │
-│                        ││   ✓ Test                              47 passed   0.4s │
-│                        ││ › ⠋ Build                                         1.5s │
-│                        ││   ○ Package                                            │
-│                        │╰────────────────────────────────────────────────────────╯
-│                        │╭─ Output of Build ─────────────────────────────── live ─╮
-│                        ││ │ compiled src/cart.js                                 │
-│                        ││ │ compiled src/catalog.js                              │
-│                        ││ │ compiled src/checkout.js                             │
-│                        ││ │ compiled src/customers.js                            │
-│                        ││ │ compiled src/invoices.js                             │
-│                        ││                                                        │
-│                        ││                                                        │
-╰────────────────────────╯╰────────────────────────────────────────────────────────╯
- Output   Tests   Stop   Quit
- ↑↓ move   tab next pane   ←→ menu   enter choose   q quit
-```
+![The live panel in blue. The Runs menu lists four projects with their state and time. The project shop is chosen, and its steps are listed below: three passed, Build is running and Package is pending. The help on the right shows 62%, about 59 seconds left, the machine and the image. The bottom lines name the keys.](assets/readme/panel.png)
 
-The arrow keys move through the runs, steps and output, and Tab goes to the next pane. The left and right arrows choose an entry in the menu at the bottom, and Enter starts it. The menu can show the failed tests, copy the files that a run kept to the Downloads folder, stop a run and start it again. The underlined letter of an entry is its shortcut.
+There are six menus. Runs lists the projects, and Steps, Output, Tests and Files show the details of the chosen run. Control lists every action with its key.
+
+| Key | What it does |
+|:--|:--|
+| `←` `→`, or `1` to `6` | Go to another menu |
+| `↑` `↓` | Choose an item. The help on the right describes it |
+| `Enter`, `Esc` | Open the item, go back |
+| `-`, `+` | Show an older or a newer run of the project |
+| `R`, `S` | Run the project again, stop the run |
+| `N` | Run the project in the folder where the panel was opened |
+| `C` | Copy the files that the run kept to the Downloads folder |
+| `V` | Change the colors: blue, gray, or those of the terminal |
+| `?`, `Q` | Show all keys, exit |
 
 A run is a process of its own, so it goes on when the panel or the terminal is closed. The time left is an estimate from the last run of the same project that passed. After `harbour run`, the panel closes 10 seconds after the run ends, unless a key was pressed.
 

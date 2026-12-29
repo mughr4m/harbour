@@ -612,3 +612,14 @@ func TestProgress(t *testing.T) {
 	m.now, m.menu = now, menuSteps
 	has(t, m, "Previous 4.0s", "50%", "█")
 }
+
+func TestGaugeOfTheChosenItem(t *testing.T) {
+	m := &model{theme: blue}
+	for chosen, want := range map[bool]string{true: "▓▓░░", false: "██░░"} {
+		c := newCanvas(10, 1, m.theme.page)
+		m.put(c, 0, 0, 10, "   "+m.gauge(0.5, 4), chosen)
+		if got := ansi.Strip(c.String()); !strings.Contains(got, want) {
+			t.Errorf("chosen %v: got %q, want %q", chosen, got, want)
+		}
+	}
+}
