@@ -20,10 +20,12 @@ type printer struct {
 	out    io.Writer
 	asJSON bool
 	color  bool
+
+	running map[string]bool // The steps that run now.
 }
 
 func newPrinter(out io.Writer, asJSON bool) *printer {
-	p := &printer{out: out, asJSON: asJSON}
+	p := &printer{out: out, asJSON: asJSON, running: map[string]bool{}}
 	if file, ok := out.(*os.File); ok && !asJSON && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb" {
 		if info, err := file.Stat(); err == nil {
 			p.color = info.Mode()&os.ModeCharDevice != 0
@@ -54,17 +56,24 @@ func (p *printer) event(event run.Event) {
 	if !p.color {
 		text = logsafe.Plain(text)
 	}
+	// Lines of steps that run at the same time are mixed, so each has a name.
+	name := ""
+	if event.Step != "" && len(p.running) > 1 {
+		name = event.Step
+	}
 	switch event.Source {
 	case run.Begin:
+		p.running[event.Step] = true
 		fmt.Fprintf(p.out, "\n%s\n", p.paint("1", "● "+text))
 	case run.End:
+		delete(p.running, event.Step)
 		if event.Result != nil {
 			fmt.Fprintln(p.out, p.stepLine(event.Result))
 		}
 	case run.Harbour:
-		fmt.Fprintln(p.out, p.paint("36", "harbour: "+text))
+		fmt.Fprintln(p.out, p.paint("36", "harbour: "+strings.TrimPrefix(name+": ", ": ")+text))
 	default:
-		fmt.Fprintln(p.out, p.paint("2", "  │ ")+text)
+		fmt.Fprintln(p.out, p.paint("2", "  "+strings.TrimPrefix(name+" ", " ")+"│ ")+text)
 	}
 }
 

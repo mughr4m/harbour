@@ -28,7 +28,7 @@ steps:
 | `history` | no | `true` copies the Git history as well. See [Git history](#git-history) |
 | `env` | no | Variables for every step |
 | `network` | no | Sites for every step that does not have its own list |
-| `steps` | yes | The steps, in order |
+| `steps` | yes | The steps. They run in this order, unless a step has `needs` |
 
 ## Keys of a step
 
@@ -36,6 +36,7 @@ steps:
 |---|---|---|
 | `run` | yes | The command, which may have several lines. It stops at the first error, and a pipe fails if any part of it fails |
 | `name` | no | A name, which must be different for each step |
+| `needs` | no | The steps that must pass before this one starts. See [Steps at the same time](#steps-at-the-same-time) |
 | `dir` | no | A folder inside the project in which the command starts |
 | `network` | no | The sites that this step may reach. It replaces the recipe's list, and `[]` closes the network |
 | `env` | no | More variables for this step |
@@ -55,6 +56,34 @@ steps:
 
 Sizes are whole numbers with `MB` or `GB`. Harbour looks at the disk once a second, so a run can go past that limit for a moment.
 
+## Steps at the same time
+
+A step waits for every step above it. With `needs`, it waits only for the steps that it names, so steps that do not depend on each other can run at the same time.
+
+```yaml
+steps:
+  - name: Install
+    network: [registry.npmjs.org]
+    run: npm ci
+  - name: Lint
+    needs: [Install]
+    run: npm run lint
+  - name: Test
+    needs: [Install]
+    run: npm test
+  - name: Build
+    run: npm run build
+```
+
+Lint and Test start together after Install. Build has no `needs`, so it waits for all three. An empty list, `needs: []`, lets a step start at once. A step can name only steps above it.
+
+- No more steps run at the same time than the machine has processors (`cpus`). `harbour check` shows how many can overlap.
+- Overlapping saves time when a step leaves processors unused. Two steps that each keep all processors busy take about as long as one after the other.
+- When a step fails, the steps that are already running finish, and no other step starts. One run can therefore find several mistakes.
+- The steps share one machine with its memory and the project folder. Two steps that write the same files, such as two builds, need an order.
+- Steps that can overlap must name the same sites, because one step could use the connections of another. `harbour check` refuses a recipe in which they differ.
+- Such steps also need test reports with different names. If two of them keep the same file, the version of the step that ends last is saved.
+
 ## Network
 
 The virtual machine has no network card. Programs reach the internet through a proxy, which Harbour runs outside the machine and sets with the usual variables, such as `HTTPS_PROXY`. A program that ignores those variables has no connection.
@@ -67,7 +96,7 @@ Addresses made of numbers cannot be named. A name that leads to this computer or
 
 Harbour sees the name of a site and not what is sent, because the connection is encrypted. A step can send anything it can read to a site that it may reach. Whoever can change the recipe chooses these sites, so review a change to it like a change to code.
 
-When a step ends, Harbour stops every process it left behind, so that the process cannot use the sites of the next step. A step with `root: true` has more ways to get around this, so treat a recipe with such a step as if all its steps shared one list of sites.
+When a step ends, Harbour stops the processes it left behind. A process can hide from this while other steps are running, and those steps have the same sites. Before a step with other sites starts, Harbour stops every process, so that none can use the sites of a later step. A step with `root: true` has more ways to get around this, so treat a recipe with such a step as if all its steps shared one list of sites.
 
 ## Git history
 
@@ -130,4 +159,5 @@ The tested code writes the report, so a report shows what the tests said and doe
 
 - The project is in `/work`, without its `.git` folder unless the recipe asks for the [Git history](#git-history). The next step sees the files that a step changes there. Your own copy does not change.
 - Steps run as the user `harbour`, or as the image's own user with the ID 1000. The home folder is `/home/harbour`.
+- The proxies for the network use the ports from 3128 on, one for each step that can run at the same time.
 - `CI` and `HARBOUR` are set to `true`. No variable of your own computer is passed on.

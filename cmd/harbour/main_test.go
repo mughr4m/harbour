@@ -104,3 +104,25 @@ func TestPrinter(t *testing.T) {
 		}
 	}
 }
+
+func TestPrinterNamesStepsAtTheSameTime(t *testing.T) {
+	var out bytes.Buffer
+	p := newPrinter(&out, false)
+	for _, event := range []run.Event{
+		{Step: "Lint", Source: run.Begin, Text: "Lint"},
+		{Step: "Lint", Source: run.Stdout, Text: "alone"},
+		{Step: "Test", Source: run.Begin, Text: "Test"},
+		{Step: "Lint", Source: run.Stdout, Text: "one"},
+		{Step: "Test", Source: run.Harbour, Text: "Blocked a.test."},
+		{Source: run.Harbour, Text: "no step"},
+		{Step: "Lint", Source: run.End, Result: &run.StepResult{Name: "Lint", Status: run.Passed}},
+		{Step: "Test", Source: run.Stdout, Text: "two"},
+	} {
+		p.event(event)
+	}
+	for _, line := range []string{"  │ alone\n", "  Lint │ one\n", "harbour: Test: Blocked a.test.\n", "harbour: no step\n", "  │ two\n"} {
+		if !strings.Contains(out.String(), line) {
+			t.Errorf("%q is missing from %s", line, &out)
+		}
+	}
+}

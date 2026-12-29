@@ -382,10 +382,17 @@ func (m *model) outcome(o *run.Overview) string {
 	case o.State == run.Running:
 		text := paint(m.theme.busy, "Running")
 		if l := m.logs[o.ID]; l != nil {
-			at := l.latest()
-			text += fmt.Sprintf(" step %d of %d: %s", max(at, 1), len(l.rows)-1, l.rows[at].name)
-			if at == 0 {
+			switch names := l.names(run.Running); {
+			case len(names) > 1:
+				text += fmt.Sprintf(" %d of %d steps: %s", len(names), len(l.rows)-1, strings.Join(names, ", "))
+			case len(names) == 1:
+				at := slices.IndexFunc(l.rows, func(r *row) bool { return r.name == names[0] })
+				text += fmt.Sprintf(" step %d of %d: %s", at, len(l.rows)-1, names[0])
+			case l.rows[0].state == run.Running:
 				text = paint(m.theme.busy, "Preparing") + " the virtual machine"
+			}
+			if failed := l.failed(); len(failed) > 0 {
+				text = paint(m.theme.bad, "Problem in "+strings.Join(failed, ", ")+".") + " " + text
 			}
 		}
 		return text
@@ -408,10 +415,19 @@ func (m *model) outcome(o *run.Overview) string {
 			}
 			return text
 		}
+		var failed []string
+		code := 0
 		for _, step := range result.Steps {
-			if step.Status == run.Failed {
-				return paint(m.theme.bad, clean(step.Name)+" failed") + fmt.Sprintf(" with exit code %d", step.ExitCode)
+			if step.Status == run.Failed || step.Status == run.Exceeded {
+				failed, code = append(failed, clean(step.Name)), step.ExitCode
 			}
+		}
+		switch len(failed) {
+		case 0:
+		case 1:
+			return paint(m.theme.bad, failed[0]+" failed") + fmt.Sprintf(" with exit code %d", code)
+		default:
+			return paint(m.theme.bad, several(len(failed), "step")+" failed") + ": " + strings.Join(failed, ", ")
 		}
 		return paint(m.theme.bad, "Failed:") + " " + clean(result.Reason)
 	}
@@ -569,7 +585,19 @@ func (m *model) aboutStep(o *run.Overview, l *log) (a help) {
 	color := m.colorOf(e.state, e.waiting)
 	switch e.state {
 	case "":
-		a.say("Waits for the steps before it.")
+		var names []string
+		for _, at := range waits(o, m.shown(l)) {
+			if l.rows[at].state != run.Passed {
+				names = append(names, l.rows[at].name)
+			}
+		}
+		if failed := l.failed(); len(failed) > 0 {
+			a.say("Does not start, because of a problem in " + strings.Join(failed, ", ") + ".")
+		} else if len(names) == 0 {
+			a.say("Waits for a free processor.")
+		} else {
+			a.say("Waits for " + strings.Join(names, ", ") + ".")
+		}
 	case run.Skipped:
 		a.say("Not run, because the run ended before it.")
 	case run.Running:
@@ -876,21 +904,48 @@ type progress struct {
 	left time.Duration
 }
 
+// waits lists the rows that must end before this one begins. In runs from
+// before steps could overlap, each step waited for the one above it.
+func waits(o *run.Overview, at int) []int {
+	switch {
+	case at == 0:
+		return nil
+	case len(o.Needs) != len(o.Steps):
+		return []int{at - 1}
+	case len(o.Needs[at-1]) == 0:
+		return []int{0}
+	}
+	rows := make([]int, len(o.Needs[at-1]))
+	for i, step := range o.Needs[at-1] {
+		rows[i] = min(max(step+1, 0), at-1)
+	}
+	return rows
+}
+
 // progress compares a run with the last one of the same project that passed.
+// The end of each step follows from the steps that it waits for.
 func (m *model) progress(o *run.Overview, l *log) progress {
 	expected := m.expected(o)
+	if expected == nil {
+		return progress{-1, 0}
+	}
 	var total, left time.Duration
+	ends, lefts := make([]time.Duration, len(l.rows)), make([]time.Duration, len(l.rows))
+	failed := len(l.failed()) > 0
 	for i, r := range l.rows {
-		if expected == nil {
-			break
+		for _, at := range waits(o, i) {
+			ends[i], lefts[i] = max(ends[i], ends[at]), max(lefts[i], lefts[at])
 		}
-		total += expected[i]
-		switch r.state {
-		case "":
-			left += expected[i]
-		case run.Running:
-			left += max(expected[i]-m.now.Sub(r.begin), 0)
+		ends[i] += expected[i]
+		switch {
+		case r.state == "" && !failed:
+			lefts[i] += expected[i]
+		case r.state == run.Running:
+			lefts[i] = max(expected[i]-m.now.Sub(r.begin), 0)
+		default:
+			lefts[i] = 0
 		}
+		total, left = max(total, ends[i]), max(left, lefts[i])
 	}
 	if total <= 0 {
 		return progress{-1, 0}
@@ -908,11 +963,9 @@ func (m *model) expected(o *run.Overview) []time.Duration {
 		return nil
 	}
 	old := m.runs[at].Result
-	expected := []time.Duration{time.Duration(old.Milliseconds) * time.Millisecond}
+	expected := []time.Duration{prepared(old)}
 	for _, step := range old.Steps {
-		took := time.Duration(step.Milliseconds) * time.Millisecond
-		expected[0] -= took
-		expected = append(expected, took)
+		expected = append(expected, time.Duration(step.Milliseconds)*time.Millisecond)
 	}
 	return expected
 }

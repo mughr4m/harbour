@@ -7,6 +7,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"time"
@@ -41,6 +42,7 @@ type Spec struct {
 	Memory int64
 	Time   time.Duration // The machine ends itself after this time.
 	Helper string        // Folder with the helper program.
+	Doors  int           // Channels to relays, one for each step that runs at the same time.
 }
 
 // Machine is one running virtual machine.
@@ -48,8 +50,8 @@ type Machine interface {
 	// Exec runs a command and returns its exit code. An error means that the
 	// command's result is unknown.
 	Exec(ctx context.Context, command Command) (code int, err error)
-	// Dial connects to the relay inside the machine.
-	Dial(ctx context.Context) (net.Conn, error)
+	// Dial connects to a relay inside the machine. The first door is 0.
+	Dial(ctx context.Context, door int) (net.Conn, error)
 	// Disk returns the bytes that the machine's disk uses on this computer.
 	Disk() (int64, error)
 	// Destroy removes the machine and its disk.
@@ -66,8 +68,8 @@ type Command struct {
 	Stderr io.Writer
 }
 
-// Places inside a machine.
-const (
-	HelperPath = "/harbour/harbour-guest"
-	RelayPath  = "/run/harbour.sock"
-)
+// HelperPath is the helper's place inside a machine.
+const HelperPath = "/harbour/harbour-guest"
+
+// RelayPath is the place of a relay's socket inside a machine.
+func RelayPath(door int) string { return fmt.Sprintf("/run/harbour-%d.sock", door) }

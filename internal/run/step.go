@@ -9,7 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"path"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,42 +22,132 @@ import (
 	"github.com/mughr4m/harbour/internal/recipe"
 )
 
+// steps starts each step as soon as the steps that it needs have passed. After
+// a failure no other step starts, and those that go on may finish, so that one
+// run finds more than one mistake.
 func (r *runner) steps(ctx context.Context, machine engine.Machine) error {
 	r.result.Steps = make([]StepResult, len(r.recipe.Steps))
 	for i, step := range r.recipe.Steps {
 		r.result.Steps[i] = StepResult{Name: step.Name, Status: Skipped}
 	}
-	for i, step := range r.recipe.Steps {
-		if i > 0 {
-			// A process that the last step left behind must not use the
-			// network access of this one.
-			if err := r.inside(ctx, machine, nil, "sweep"); err != nil {
-				return err
-			}
-		}
-		result := &r.result.Steps[i]
-		started := time.Now()
-		r.log.begin(step.Name)
-		err := r.step(ctx, machine, step, result)
-		result.Milliseconds = time.Since(started).Milliseconds()
-		if err != nil {
-			var outcome *stopped
-			result.Status = Broken
-			if errors.As(err, &outcome) {
-				result.Status = outcome.status
-			} else if errors.Is(err, context.Canceled) {
-				result.Status = Canceled
-			}
-			r.log.end(*result)
-			return err
-		}
-		result.Status = Passed
-		r.log.end(*result)
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	order := r.recipe.Order()
+	together := recipe.Together(order)
+	passed := func(at int) bool { return r.result.Steps[at].Status == Passed }
+
+	type end struct {
+		at, door int
+		result   StepResult
+		err      error
 	}
-	return nil
+	ended := make(chan end)
+	started := make([]bool, len(order))
+	open := make([]bool, r.doors)
+	running, first := 0, true
+	var problems []error
+	for {
+		for i, waits := range order {
+			door := slices.Index(open, false)
+			if len(problems) > 0 || door < 0 {
+				break
+			}
+			if started[i] || slices.ContainsFunc(waits, func(at int) bool { return !passed(at) }) {
+				continue
+			}
+			if running == 0 && !first {
+				// A process that an earlier step left behind must not use the
+				// network access of this one. Steps with other sites never
+				// overlap, so there is such a pause before each change of sites.
+				if err := r.inside(ctx, machine, nil, "sweep"); err != nil {
+					return err
+				}
+			}
+			started[i], open[door], first = true, true, false
+			running++
+			at := place{i, door, r.doors > 1 && slices.Contains(together[i], true)}
+			r.log.begin(r.recipe.Steps[i].Name)
+			go func() {
+				result, err := r.one(ctx, machine, at)
+				ended <- end{i, door, result, err}
+			}()
+		}
+		if running == 0 {
+			return joined(problems)
+		}
+		e := <-ended
+		running--
+		open[e.door], r.result.Steps[e.at] = false, e.result
+		if e.err == nil {
+			continue
+		}
+		var outcome *stopped
+		if !errors.As(e.err, &outcome) {
+			if len(problems) > 0 && ctx.Err() == nil {
+				r.log.say(r.recipe.Steps[e.at].Name, "This step had a problem: %v", e.err)
+			}
+			cancel(stop(Canceled, "another step had a problem"))
+		}
+		problems = append(problems, e.err)
+	}
 }
 
-func (r *runner) step(ctx context.Context, machine engine.Machine, step recipe.Step, result *StepResult) error {
+// joined is the outcome of a run. The first problem decides its status, and the
+// reason also names the other steps that failed.
+func joined(problems []error) error {
+	if len(problems) == 0 {
+		return nil
+	}
+	var first *stopped
+	if !errors.As(problems[0], &first) {
+		return problems[0]
+	}
+	reasons := []string{first.reason}
+	for _, problem := range problems[1:] {
+		var other *stopped
+		if errors.As(problem, &other) && other.status != Canceled && !slices.Contains(reasons, other.reason) {
+			reasons = append(reasons, other.reason)
+		}
+	}
+	return &stopped{first.status, strings.Join(reasons, "; ")}
+}
+
+// place is where a step runs.
+type place struct {
+	at     int  // In the recipe.
+	door   int  // Its own way to the network gate.
+	shared bool // Other steps can run at the same time.
+}
+
+func (p place) proxy() string { return fmt.Sprintf("127.0.0.1:%d", firstPort+p.door) }
+
+// marks name the processes of this step and of its relay inside the machine.
+func (p place) marks() []string {
+	return []string{fmt.Sprintf("%s=%d", stepMark, p.at+1), fmt.Sprintf("%s=%d", doorMark, p.door)}
+}
+
+// one runs a step and notes its result.
+func (r *runner) one(ctx context.Context, machine engine.Machine, at place) (result StepResult, err error) {
+	started := time.Now()
+	result = StepResult{Name: r.recipe.Steps[at.at].Name, Status: Passed}
+	result.Began = started.Sub(r.result.Started).Milliseconds() - r.result.Waited
+	err = r.step(ctx, machine, at, &result)
+	result.Milliseconds = time.Since(started).Milliseconds()
+	if err != nil {
+		var outcome *stopped
+		result.Status = Broken
+		if errors.As(err, &outcome) {
+			result.Status = outcome.status
+		} else if errors.Is(err, context.Canceled) {
+			result.Status = Canceled
+		}
+	}
+	r.log.end(result)
+	return result, err
+}
+
+func (r *runner) step(run context.Context, machine engine.Machine, at place, result *StepResult) error {
+	step, ctx := r.recipe.Steps[at.at], run
 	if step.Time > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeoutCause(ctx, step.Time, stop(Exceeded, "%q took longer than its limit of %s", step.Name, step.Time))
@@ -77,7 +170,7 @@ func (r *runner) step(ctx context.Context, machine engine.Machine, step recipe.S
 			return err
 		}
 	}
-	closeDoor, err := openDoor(ctx, machine, door)
+	closeDoor, err := openDoor(ctx, machine, at, door)
 	if err != nil {
 		return cause(ctx, err)
 	}
@@ -88,7 +181,7 @@ func (r *runner) step(ctx context.Context, machine engine.Machine, step recipe.S
 	code, err := machine.Exec(ctx, engine.Command{
 		Args:   []string{engine.HelperPath, "step", path.Join(work, step.Dir), step.Run},
 		User:   user,
-		Env:    environment(step),
+		Env:    environment(step, at),
 		Stdout: out,
 		Stderr: problems,
 	})
@@ -97,6 +190,12 @@ func (r *runner) step(ctx context.Context, machine engine.Machine, step recipe.S
 	_ = problems.Close()
 	result.Blocked = door.Blocked()
 	result.Sent, result.Received = door.Traffic()
+	if at.shared && run.Err() == nil && (err == nil || ctx.Err() != nil) {
+		// This also ends a step that took too long, while the others go on.
+		if err := r.tidy(run, machine, at); err != nil {
+			return err
+		}
+	}
 	if err != nil {
 		return cause(ctx, err)
 	}
@@ -104,29 +203,34 @@ func (r *runner) step(ctx context.Context, machine engine.Machine, step recipe.S
 	if len(step.Keep)+len(step.Reports) == 0 {
 		return judge(step, code, nil)
 	}
-	delivered, err := r.collect(ctx, machine, step)
+	delivered, err := r.collect(ctx, machine, step, at.shared)
+	if delivered != nil && len(delivered.tests) > 0 {
+		result.Tests = &Tests{}
+		result.Tests.add(delivered.tests)
+	}
 	if err != nil && code != 0 {
 		// The failure of the step matters more than what it left behind.
 		r.log.say(step.Name, "The files of this step could not be saved: %v", err)
 	} else if err != nil {
 		return cause(ctx, err)
 	}
-	if delivered != nil && len(delivered.tests) > 0 {
-		result.Tests = &Tests{}
-		result.Tests.add(delivered.tests)
-		if r.result.Tests == nil {
-			r.result.Tests = &Tests{}
-		}
-		r.result.Tests.add(delivered.tests)
-		r.tests = append(r.tests, delivered.tests...)
-	}
 	return judge(step, code, delivered)
+}
+
+// tidy ends the processes of one step while others go on.
+func (r *runner) tidy(ctx context.Context, machine engine.Machine, at place) error {
+	// Each user can see only the marks of its own processes.
+	other := make(chan error, 1)
+	go func() { other <- r.insideAs(ctx, machine, stepUser, nil, append([]string{"sweep"}, at.marks()...)...) }()
+	err := r.inside(ctx, machine, nil, append([]string{"sweep"}, at.marks()...)...)
+	return errors.Join(err, <-other)
 }
 
 // environment lists the variables of a step. Nothing from this computer's own
 // environment is passed on.
-func environment(step recipe.Step) map[string]string {
-	const address, local = "http://" + proxy, "localhost,127.0.0.1,::1"
+func environment(step recipe.Step, at place) map[string]string {
+	const local = "localhost,127.0.0.1,::1"
+	address := "http://" + at.proxy()
 	env := map[string]string{
 		"CI": "true", "HARBOUR": "true", "HOME": home,
 		"HTTP_PROXY": address, "HTTPS_PROXY": address, "http_proxy": address, "https_proxy": address,
@@ -139,12 +243,13 @@ func environment(step recipe.Step) map[string]string {
 	for name, value := range step.Env {
 		env[name] = value
 	}
+	env[stepMark] = fmt.Sprint(at.at + 1)
 	return env
 }
 
 // openDoor starts the relay inside the machine and the gate outside it. The
 // returned function closes both and every connection between them.
-func openDoor(ctx context.Context, machine engine.Machine, door *gate.Gate) (closeDoor func(), err error) {
+func openDoor(ctx context.Context, machine engine.Machine, at place, door *gate.Gate) (closeDoor func(), err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	var group sync.WaitGroup
 	closeDoor = func() {
@@ -156,7 +261,8 @@ func openDoor(ctx context.Context, machine engine.Machine, door *gate.Gate) (clo
 	group.Go(func() {
 		var problems bytes.Buffer
 		code, err := machine.Exec(ctx, engine.Command{
-			Args:   []string{engine.HelperPath, "relay", engine.RelayPath, proxy},
+			Args:   []string{engine.HelperPath, "relay", engine.RelayPath(at.door), at.proxy()},
+			Env:    map[string]string{doorMark: fmt.Sprint(at.door)},
 			Stdout: ready,
 			Stderr: &limitedWriter{to: &problems, left: 4 << 10},
 		})
@@ -174,7 +280,9 @@ func openDoor(ctx context.Context, machine engine.Machine, door *gate.Gate) (clo
 		closeDoor()
 		return nil, errors.New("the network relay did not start")
 	}
-	group.Go(func() { door.Serve(ctx, machine.Dial) })
+	group.Go(func() {
+		door.Serve(ctx, func(ctx context.Context) (net.Conn, error) { return machine.Dial(ctx, at.door) })
+	})
 	return closeDoor, nil
 }
 

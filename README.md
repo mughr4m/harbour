@@ -29,7 +29,7 @@ make
 The project needs a `harbour.yml` file, which is described [below](#a-recipe). `harbour run` does the following:
 
 1. It copies the project with its uncommitted changes. Files that Git ignores stay behind, and so do files whose names look like secrets, such as `.env`.
-2. It starts a new Linux virtual machine without a network card and runs the steps in order. It stops at the first step that fails.
+2. It starts a new Linux virtual machine without a network card and runs the steps in order, or at the same time where the recipe allows it. After a step fails, no other step starts.
 3. It lists the sites that a step tried to reach without being allowed to.
 4. It reads the test reports that the recipe names, and lists the failed tests with their messages.
 5. It saves the log, the result and the files that the recipe keeps, and removes the machine.

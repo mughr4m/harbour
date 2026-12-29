@@ -218,6 +218,9 @@ func checkCommand(args []string, stdout, stderr io.Writer) int {
 		_ = encoder.Encode(read)
 	default:
 		fmt.Fprintf(stdout, "The recipe is valid. It has %d steps and uses %s.\n", len(read.Steps), read.Image)
+		if most := min(read.Width(), read.Limits.CPUs); most > 1 {
+			fmt.Fprintf(stdout, "Up to %d steps can run at the same time.\n", most)
+		}
 	}
 	if !checked.Valid {
 		return exitMistake

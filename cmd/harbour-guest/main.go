@@ -34,7 +34,7 @@ func main() {
 	case "user":
 		err = user(args)
 	case "sweep":
-		err = sweep()
+		err = sweep(args)
 	default:
 		err = fmt.Errorf("unknown command %q", os.Args[1])
 	}

@@ -36,9 +36,10 @@ type Plan struct {
 	Steps   []string  `json:"steps"`
 
 	// These are missing in older runs.
-	CPUs   int   `json:"cpus,omitempty"`
-	Memory int64 `json:"memory_bytes,omitempty"`
-	Share  int64 `json:"share_bytes,omitempty"` // The memory for all runs together.
+	Needs  [][]int `json:"needs,omitempty"` // For each step, the places of those it waits for.
+	CPUs   int     `json:"cpus,omitempty"`
+	Memory int64   `json:"memory_bytes,omitempty"`
+	Share  int64   `json:"share_bytes,omitempty"` // The memory for all runs together.
 }
 
 const planFile = "run.json"
@@ -57,6 +58,7 @@ func (r *runner) announce() error {
 	for _, step := range r.recipe.Steps {
 		plan.Steps = append(plan.Steps, step.Name)
 	}
+	plan.Needs = r.recipe.Order()
 	data, err := json.Marshal(plan)
 	if err != nil {
 		return err

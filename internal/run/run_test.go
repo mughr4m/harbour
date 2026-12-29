@@ -11,9 +11,11 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/mughr4m/harbour/internal/engine"
 )
@@ -28,6 +30,9 @@ type fake struct {
 	startErr  error
 	sent      []byte // What "collect" returns.
 	endless   bool
+	met       chan struct{} // Closed when two steps have the script "meet".
+	meeting   int
+	proxies   map[string]string // Of each script.
 }
 
 func (f *fake) Prepare(context.Context) error { return nil }
@@ -44,7 +49,7 @@ func (f *fake) Start(_ context.Context, spec engine.Spec) (engine.Machine, error
 	return f, nil
 }
 
-func (f *fake) Dial(ctx context.Context) (net.Conn, error) {
+func (f *fake) Dial(ctx context.Context, _ int) (net.Conn, error) {
 	<-ctx.Done()
 	return nil, ctx.Err()
 }
@@ -73,7 +78,27 @@ func (f *fake) Exec(ctx context.Context, c engine.Command) (int, error) {
 	case "collect":
 		return 0, f.send(c.Stdout)
 	case "step":
-		switch script := c.Args[3]; script {
+		script := c.Args[3]
+		f.mu.Lock()
+		if f.proxies == nil {
+			f.proxies, f.met = map[string]string{}, make(chan struct{})
+		}
+		f.proxies[c.Env["HARBOUR_STEP"]+" "+script] = c.Env["HTTP_PROXY"]
+		if script == "meet" {
+			if f.meeting++; f.meeting == 2 {
+				close(f.met)
+			}
+		}
+		f.mu.Unlock()
+		switch script {
+		case "meet":
+			select {
+			case <-f.met:
+			case <-time.After(5 * time.Second):
+				return 99, nil
+			}
+		case "slow":
+			time.Sleep(200 * time.Millisecond)
 		case "fail":
 			_, _ = c.Stderr.Write([]byte("bad\n"))
 			return 7, nil
@@ -116,6 +141,10 @@ func TestOutcomes(t *testing.T) {
 		"run limit":     {"limits: {time: 1s}\nsteps: [{run: wait}, {run: b}]", Exceeded, []Status{Exceeded, Skipped}, "limit of 1s"},
 		"step limit":    {"steps: [{name: Slow, run: wait, time: 1s}]", Exceeded, []Status{Exceeded}, `"Slow" took longer`},
 		"disk limit":    {"steps: [{run: fill}]", Exceeded, []Status{Exceeded}, "disk limit"},
+		"late failure":  {"steps: [{name: A, run: fail}, {name: B, run: slow, needs: []}, {run: c}]", Failed, []Status{Failed, Passed, Skipped}, "\"A\" ended with exit code 7"},
+		"two failures":  {"steps: [{name: A, run: fail}, {name: B, run: wait, time: 1s, needs: []}, {run: c, needs: []}]", Failed, []Status{Failed, Exceeded, Passed}, "exit code 7; \"B\" took longer"},
+		"limit for all": {"limits: {time: 1s}\nsteps: [{run: wait}, {run: wait, needs: []}]", Exceeded, []Status{Exceeded, Exceeded}, "the run took longer than its limit of 1s"},
+		"error for all": {"steps: [{run: crash}, {run: wait, needs: []}, {run: c}]", Broken, []Status{Broken, Canceled, Skipped}, "machine stopped"},
 		"engine error":  {"steps: [{run: crash}, {run: b}]", Broken, []Status{Broken, Skipped}, "machine stopped"},
 		"wrong recipe":  {"stepz: []", Invalid, nil, "2 mistakes"},
 		"much memory":   {"limits: {memory: 12GB}\nsteps: [{run: a}]", Refused, nil, "at most half"},
@@ -248,5 +277,66 @@ func TestLogLimit(t *testing.T) {
 	}
 	if lines != 49 || cuts != 1 {
 		t.Errorf("%d lines and %d marks", lines, cuts)
+	}
+}
+
+func TestStepsAtTheSameTime(t *testing.T) {
+	const recipe = `
+steps:
+  - {name: Install, run: a}
+  - {name: Lint, run: meet, needs: [Install]}
+  - {name: Test, run: meet, needs: [Install], reports: [r.xml]}
+  - {name: Build, run: b}
+`
+	f := &fake{}
+	var events []string
+	result := Run(t.Context(), Options{Folder: project(t, recipe), Data: t.TempDir(), Engine: f, Emit: func(e Event) {
+		if e.Source == Begin || e.Source == End {
+			events = append(events, string(e.Source)+" "+e.Step)
+		}
+	}})
+	if want := `"Test" did not write its test report r.xml`; result.Reason != want { // The fake has no reports.
+		t.Fatalf("%s: %s", result.Status, result.Reason)
+	}
+	if got := strings.Join(events[:4], ", "); got != "begin Install, end Install, begin Lint, begin Test" || len(events) != 6 {
+		t.Errorf("%q", events)
+	}
+	if result.Steps[1].Began < result.Steps[0].Began+result.Steps[0].Milliseconds {
+		t.Errorf("a step began before the one that it needs: %+v", result.Steps)
+	}
+	if f.started[0].Doors != 2 || f.proxies["2 meet"] == f.proxies["3 meet"] {
+		t.Errorf("each step needs its own door: %d, %v", f.started[0].Doors, f.proxies)
+	}
+	tidied, swept := 0, 0
+	for _, args := range f.commands {
+		if args[1] == "sweep" && len(args) > 2 {
+			tidied++
+			if !slices.Contains(args, "HARBOUR_STEP=2") && !slices.Contains(args, "HARBOUR_STEP=3") {
+				t.Errorf("%q", args)
+			}
+		} else if args[1] == "sweep" {
+			swept++
+		}
+	}
+	// Both steps are tidied for both users, and only the pause has a full sweep.
+	if tidied != 4 || swept != 1 {
+		t.Errorf("%d tidied, %d swept: %q", tidied, swept, f.commands)
+	}
+}
+
+func TestOneProcessorRunsOneStep(t *testing.T) {
+	f := &fake{}
+	var running, most int
+	result := Run(t.Context(), Options{Folder: project(t, "limits: {cpus: 1}\nsteps: [{run: slow}, {run: slow, needs: []}, {run: slow, needs: []}]"), Data: t.TempDir(), Engine: f, Emit: func(e Event) {
+		switch e.Source {
+		case Begin:
+			running++
+			most = max(most, running)
+		case End:
+			running--
+		}
+	}})
+	if result.Status != Passed || most != 1 || f.started[0].Doors != 1 {
+		t.Errorf("%s, %d at once, %d doors", result.Status, most, f.started[0].Doors)
 	}
 }

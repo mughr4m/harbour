@@ -75,11 +75,17 @@ type delivery struct {
 	tests []junit.Test
 }
 
-// collect copies the kept files and the reports of a step out of the machine.
-func (r *runner) collect(ctx context.Context, machine engine.Machine, step recipe.Step) (*delivery, error) {
-	// Nothing may change the files while they are read.
-	if err := r.inside(ctx, machine, nil, "sweep"); err != nil {
-		return nil, err
+// collect copies the kept files and the reports of a step out of the machine,
+// for one step at a time.
+func (r *runner) collect(ctx context.Context, machine engine.Machine, step recipe.Step, shared bool) (*delivery, error) {
+	r.collecting.Lock()
+	defer r.collecting.Unlock()
+	if !shared {
+		// Nothing may change the files while they are read. If other steps go
+		// on, that is up to the project.
+		if err := r.inside(ctx, machine, nil, "sweep"); err != nil {
+			return nil, err
+		}
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -106,6 +112,13 @@ func (r *runner) collect(ctx context.Context, machine engine.Machine, step recip
 	from.CloseWithError(errors.New("the stream is closed"))
 	if sent := <-ended; err == nil && sent != nil {
 		err = cause(ctx, sent)
+	}
+	if len(d.tests) > 0 {
+		if r.result.Tests == nil {
+			r.result.Tests = &Tests{}
+		}
+		r.result.Tests.add(d.tests)
+		r.tests = append(r.tests, d.tests...)
 	}
 	return d, err
 }

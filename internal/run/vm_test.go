@@ -282,3 +282,74 @@ steps: [{run: truncate -s 400G big, keep: [big]}]
 		t.Errorf("%s, after %s", result.Reason, time.Since(started))
 	}
 }
+
+func TestVMStepsAtTheSameTime(t *testing.T) {
+	t.Parallel()
+	result, out := inVM(t, t.Context(), `
+limits: {memory: 512MB}
+steps:
+  - name: Prepare
+    run: echo '<testsuite><testcase name="a"/></testsuite>' > good.xml
+  - name: Short
+    needs: [Prepare]
+    network: [example.com]
+    run: |
+      (while true; do sleep 0.1; done) >/dev/null 2>&1 &
+      env -i sh -c 'while true; do http_proxy=http://127.0.0.1:3128 wget -T 2 -q -O- http://example.com >/dev/null && echo x >> /tmp/hidden; sleep 0.2; done' >/dev/null 2>&1 &
+      wget -T 10 -q -O- http://example.com | grep -c '<title>' | sed 's/^/short reached: /'
+      cp good.xml short.xml; echo short > short.txt
+    reports: [short.xml]
+    keep: [short.txt]
+  - name: Long
+    needs: [Prepare]
+    network: [example.com]
+    run: |
+      set +e # Without a match, grep ends with an error.
+      echo "long uses $HTTP_PROXY"
+      sleep 4
+      ps -o args | grep -c 'sleep 0.[1]' | sed 's/^/marked processes left: /'
+      wget -T 10 -q -O- http://example.com | grep -c '<title>' | sed 's/^/long reached: /'
+      cp good.xml long.xml; echo long > long.txt
+    reports: [long.xml]
+    keep: [long.txt]
+  - name: Closed
+    run: |
+      set +e
+      rm -f /tmp/hidden; sleep 2
+      test -e /tmp/hidden && echo HIDDEN-PROCESS-REACHED-A-SITE
+      ps -o args | grep -c '[h]ttp_proxy=' | sed 's/^/hidden processes left: /'
+      wget -T 5 -q -O- http://example.com >/dev/null 2>&1 && echo REACHED-WITHOUT-PERMISSION
+      echo closed
+`, map[string]string{})
+	want(t, result, out, Passed, "short reached: 1", "long uses http://127.0.0.1:3129", "marked processes left: 0", "long reached: 1", "hidden processes left: 0", "stdout|closed")
+	if strings.Contains(out, "HIDDEN-PROCESS") || strings.Contains(out, "WITHOUT-PERMISSION") {
+		t.Errorf("a site was reached without permission: %s", out)
+	}
+	if len(result.Files) != 2 || result.Tests == nil || result.Tests.Passed != 2 {
+		t.Errorf("files %+v, tests %+v", result.Files, result.Tests)
+	}
+	if short, long := result.Steps[1], result.Steps[2]; long.Began >= short.Began+short.Milliseconds {
+		t.Errorf("the steps did not overlap: %+v %+v", short, long)
+	}
+}
+
+func TestVMOneStepOverItsLimit(t *testing.T) {
+	t.Parallel()
+	result, out := inVM(t, t.Context(), `
+limits: {memory: 512MB}
+steps:
+  - {name: Endless, run: sleep 987, time: 2s}
+  - name: Other
+    needs: []
+    run: |
+      set +e
+      sleep 5
+      ps -o args | grep -c 'sleep 98[7]' | sed 's/^/endless processes left: /'
+      true
+  - run: echo never
+`, map[string]string{})
+	want(t, result, out, Exceeded, "endless processes left: 0")
+	if result.Steps[1].Status != Passed || result.Steps[2].Status != Skipped {
+		t.Errorf("%+v", result.Steps)
+	}
+}

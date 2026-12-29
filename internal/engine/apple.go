@@ -163,10 +163,12 @@ func (a *Apple) Start(ctx context.Context, spec Spec) (Machine, error) {
 	m := &appleMachine{
 		engine: a,
 		name:   namePrefix + spec.ID,
-		socket: filepath.Join(a.sockets, spec.ID+".sock"),
 	}
-	if len(m.socket) > maxSocketPath {
-		return nil, fmt.Errorf("the path %s is too long for a channel", m.socket)
+	for door := range spec.Doors {
+		m.sockets = append(m.sockets, a.socket(spec.ID, door))
+		if len(m.sockets[door]) > maxSocketPath {
+			return nil, fmt.Errorf("the path %s is too long for a channel", m.sockets[door])
+		}
 	}
 	args := []string{
 		"run", "--detach", "--rm", "--name", m.name, "--progress", "none",
@@ -177,10 +179,12 @@ func (a *Apple) Start(ctx context.Context, spec Spec) (Machine, error) {
 		"--label", labelRun + "=" + spec.ID,
 		"--label", labelProcess + "=" + strconv.Itoa(os.Getpid()),
 		"--mount", "type=bind,source=" + spec.Helper + ",target=" + filepath.Dir(HelperPath) + ",readonly",
-		"--publish-socket", m.socket + ":" + RelayPath,
 		"--entrypoint", HelperPath,
-		spec.Image, "hold", strconv.Itoa(int(spec.Time / time.Second)),
 	}
+	for door, socket := range m.sockets {
+		args = append(args, "--publish-socket", socket+":"+RelayPath(door))
+	}
+	args = append(args, spec.Image, "hold", strconv.Itoa(int(spec.Time/time.Second)))
 	if _, err := a.run(ctx, args...); err != nil {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 		defer cancel()
@@ -189,6 +193,10 @@ func (a *Apple) Start(ctx context.Context, spec Spec) (Machine, error) {
 	}
 	m.unused, _ = m.allocated()
 	return m, nil
+}
+
+func (a *Apple) socket(id string, door int) string {
+	return filepath.Join(a.sockets, fmt.Sprintf("%s-%d.sock", id, door))
 }
 
 type listed struct {
@@ -236,7 +244,11 @@ func (a *Apple) Clean(ctx context.Context) (int, error) {
 		if !errors.Is(syscall.Kill(process, 0), syscall.ESRCH) {
 			continue
 		}
-		m := &appleMachine{engine: a, name: machine.Configuration.ID, socket: filepath.Join(a.sockets, machine.Configuration.Labels[labelRun]+".sock")}
+		m := &appleMachine{engine: a, name: machine.Configuration.ID}
+		// A recipe can have 100 steps, so there are not more channels.
+		for door := range 100 {
+			m.sockets = append(m.sockets, a.socket(machine.Configuration.Labels[labelRun], door))
+		}
 		if err := m.Destroy(ctx); err != nil {
 			return removed, err
 		}
@@ -246,10 +258,10 @@ func (a *Apple) Clean(ctx context.Context) (int, error) {
 }
 
 type appleMachine struct {
-	engine *Apple
-	name   string
-	socket string
-	unused int64 // Disk use before the first command.
+	engine  *Apple
+	name    string
+	sockets []string
+	unused  int64 // Disk use before the first command.
 }
 
 func (m *appleMachine) Exec(ctx context.Context, c Command) (int, error) {
@@ -301,9 +313,9 @@ func (m *appleMachine) running(ctx context.Context) bool {
 	return false
 }
 
-func (m *appleMachine) Dial(ctx context.Context) (net.Conn, error) {
+func (m *appleMachine) Dial(ctx context.Context, door int) (net.Conn, error) {
 	var dialer net.Dialer
-	return dialer.DialContext(ctx, "unix", m.socket)
+	return dialer.DialContext(ctx, "unix", m.sockets[door])
 }
 
 func (m *appleMachine) allocated() (int64, error) {
@@ -325,7 +337,9 @@ func (m *appleMachine) Disk() (int64, error) {
 
 func (m *appleMachine) Destroy(ctx context.Context) error {
 	_, err := m.engine.run(ctx, "delete", "--force", m.name)
-	_ = os.Remove(m.socket)
+	for _, socket := range m.sockets {
+		_ = os.Remove(socket)
+	}
 	if err == nil {
 		return nil
 	}
