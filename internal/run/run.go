@@ -73,6 +73,7 @@ type StepResult struct {
 
 // Options say what to run and where.
 type Options struct {
+	ID     string // Made by NewID. Empty for a new one.
 	Folder string // Any folder inside the project.
 	Data   string // Harbour's own folder.
 	Engine engine.Engine
@@ -116,12 +117,17 @@ type runner struct {
 	tests     []junit.Test
 	keptFiles int
 	keptBytes int64
+	lock      *os.File // Shows other programs that this run is alive.
+	most      int64    // The memory for all runs together.
 }
 
 // Run tests a project and always returns a result.
 func Run(ctx context.Context, options Options) *Result {
 	started := time.Now()
-	r := &runner{Options: options, result: &Result{ID: newID(started), Started: started.UTC()}}
+	r := &runner{Options: options, result: &Result{ID: options.ID, Started: started.UTC()}}
+	if r.result.ID == "" {
+		r.result.ID = NewID(started)
+	}
 	r.log = newJournal(options.Emit)
 	err := r.run(ctx)
 	r.conclude(ctx, err)
@@ -129,10 +135,14 @@ func Run(ctx context.Context, options Options) *Result {
 	if err := r.save(); err != nil && r.result.Status == Passed {
 		r.result.Status, r.result.Reason = Broken, "the result could not be saved: "+err.Error()
 	}
+	if r.lock != nil {
+		r.lock.Close()
+	}
 	return r.result
 }
 
-func newID(now time.Time) string {
+// NewID makes the number of a run. Numbers sort by time.
+func NewID(now time.Time) string {
 	random := make([]byte, 3)
 	_, _ = rand.Read(random)
 	return now.UTC().Format("20060102-150405-") + hex.EncodeToString(random)
@@ -153,6 +163,9 @@ func (r *runner) conclude(ctx context.Context, err error) {
 }
 
 func (r *runner) run(ctx context.Context) error {
+	if !wholeID.MatchString(r.result.ID) {
+		return stop(Invalid, "%q is not the number of a run", r.result.ID)
+	}
 	project, err := r.load()
 	if err != nil {
 		return err
@@ -178,6 +191,12 @@ func (r *runner) run(ctx context.Context) error {
 	}
 	r.result.Folder = folder
 	if err := r.log.saveTo(filepath.Join(folder, "log.jsonl")); err != nil {
+		return err
+	}
+	if err := r.announce(); err != nil {
+		return err
+	}
+	if err := r.wait(ctx); err != nil {
 		return err
 	}
 	archive, err := r.copy(ctx, project, folder)
@@ -243,7 +262,8 @@ func (r *runner) allowed(ctx context.Context) error {
 		}
 		limits.CPUs = capacity.CPUs
 	}
-	if most := capacity.Memory / 2; limits.Memory > most {
+	r.most = capacity.Memory / 2
+	if most := r.most; limits.Memory > most {
 		return stop(Refused, "the recipe needs %d MB of memory. Harbour gives a run at most half of this computer's memory, which is %d MB", limits.Memory>>20, most>>20)
 	}
 	return nil

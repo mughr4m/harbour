@@ -15,7 +15,20 @@ Sections 15, 16 and 17 of the license contain the warranty disclaimer and the li
 
 ## Code from others
 
-The program includes [yaml](https://github.com/yaml/go-yaml) version 3, copyright 2011-2016 Canonical Ltd. and others, and the standard library of the [Go](https://go.dev/) programming language, copyright The Go Authors. Parts of yaml are under the MIT license and the rest is under the Apache License 2.0. The Go library is under a BSD license.
+The program includes the standard library of the [Go](https://go.dev/) programming language and these libraries:
+
+| Library | Copyright | License |
+|---|---|---|
+| Go, [sync](https://pkg.go.dev/golang.org/x/sync), [sys](https://pkg.go.dev/golang.org/x/sys) | The Go Authors | BSD 3-Clause |
+| [bitset](https://github.com/bits-and-blooms/bitset) | 2014 the bitset authors | BSD 3-Clause |
+| [bubbletea](https://github.com/charmbracelet/bubbletea), [colorprofile](https://github.com/charmbracelet/colorprofile), [ultraviolet](https://github.com/charmbracelet/ultraviolet), [x](https://github.com/charmbracelet/x) | 2020-2026 Charmbracelet, Inc. | MIT |
+| [cancelreader](https://github.com/muesli/cancelreader) | 2022 Erik Geiser and Christian Muehlhaeuser | MIT |
+| [displaywidth](https://github.com/clipperhouse/displaywidth), [uax29](https://github.com/clipperhouse/uax29) | 2020-2025 Matt Sherman | MIT |
+| [go-colorful](https://github.com/lucasb-eyer/go-colorful) | 2013 Lucas Beyer | MIT |
+| [go-runewidth](https://github.com/mattn/go-runewidth) | 2016 Yasuhiro Matsumoto | MIT |
+| [terminfo](https://github.com/xo/terminfo) | 2016 Anmol Sethi | MIT |
+| [uniseg](https://github.com/rivo/uniseg) | 2019 Oliver Kuederle | MIT |
+| [yaml](https://github.com/yaml/go-yaml) version 3 | 2006-2011 Kirill Simonov, 2011-2016 Canonical Ltd. | MIT and Apache 2.0 |
 
 ## Rights
 

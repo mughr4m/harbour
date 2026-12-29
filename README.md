@@ -3,7 +3,7 @@
 Harbour is a CI/CD server that runs on your own computer. People and AI agents will be able to send it code at any time. It will test that code in throwaway virtual machines and deploy only the versions that pass your rules.
 
 > [!NOTE]
-> Harbour is at an early stage. One command works, `harbour run`, and there is no release yet. The plans below may change.
+> Harbour is at an early stage. You can run a project and follow it in the live panel, and there is no release yet. The plans below may change.
 
 ## What it is for
 
@@ -29,7 +29,42 @@ The project needs a `harbour.yml` file, which is described [below](#a-recipe). `
 4. It reads the test reports that the recipe names, and lists the failed tests with their messages.
 5. It saves the log, the result and the files that the recipe keeps, and removes the machine.
 
+In a terminal, `harbour run` shows all of this live. When a program reads the output, or with `--plain`, it prints lines.
+
 `harbour check` reads a recipe without running it. `harbour show` prints a finished run again, and `harbour files` lists or copies its files. These commands have a `--json` option for scripts, and `harbour help` lists the exit codes.
+
+## The live panel
+
+`harbour` without a command opens the same panel for all runs on the computer.
+
+```text
+ harbour   1 running, 2 ended
+╭─ Runs ─────────────────╮╭─ shop ────────────────────────────── started 13:49:32 ─╮
+│ › ⠋ shop          2.8s ││ ━━━━━━━━━━━━━───────────────────  41%  about 5.4s left │
+│   ✓ shop           now ││                                                        │
+│   ✓ website        now ││   ✓ Prepare                                       0.8s │
+│                        ││   ✓ Test                              47 passed   0.4s │
+│                        ││ › ⠋ Build                                         1.5s │
+│                        ││   ○ Package                                            │
+│                        │╰────────────────────────────────────────────────────────╯
+│                        │╭─ Output of Build ─────────────────────────────── live ─╮
+│                        ││ │ compiled src/cart.js                                 │
+│                        ││ │ compiled src/catalog.js                              │
+│                        ││ │ compiled src/checkout.js                             │
+│                        ││ │ compiled src/customers.js                            │
+│                        ││ │ compiled src/invoices.js                             │
+│                        ││                                                        │
+│                        ││                                                        │
+╰────────────────────────╯╰────────────────────────────────────────────────────────╯
+ Output   Tests   Stop   Quit
+ ↑↓ move   tab next pane   ←→ menu   enter choose   q quit
+```
+
+The arrow keys move through the runs, steps and output, and Tab goes to the next pane. The left and right arrows choose an entry in the menu at the bottom, and Enter starts it. The menu can show the failed tests, copy the files that a run kept to the Downloads folder, stop a run and start it again. The underlined letter of an entry is its shortcut.
+
+A run is a process of its own, so it goes on when the panel or the terminal is closed. The time left is an estimate from the last run of the same project that passed. After `harbour run`, the panel closes 10 seconds after the run ends, unless a key was pressed.
+
+The panel fits a window of 80 columns, works without a mouse, and shows a sign or a word beside each color. It leaves out colors when the `NO_COLOR` variable is set.
 
 ## Planned design
 

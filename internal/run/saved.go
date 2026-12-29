@@ -18,7 +18,10 @@ import (
 	"strings"
 )
 
-var idPattern = regexp.MustCompile(`^[0-9a-f-]+$`)
+var (
+	idPattern = regexp.MustCompile(`^[0-9a-f-]+$`)
+	wholeID   = regexp.MustCompile(`^\d{8}-\d{6}-[0-9a-f]{6}$`)
+)
 
 // Find reads the result of a saved run. An empty ID means the latest run, and
 // the start of an ID is enough if only one run has it.

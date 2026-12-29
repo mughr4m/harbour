@@ -48,7 +48,7 @@ steps:
 | Key | Default | Meaning |
 |---|---|---|
 | `cpus` | `4` | Processors. The default is lower on a computer that has fewer |
-| `memory` | `4GB` | Memory. Harbour refuses more than half of the computer's memory |
+| `memory` | `4GB` | Memory. Harbour refuses more than half of the computer's memory. All runs together use at most that half, and a run that does not fit waits |
 | `disk` | `10GB` | How much the disk of the virtual machine may grow |
 | `time` | `30m` | Time for all steps together, after the machine has started |
 
