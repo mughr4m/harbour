@@ -76,7 +76,7 @@ So far the service has one task: at its start and every 10 minutes, it removes v
 - macOS starts the service again if it fails. After 5 starts within 10 minutes it stays stopped until the next sign-in or `harbour start`, and `harbour status` shows the reason.
 - The service uses a copy of the program. After an update, `harbour start` replaces the copy.
 
-The service opens no network port and no socket. An idle one should use less than 20 MB of memory and almost no processor time (6 MB on a MacBook Air with an M2), and it keeps no virtual machine running.
+The service opens no network port and no socket, and it keeps no virtual machine running while it is idle. It should then use less than 20 MB of memory and almost no processor time. On a MacBook Air with an M2 it used 6 MB.
 
 Any program that runs under your account can start and stop Harbour, including an AI agent.
 

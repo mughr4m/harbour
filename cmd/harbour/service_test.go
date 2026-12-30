@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -81,14 +80,19 @@ func install(t *testing.T) *installation {
 		t.Fatal(err)
 	}
 	i := &installation{t, filepath.Join(t.TempDir(), "harbour"), data}
-	if out, err := exec.Command("go", "build", "-o", i.program, ".").CombinedOutput(); err != nil {
-		t.Fatalf("%v: %s", err, out)
-	}
+	i.build("first")
 	t.Cleanup(func() {
 		i.run("stop", "--wait", "0s")
 		os.RemoveAll(data)
 	})
 	return i
+}
+
+func (i *installation) build(version string) {
+	i.t.Helper()
+	if out, err := exec.Command("go", "build", "-ldflags", "-X main.version="+version, "-o", i.program, ".").CombinedOutput(); err != nil {
+		i.t.Fatalf("%v: %s", err, out)
+	}
 }
 
 func (i *installation) command(args ...string) *exec.Cmd {
@@ -134,10 +138,11 @@ func (i *installation) until(what string, most time.Duration, done func() bool) 
 	i.t.Fatalf("not in time: %s. The log:\n%s", what, log)
 }
 
-// files lists everything that belongs to the services of the tests.
+// files lists everything that belongs to this service. The lock for the removal of
+// machines is left out, because every run uses it too.
 func (i *installation) files() (names []string) {
 	_ = filepath.WalkDir(i.data, func(name string, entry fs.DirEntry, err error) error {
-		if err == nil && !entry.IsDir() {
+		if err == nil && !entry.IsDir() && entry.Name() != "clean.lock" {
 			names = append(names, name)
 		}
 		return nil
@@ -186,11 +191,21 @@ func TestSystemStartsAKilledService(t *testing.T) {
 		now := i.status().Running
 		return now != nil && now.Process != first.Running.Process
 	})
+
+	// An update replaces the copy, and the service goes on with the new version.
+	before := i.status().Running
+	i.build("second")
+	if out := i.must("status"); !strings.Contains(out, "Harbour first,") || !strings.Contains(out, "This command is Harbour second.") {
+		t.Errorf("the older service is not noticed: %s", out)
+	}
+	i.must("start")
+	if now := i.status().Running; now == nil || now.Version != "second" || now.Process == before.Process {
+		t.Errorf("after the update: %+v", now)
+	}
 	if out := i.must("stop"); !strings.Contains(out, "no longer starts") {
 		t.Error(out)
 	}
-	// The lock is Harbour's own, and every run uses it too.
-	if left := slices.DeleteFunc(i.files(), func(name string) bool { return strings.HasSuffix(name, "clean.lock") }); len(left) != 0 {
+	if left := i.files(); len(left) != 0 {
 		t.Errorf("left behind: %v", left)
 	}
 }
