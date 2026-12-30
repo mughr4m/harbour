@@ -25,6 +25,12 @@ For each topic, Harbour could support the feature in full, support a smaller for
 
 Quality scores and API libraries in several languages are left out as well.
 
+### One free edition
+
+Harbour is free and will always be free. There is one edition with every feature, and it has no payment, no account and no usage counters.
+
+This covers Harbour itself, which is a CI/CD server on its owner's own computer. Anything outside that core, such as a service of another provider, is a third party and not part of Harbour.
+
 ## Consequences
 
 - The recipe format and the saved results need no fields for teams.
