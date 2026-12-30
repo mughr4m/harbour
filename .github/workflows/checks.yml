@@ -70,5 +70,8 @@ jobs:
       - name: Check the code
         run: make check
 
+      - name: Check names, comments and unused code
+        run: make lint
+
       - name: Test the code
         run: make test

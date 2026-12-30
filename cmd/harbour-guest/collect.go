@@ -18,7 +18,7 @@ import (
 // checks everything that it receives, so the limits are not repeated here.
 func collect(args []string, out io.Writer) error {
 	if len(args) < 2 {
-		return errors.New("usage: collect <folder> <pattern>...")
+		return errors.New("usage: collect <folder> <patterns>")
 	}
 	root, err := os.OpenRoot(args[0])
 	if err != nil {
@@ -66,7 +66,7 @@ func send(root *os.Root, name string, archive *tar.Writer) error {
 // pass for the report of the step that starts now.
 func discard(args []string) error {
 	if len(args) < 2 {
-		return errors.New("usage: discard <folder> <pattern>...")
+		return errors.New("usage: discard <folder> <patterns>")
 	}
 	root, err := os.OpenRoot(args[0])
 	if err != nil {
