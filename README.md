@@ -37,7 +37,7 @@ make
 
 The project needs a `harbour.yml` file, which is described [below](#recipe-example). `harbour run` does the following:
 
-1. It copies the project with its uncommitted changes, or [the staged changes, a commit, a branch or a tag](docs/runs.md#what-a-run-tests). Files that Git ignores stay behind, and so do files whose names look like secrets, such as `.env`.
+1. It copies the project with its uncommitted changes, or [the staged changes, a commit, a branch or a tag](docs/runs.md#what-a-run-tests). Files that Git ignores stay behind, and so do files whose names look like secrets, such as `.env`. If a value from such a file appears in the output, the log shows [`[hidden]`](docs/runs.md#secret-values-in-the-log) in its place.
 2. It starts a new Linux virtual machine without a network card and runs the steps in order, or at the same time where the recipe allows it. After a step fails, no other step starts.
 3. It lists the sites that a step tried to reach without being allowed to.
 4. It reads the test reports that the recipe names, and lists the failed tests with their messages.

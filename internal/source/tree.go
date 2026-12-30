@@ -306,6 +306,9 @@ func (t *Tree) Write(ctx context.Context, out io.Writer, history bool) (*Copy, e
 // contents reads the files from the repository, without the filters that a
 // repository can configure.
 func (t *Tree) contents(ctx context.Context, files []entry, use func(file entry, size int64, in io.Reader) error) error {
+	if len(files) == 0 {
+		return nil // A plain folder has no repository to ask.
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var list, problems bytes.Buffer

@@ -51,6 +51,7 @@ const (
 type journal struct {
 	mu     sync.Mutex
 	emit   func(Event)
+	hidden *logsafe.Secrets // The known secrets, from the copy of the project on.
 	file   *os.File
 	out    *bufio.Writer
 	number int
@@ -83,7 +84,7 @@ func (j *journal) saveTo(name string) error {
 func (j *journal) say(step, format string, args ...any) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	j.add(Event{Step: step, Source: Harbour, Text: logsafe.Plain(logsafe.Clean(fmt.Sprintf(format, args...)))})
+	j.add(Event{Step: step, Source: Harbour, Text: j.hidden.Hide(logsafe.Plain(logsafe.Clean(fmt.Sprintf(format, args...))))})
 }
 
 func (j *journal) begin(step string) {
@@ -98,7 +99,21 @@ func (j *journal) end(result StepResult) {
 	j.add(Event{Step: result.Name, Source: End, Text: string(result.Status), Result: &result})
 }
 
-// line writes a line of a program. After the limit, the rest is dropped.
+func (j *journal) hide(secrets *logsafe.Secrets) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.hidden = secrets
+}
+
+// without hides the known secrets in a text.
+func (j *journal) without(text string) string {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.hidden.Hide(text)
+}
+
+// line writes a line of a program, in which the known secrets are already
+// hidden. After the limit, the rest is dropped.
 func (j *journal) line(step string, from Source, text string) {
 	j.mu.Lock()
 	defer j.mu.Unlock()

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mughr4m/harbour/internal/logsafe"
 )
 
 func TestParse(t *testing.T) {
@@ -30,7 +32,7 @@ second</error><failure message="after it"/></testcase>
     <testcase name="five"><system-out><failure/></system-out></testcase>
   </testsuite>
   <testsuite name="other"><testcase name="six"/></testsuite>
-</testsuites>`))
+</testsuites>`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +72,7 @@ func TestRefusedReports(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			started := time.Now()
-			_, err := Parse(test.in)
+			_, err := Parse(test.in, nil)
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Errorf("%v", err)
 			}
@@ -93,7 +95,7 @@ func (endless) Read(data []byte) (int, error) {
 func FuzzParse(f *testing.F) {
 	f.Add(`<testsuites><testsuite><testcase name="a"><failure/></testcase></testsuite></testsuites>`)
 	f.Fuzz(func(t *testing.T, in string) {
-		tests, err := Parse(strings.NewReader(in))
+		tests, err := Parse(strings.NewReader(in), nil)
 		if err != nil {
 			return
 		}
@@ -103,4 +105,20 @@ func FuzzParse(f *testing.F) {
 			}
 		}
 	})
+}
+
+func TestParseHidesSecrets(t *testing.T) {
+	const value = "s3cret-value-of-a-key"
+	filler := strings.Repeat("x", maxDetails-len(value)/2)
+	in := `<testsuite file="` + value + `.go"><testcase classname="` + value + `" name="login ` + value + `"><failure message="got ` + value + `">` +
+		filler + value + `</failure></testcase><testcase name="b"><skipped message="` + value + `"/></testcase></testsuite>`
+	tests, err := Parse(strings.NewReader(in), logsafe.NewSecrets([]string{value}))
+	if err != nil || len(tests) != 2 {
+		t.Fatal(tests, err)
+	}
+	for _, test := range tests {
+		if text := fmt.Sprintf("%+v", test); strings.Contains(text, value[:8]) || !strings.Contains(text, "[hidden") {
+			t.Errorf("%.300s ... %s", text, text[max(0, len(text)-60):])
+		}
+	}
 }

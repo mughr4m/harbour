@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mughr4m/harbour/internal/logsafe"
 	"github.com/mughr4m/harbour/internal/recipe"
 	"github.com/mughr4m/harbour/internal/source"
 )
@@ -109,6 +110,8 @@ type common struct {
 	tree    *source.Tree // What is copied.
 	archive *os.File
 	source  *source.Copy
+	known   *source.Known
+	secrets *logsafe.Secrets // Made from the known ones.
 	err     error
 }
 
