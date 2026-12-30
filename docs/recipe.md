@@ -50,6 +50,7 @@ The editor downloads the schema from GitHub. Harbour itself does not use it and 
 | `run` | yes | The command, which may have several lines. It stops at the first error, and a pipe fails if any part of it fails |
 | `name` | no | A name, which must be different for each step |
 | `needs` | no | The steps that must pass before this one starts. See [Steps at the same time](#steps-at-the-same-time) |
+| `outputs` | no | Small values that later steps can use. See [Outputs](#outputs) |
 | `if` | no | When the step runs: after a change of its files (`changed`), or on some branches (`branch`). See [Steps with a condition](#steps-with-a-condition) |
 | `dir` | no | A folder inside the project in which the command starts |
 | `network` | no | The sites that this step may reach. It replaces the recipe's list, and `[]` closes the network |
@@ -137,6 +138,48 @@ Other steps react to a step that did not pass in this way:
 
 `harbour run --step Test` runs one step and all steps that must pass before it. Their conditions do not count. The result is marked as partial, in the terminal and with `partial` in the JSON output. It never counts as a full pass.
 
+## Outputs
+
+A step can hand small values to later steps, such as a version number. It lists them in `outputs`, and its command writes each one as a `NAME=value` line to the file `$HARBOUR_OUTPUT`:
+
+```yaml
+steps:
+  - name: Version
+    outputs:
+      VERSION: {about: The version from the package file}
+      PRERELEASE: {type: bool}
+    run: |
+      echo "VERSION=$(cat version.txt)" >> "$HARBOUR_OUTPUT"
+      echo "PRERELEASE=false" >> "$HARBOUR_OUTPUT"
+  - name: Pack
+    env:
+      VERSION: {from: Version, output: VERSION}
+    run: tar czf "app-$VERSION.tar.gz" src
+```
+
+- `from` is the name of a step above this one. Without `output`, the output has the name of the variable, so `VERSION: {from: Version}` is the same.
+- An output can have `about`, `type` and `options`, with the same meaning as for the [inputs](#inputs) of a part.
+- The step fails if it does not write one of its outputs, if a value does not fit, or if it writes a name that is not in the list. If it writes a name twice, the last value counts.
+- A value is one line of at most 4096 bytes. For more, use a file in the project's folder or [`keep`](#kept-files).
+- The value reaches the later step as a variable. Harbour never puts it into the text of the command, so characters such as `$(...)` in it are not executed. Write it in double quotes, as in `"$VERSION"`, and do not pass it to `eval`.
+- The step that takes a value must wait for the one that has it. Without `needs`, it does. `harbour check` finds a missing one.
+- The result shows the outputs. Known [secret values](runs.md#secret-values-in-the-log) in them are hidden there. The later step gets the original value.
+- With [`if`](#steps-with-a-condition), a step that takes an output is left out only together with the step that the value comes from. If it runs, that step runs as well.
+
+A [part](#parts) hands on the outputs of all its steps. The recipe takes them from the step that uses the part:
+
+```yaml
+steps:
+  - name: Web
+    use: node
+    dir: packages/web
+  - name: Publish
+    use: upload
+    with: {VERSION: {from: Web, output: VERSION}}
+```
+
+Each output needs its own name within a part. An input with a `type` or with `options` accepts only an output that always fits.
+
 ## Parts
 
 Steps that a recipe needs more than once can be in a file of their own, which is called a part. This helps in a repository with several packages. The file is in the project, for example `ci/node.yml`:
@@ -181,6 +224,7 @@ This recipe has four steps: `Web: Install`, `Web: Run`, `Server: Install` and `S
 
 - A step with `use` can also have `name`, `with`, `needs`, `dir`, `network` and `root`. The paths of the part start in `dir`.
 - `needs: [Web]` waits for all steps of the part. The names inside a part cannot be used outside it.
+- Later steps can take the [outputs](#outputs) of a part.
 - A part has only `version`, `name`, `inputs` and `steps`. It cannot choose the image or the limits, and it cannot use another part.
 - The variables of the recipe's `env` reach the steps of a part too. An input with the same name wins. A part cannot set a variable for which the recipe lists several values.
 

@@ -29,6 +29,8 @@ func main() {
 		err = add(args, os.Stdin)
 	case "collect":
 		err = collect(args, os.Stdout)
+	case "output":
+		err = output(args, os.Stdout)
 	case "discard":
 		err = discard(args)
 	case "relay":

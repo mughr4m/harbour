@@ -69,7 +69,9 @@ type Step struct {
 	Needs   []string          `json:"needs"`                 // The steps above it that must pass first.
 	Named   bool              `json:"named_needs,omitempty"` // The recipe itself lists what the step needs.
 	If      *Condition        `json:"if,omitempty"`
-	Part    string            `json:"part,omitempty"` // The file of the part that it comes from.
+	Outputs []Output          `json:"outputs,omitempty"`
+	Values  map[string]Value  `json:"values,omitempty"` // Variables with the output of an earlier step.
+	Part    string            `json:"part,omitempty"`   // The file of the part that it comes from.
 
 	// Keep and Reports are patterns, relative to the project's root folder.
 	Keep    []string `json:"keep,omitempty"`

@@ -88,8 +88,8 @@ func user(args []string) error {
 // step replaces itself with the shell that runs one step. The shell stops at
 // the first error, also inside a pipe where the shell supports it.
 func step(args []string) error {
-	if len(args) != 2 {
-		return errors.New("usage: step <folder> <script>")
+	if len(args) != 2 && len(args) != 3 {
+		return errors.New("usage: step <folder> <script> [file for outputs]")
 	}
 	if err := os.Chdir(args[0]); err != nil {
 		return fmt.Errorf("the folder of this step does not exist: %w", err)
@@ -109,6 +109,11 @@ func step(args []string) error {
 	// Tools such as pip place programs here when they do not run as root.
 	if home := os.Getenv("HOME"); home != "" {
 		_ = os.Setenv("PATH", home+"/.local/bin:"+os.Getenv("PATH"))
+	}
+	if len(args) == 3 {
+		if err := createOutput(args[2]); err != nil {
+			return err
+		}
 	}
 	if bash, err := exec.LookPath("bash"); err == nil {
 		return syscall.Exec(bash, []string{"bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script}, os.Environ())

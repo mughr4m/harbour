@@ -201,7 +201,7 @@
         "allOf": [{ "$ref": "#/definitions/step" }],
         "if": { "required": ["use"] },
         "then": {
-          "properties": { "run": false, "env": false, "time": false, "keep": false, "reports": false, "if": false }
+          "properties": { "run": false, "env": false, "time": false, "keep": false, "reports": false, "if": false, "outputs": false }
         },
         "else": { "required": ["run"], "properties": { "with": false } }
       },
@@ -230,10 +230,10 @@
           "examples": ["node"]
         },
         "with": {
-          "description": "The inputs of the part, each with a value.",
+          "description": "The inputs of the part, each with a value or the output of a step above it.",
           "type": "object",
           "propertyNames": { "$ref": "#/definitions/variable" },
-          "additionalProperties": { "$ref": "#/definitions/input" },
+          "additionalProperties": { "$ref": "#/definitions/stepInput" },
           "examples": [{ "SCRIPT": "test" }]
         },
         "needs": {
@@ -255,10 +255,10 @@
           "examples": [["registry.npmjs.org"], []]
         },
         "env": {
-          "description": "More variables for this step.",
+          "description": "More variables for this step. A value can be the output of a step above it, as in {from: Version, output: VERSION}.",
           "type": "object",
           "propertyNames": { "$ref": "#/definitions/variable" },
-          "additionalProperties": { "$ref": "#/definitions/value" },
+          "additionalProperties": { "$ref": "#/definitions/stepValue" },
           "examples": [{ "MODE": "test" }]
         },
         "keep": {
@@ -289,6 +289,15 @@
             }
           },
           "examples": [{ "changed": ["src", "tests"] }]
+        },
+        "outputs": {
+          "description": "Small values that later steps can use. The command writes each one as a NAME=value line to the file $HARBOUR_OUTPUT.",
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 50,
+          "propertyNames": { "$ref": "#/definitions/variable" },
+          "additionalProperties": { "$ref": "#/definitions/output" },
+          "examples": [{ "VERSION": { "type": "text" } }]
         },
         "time": {
           "description": "The most time this step may take, from 1s to 24h. Without it, only the limit of the run counts.",
@@ -384,6 +393,51 @@
     },
     "value": { "type": ["string", "number", "boolean", "null"] },
     "input": { "type": ["string", "number", "boolean", "null"], "maxLength": 4096 },
+    "stepValue": { "anyOf": [{ "$ref": "#/definitions/value" }, { "$ref": "#/definitions/from" }] },
+    "stepInput": { "anyOf": [{ "$ref": "#/definitions/input" }, { "$ref": "#/definitions/from" }] },
+    "from": {
+      "type": "object",
+      "required": ["from"],
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "description": "The name of a step above this one that has the output.",
+          "allOf": [{ "$ref": "#/definitions/line" }],
+          "examples": ["Version"]
+        },
+        "output": {
+          "description": "The name of the output. Without it, the output has the name of the variable.",
+          "type": "string",
+          "allOf": [{ "$ref": "#/definitions/variable" }],
+          "examples": ["VERSION"]
+        }
+      }
+    },
+    "output": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "about": {
+          "description": "A description for people.",
+          "allOf": [{ "$ref": "#/definitions/line" }],
+          "examples": ["The version from package.json"]
+        },
+        "type": {
+          "description": "The type of the value. The step fails if its value does not fit.",
+          "enum": ["text", "number", "bool"],
+          "default": "text",
+          "examples": ["number"]
+        },
+        "options": {
+          "description": "The only possible values.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "items": { "$ref": "#/definitions/input" },
+          "examples": [["stable", "beta"]]
+        }
+      }
+    },
     "variable": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
     "versions": {
       "anyOf": [

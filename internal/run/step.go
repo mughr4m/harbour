@@ -28,12 +28,12 @@ import (
 const killedCode = 128 + 9
 
 // steps starts each step as soon as the steps that it needs have passed. A step
-// that the run leaves out holds nobody up. After
-// a failure no other step starts, and those that go on may finish, so that one
-// run finds more than one mistake.
+// that the run leaves out holds nobody up. After a failure no other step starts,
+// and those that go on may finish, so that one run finds more than one mistake.
 func (r *runner) steps(ctx context.Context, machine engine.Machine) error {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
+	r.values = make([]map[string]string, len(r.recipe.Steps))
 	order := r.recipe.Order()
 	together := recipe.Together(order)
 	passed := func(at int) bool { return r.result.Steps[at].Status == Passed || r.leftOut(at) }
@@ -168,6 +168,10 @@ func (r *runner) step(run context.Context, machine engine.Machine, at place, res
 			r.log.say(step.Name, "Blocked %s: %s.", blocked.Site, blocked.Reason)
 		}
 	})
+	env, err := r.environment(step, at)
+	if err != nil {
+		return err
+	}
 	if len(step.Reports) > 0 {
 		if err := r.inside(ctx, machine, nil, append([]string{"discard", work}, step.Reports...)...); err != nil {
 			return err
@@ -184,10 +188,14 @@ func (r *runner) step(run context.Context, machine engine.Machine, at place, res
 	if step.Root {
 		user = 0
 	}
+	command := []string{engine.HelperPath, "step", path.Join(work, step.Dir), step.Run}
+	if len(step.Outputs) > 0 {
+		command = append(command, at.outputFile())
+	}
 	code, err := machine.Exec(ctx, engine.Command{
-		Args:   []string{engine.HelperPath, "step", path.Join(work, step.Dir), step.Run},
+		Args:   command,
 		User:   user,
-		Env:    r.environment(step, at),
+		Env:    env,
 		Stdout: out,
 		Stderr: problems,
 	})
@@ -223,6 +231,14 @@ func (r *runner) step(run context.Context, machine engine.Machine, at place, res
 		}
 		r.log.say(step.Name, "The memory was full during this step, and a program was ended. The limit of the run is %d MB.", r.recipe.Limits.Memory>>20)
 	}
+	if err := r.deliver(ctx, machine, step, at, code, result); err != nil || len(step.Outputs) == 0 {
+		return err
+	}
+	return r.outputs(ctx, machine, step, at, result)
+}
+
+// deliver saves the files of a step and judges it.
+func (r *runner) deliver(ctx context.Context, machine engine.Machine, step recipe.Step, at place, code int, result *StepResult) error {
 	if len(step.Keep)+len(step.Reports) == 0 {
 		return judge(step, code, nil)
 	}
@@ -267,7 +283,7 @@ func (r *runner) tidy(ctx context.Context, machine engine.Machine, at place) err
 
 // environment lists the variables of a step. Nothing from this computer's own
 // environment is passed on.
-func (r *runner) environment(step recipe.Step, at place) map[string]string {
+func (r *runner) environment(step recipe.Step, at place) (map[string]string, error) {
 	const local = "localhost,127.0.0.1,::1"
 	address := "http://" + at.proxy()
 	env := map[string]string{
@@ -283,8 +299,13 @@ func (r *runner) environment(step recipe.Step, at place) map[string]string {
 	for name, value := range step.Env {
 		env[name] = value
 	}
+	taken, err := r.taken(step)
+	maps.Copy(env, taken)
 	env[stepMark] = fmt.Sprint(at.at + 1)
-	return env
+	if len(step.Outputs) > 0 {
+		env[outputVariable] = at.outputFile()
+	}
+	return env, err
 }
 
 // watchDoor ends a step whose network has stopped. The returned function ends the

@@ -5,6 +5,7 @@ package panel
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -686,6 +687,9 @@ func (m *model) aboutStep(o *run.Overview, l *log) (a help) {
 		}
 	}
 	if r.result != nil {
+		for _, name := range slices.Sorted(maps.Keys(r.result.Outputs)) {
+			a.fact("Output", clean(name+"="+r.result.Outputs[name]))
+		}
 		if r.result.Received > 0 || r.result.Sent > 0 {
 			a.fact("Received", phrase.Size(r.result.Received))
 			a.fact("Sent", phrase.Size(r.result.Sent))

@@ -30,6 +30,7 @@ import (
 var onlyReader = map[string]string{
 	"repeated-key":       "a parsed file has each key once",
 	"repeated-name":      "compares steps",
+	"wrong-from":         "compares steps",
 	"repeated-value":     "1 and 01 are the same number and different texts",
 	"wrong-need":         "compares steps",
 	"different-networks": "compares steps",
@@ -226,6 +227,12 @@ func places() map[string]place {
 		add("used."+key, "version: 1\n"+image+"parts: {node: a.yml}\nsteps: [{name: Install, use: node}, {"+with+"}]\n", false)
 	}
 	keyed("steps.if.", ifKeys, "version: 1\n"+image+"steps: [{run: ls, if: {%s}}]\n", false)
+	const from = "steps: [{name: node, run: ls, outputs: {A: }}, {name: Version, run: ls, outputs: {A: , node: , VERSION: }}, "
+	keyed("steps.outputs.A.", outputKeys, "version: 1\n"+image+"steps: [{run: ls, outputs: {A: {%s}}}]\n", false)
+	add("steps.outputs.A", "version: 1\n"+image+"steps: [{run: ls, outputs: {A: %s}}]\n", false)
+	add("steps.outputs.", "version: 1\n"+image+"steps: [{run: ls, outputs: {? %s : {}}}]\n", false)
+	add("steps.env.A.from", "version: 1\n"+image+from+"{run: ls, env: {A: {from: %s}}}]\n", false)
+	add("steps.env.A.output", "version: 1\n"+image+from+"{run: ls, env: {A: {from: Version, output: %s}}}]\n", false)
 	add("steps.env.A", "version: 1\n"+image+"steps: [{run: ls, env: {A: %s}}]\n", false)
 	add("with.A", "version: 1\n"+image+"parts: {node: a.yml}\nsteps: [{use: node, with: {A: %s}}]\n", false)
 
@@ -275,6 +282,7 @@ func values() []string {
 		oneCommit, `"` + oneCommit + `"`, oneCommit[:12], strings.Repeat("a", 40), strings.Repeat("A", 40), "main",
 		"debian:13", "ghcr.io/a/b:1", "localhost/x", "10.0.0.1/x", "192.168.1.1:5000/x", "--privileged", "[debian:12, debian:13]", "[debian:13, localhost/x]", "Debian", "a@sha256:" + strings.Repeat("0", 64),
 		"text", "number", "bool", "file", "{git: a}", "{default: a}", "{about: a, type: number, default: 1}", "{options: [a, b]}", "{type: number, default: b}", "{python: \"3.13\", node: \"22\"}", "{changed: [src]}", "{changed: [src], branch: [main]}", "{branch: []}", "{other: [a]}",
+		"{from: Install}", "{from: Install, output: node}", "{from: Install, output: a-b}", "{output: node}", "{from: Nothing}",
 	}
 	// The longest list of each kind, and one more.
 	all = append(all, many("{python: \"3.12\"}", maxProduct), many("{python: \"3.12\"}", maxProduct+1))
@@ -401,14 +409,16 @@ func TestSchemaFields(t *testing.T) {
 		properties map[string]any
 		keys       []string
 	}{
-		"":               {at("properties"), recipeKeys},
-		"limits.":        {at("properties", "limits", "properties"), limitKeys},
-		"tools.":         {at("properties", "tools", "properties"), slices.Collect(maps.Keys(toolImages))},
-		"parts.node.":    {origin, originKeys},
-		"steps.":         {at("definitions", "step", "properties"), append(slices.Clone(stepKeys), "use", "with")},
-		"steps.if.":      {at("definitions", "step", "properties", "if", "properties"), ifKeys},
-		"part ":          {at("definitions", "part", "properties"), partKeys},
-		"part inputs.A.": {at("definitions", "part", "properties", "inputs", "additionalProperties", "properties"), inputKeys},
+		"":                 {at("properties"), recipeKeys},
+		"limits.":          {at("properties", "limits", "properties"), limitKeys},
+		"tools.":           {at("properties", "tools", "properties"), slices.Collect(maps.Keys(toolImages))},
+		"parts.node.":      {origin, originKeys},
+		"steps.":           {at("definitions", "step", "properties"), append(slices.Clone(stepKeys), "use", "with")},
+		"steps.outputs.A.": {at("definitions", "output", "properties"), outputKeys},
+		"steps.env.A.":     {at("definitions", "from", "properties"), fromKeys},
+		"steps.if.":        {at("definitions", "step", "properties", "if", "properties"), ifKeys},
+		"part ":            {at("definitions", "part", "properties"), partKeys},
+		"part inputs.A.":   {at("definitions", "part", "properties", "inputs", "additionalProperties", "properties"), inputKeys},
 	} {
 		if got, want := slices.Sorted(maps.Keys(group.properties)), slices.Sorted(slices.Values(group.keys)); !slices.Equal(got, want) {
 			t.Errorf("%q: the schema has %v, the reader has %v", prefix, got, want)
