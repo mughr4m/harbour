@@ -346,6 +346,7 @@ func TestEndLetsRunsGoOn(t *testing.T) {
 		t.Error(got)
 	}
 	w.starts[0].end(0, "")
+	w.until("the end is noted", func() bool { return len(w.runs) == 0 }) // Before its folder is removed.
 }
 
 func TestProblems(t *testing.T) {
