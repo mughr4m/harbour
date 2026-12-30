@@ -32,11 +32,11 @@ The editor downloads the schema from GitHub. Harbour itself does not use it and 
 |---|---|---|
 | `version` | yes | The version of this format. Always `1` |
 | `name` | no | A name for the project |
-| `tools` | one of the two | One tool and its version: `go`, `node`, `php`, `python`, `ruby` or `rust`. Harbour uses the official image of that tool. Put the version in quotes, because YAML reads `3.10` as the number 3.1. A list tests [several versions](#several-versions) |
+| `tools` | one of the two | One or [several tools](#several-tools) with their versions: `go`, `node`, `php`, `python`, `ruby` and `rust`. Harbour uses the official image of each tool. Put the version in quotes, because YAML reads `3.10` as the number 3.1. A list tests [several versions](#several-versions) |
 | `image` | one of the two | A Linux image, such as `debian:13` or `ghcr.io/owner/name:tag`. A name without a site comes from Docker Hub. It can be a list too |
 | `limits` | no | What one run may use. See below |
 | `history` | no | `true` copies the Git history as well. See [Git history](#git-history) |
-| `env` | no | Variables for every step. A variable can have a list of values |
+| `env` | no | Variables for every step. They replace those of the image. A variable can have a list of values |
 | `exclude` | no | Combinations of listed values to leave out. See [Several versions](#several-versions) |
 | `network` | no | Sites for every step that does not have its own list |
 | `schedule` | no | A suggestion for when to run by itself. See [Suggested schedule](#suggested-schedule) |
@@ -184,6 +184,27 @@ A command gets an input as a variable. Harbour never puts the value into the tex
 A part cannot give itself more access than the recipe allows. Every site that one of its steps names must also be in the `network` of the step that uses it, or in that of the recipe. Otherwise the recipe is refused, and the message names the missing sites. Each step of the part still reaches only the sites that it names itself. In the same way, a part with a `root: true` step needs `root: true` in the step that uses it.
 
 These rules are the same for every part, wherever it comes from. Harbour reads the recipe and its parts on your Mac. It refuses a file that is a link out of the project.
+
+## Several tools
+
+A project that needs more than one tool lists all of them:
+
+```yaml
+version: 1
+tools:
+  python: "3.13"
+  node: "22"
+steps:
+  - name: Test
+    run: pytest && npm test
+```
+
+- The image of the first tool is the system of the machine. Programs such as Git or a C compiler come from there. Harbour takes only the tool itself, and the libraries that it needs, from the other images.
+- All tools share one version of Debian. Harbour chooses the images with Debian 13 (`trixie`), such as `python:3.13-trixie`. If one version names another one, such as `3.8-bookworm`, it counts for all tools. Two different names are a mistake, and so is a version with Alpine Linux.
+- Small images work as well, such as `3.13-slim`.
+- If two images contain the same file, the one of the first tool stays.
+- The first run prepares each additional tool once and saves it on your Mac. Every run then copies it into its machine, where it counts toward the `disk` limit. A saved tool is removed when no run has used it for 30 days.
+- Every tool can have a list of versions. Two versions of Python and two of Node.js make four [versions](#several-versions).
 
 ## Several versions
 

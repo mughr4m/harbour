@@ -23,6 +23,10 @@ func main() {
 		err = hold(args)
 	case "unpack":
 		err = unpack(args, os.Stdin)
+	case "pack":
+		err = pack(args, os.Stdout)
+	case "add":
+		err = add(args, os.Stdin)
 	case "collect":
 		err = collect(args, os.Stdout)
 	case "discard":

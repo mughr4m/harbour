@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -366,11 +367,11 @@ func checkCommand(args []string, stdout, stderr io.Writer) int {
 		_ = encoder.Encode(read)
 	default:
 		if len(read.Versions) == 0 {
-			fmt.Fprintf(stdout, "The recipe is valid. It has %s and uses %s.\n", phrase.Count(len(read.Steps), "step"), read.Image)
+			fmt.Fprintf(stdout, "The recipe is valid. It has %s and uses %s.\n", phrase.Count(len(read.Steps), "step"), strings.Join(append([]string{read.Image}, read.MoreImages...), " and "))
 		} else {
 			fmt.Fprintf(stdout, "The recipe is valid. It runs %s for each of %s:\n", phrase.Count(len(read.Steps), "step"), phrase.Count(len(read.Versions), "version"))
 			for _, version := range read.Versions {
-				fmt.Fprintf(stdout, "  %s, with %s\n", version.Name, version.Image)
+				fmt.Fprintf(stdout, "  %s, with %s\n", version.Name, strings.Join(append([]string{version.Image}, version.MoreImages...), " and "))
 			}
 		}
 		shared := 0

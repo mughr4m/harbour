@@ -35,6 +35,7 @@ var onlyReader = map[string]string{
 	"different-networks": "compares steps",
 	"same-report":        "compares steps",
 	"too-many-versions":  "multiplies lists",
+	"different-systems":  "compares the versions of the tools",
 	"wrong-fail-fast":    "looks for a list in other places",
 	"wrong-exclude":      "compares keys and values with the lists",
 	"unknown-part":       "compares names",

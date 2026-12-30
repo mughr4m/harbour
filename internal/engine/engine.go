@@ -21,14 +21,20 @@ type Engine interface {
 	Capacity(ctx context.Context) (Capacity, error)
 	// Room returns what is free now. It is called often, so it must be quick.
 	Room(ctx context.Context) (Room, error)
-	// Image makes an image available and returns its checksum. It calls
-	// download before it uses the internet.
-	Image(ctx context.Context, name string, download func()) (checksum string, err error)
+	// Image makes an image available. It calls download before it uses the
+	// internet.
+	Image(ctx context.Context, name string, download func()) (Image, error)
 	// Start starts a machine without a network card.
 	Start(ctx context.Context, spec Spec) (Machine, error)
 	// Clean removes the machines of runs that have ended, with everything that
 	// belongs to them. It leaves the machines of other programs alone.
 	Clean(ctx context.Context, alive func(run string) bool) (removed int, err error)
+}
+
+// Image is what the engine knows about an image.
+type Image struct {
+	Checksum string
+	Env      map[string]string // The variables of every program in it.
 }
 
 // Capacity is the size of the computer.

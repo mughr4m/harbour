@@ -6,6 +6,7 @@ package main
 import (
 	"archive/tar"
 	"bytes"
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -127,5 +128,13 @@ func TestKilledIn(t *testing.T) {
 		if got := killedIn(text); got != want {
 			t.Errorf("%q: %d", text, got)
 		}
+	}
+}
+
+func TestLastValues(t *testing.T) {
+	got := lastValues("PATH=/bin\x00A=1=2\x00B=\x00PATH=/mine:/bin\x00broken\x00=x\x00")
+	want := map[string]string{"PATH": "/mine:/bin", "A": "1=2", "B": ""}
+	if !maps.Equal(got, want) {
+		t.Errorf("%v", got)
 	}
 }

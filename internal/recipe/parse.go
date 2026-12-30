@@ -44,6 +44,10 @@ var (
 		"matrix", "outputs", "retry", "secrets", "services", "shell", "versions"}
 
 	// Each tool has an official image that contains it.
+	// Every image of a tool exists with this version of Debian. It counts when a
+	// recipe has several tools.
+	debian = "trixie"
+
 	toolImages = map[string]string{
 		"go":     "docker.io/library/golang",
 		"node":   "docker.io/library/node",
@@ -53,6 +57,9 @@ var (
 		"rust":   "docker.io/library/rust",
 	}
 
+	// The official images name their version of Debian at the end of the tag. Only
+	// those of Node.js have "slim" behind it.
+	debianPattern  = regexp.MustCompile(`\b(bullseye|bookworm|trixie)(-slim)?$`)
 	imagePattern   = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*(:[0-9]{1,5})?(/[a-z0-9]+([._-]+[a-z0-9]+)*)*(:[A-Za-z0-9_][A-Za-z0-9._-]{0,127})?(@sha256:[0-9a-f]{64})?$`)
 	versionPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$`)
 	envPattern     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -211,8 +218,8 @@ func (p *parser) recipe(node *yaml.Node) *Recipe {
 	if name := fields["name"]; name != nil {
 		recipe.Name = p.line(name, "the name")
 	}
-	var axes []*axis
-	recipe.Image, axes = p.image(node, fields["image"], fields["tools"])
+	images, axes := p.images(node, fields["image"], fields["tools"])
+	recipe.Image, recipe.MoreImages = split(images)
 	if limits := fields["limits"]; limits != nil {
 		p.limits(limits, &recipe.Limits)
 	}
@@ -251,9 +258,9 @@ func (p *parser) recipe(node *yaml.Node) *Recipe {
 			p.add(fields["parts"], "unused-part", fmt.Sprintf("no step uses the part %q", name), fmt.Sprintf("Add a step with \"use: %s\", or remove the part.", name))
 		}
 	}
-	recipe.Versions = p.versions(recipe.Image, axes, fields["exclude"])
+	recipe.Versions = p.versions(images, axes, fields["exclude"])
 	if len(recipe.Versions) > 0 {
-		recipe.Image = ""
+		recipe.Image, recipe.MoreImages = "", nil
 	}
 	if node := fields["fail_fast"]; node != nil {
 		recipe.FailFast = p.yes(node, "\"fail_fast\"")
@@ -264,8 +271,8 @@ func (p *parser) recipe(node *yaml.Node) *Recipe {
 	return recipe
 }
 
-// image finds the image, or a list of them.
-func (p *parser) image(recipe, image, tools *yaml.Node) (string, []*axis) {
+// images finds the image, or one for each tool, and the lists among them.
+func (p *parser) images(recipe, image, tools *yaml.Node) ([]string, []*axis) {
 	switch {
 	case image == nil && tools == nil:
 		p.add(recipe, "missing-image", "the recipe names no tools and no image", "Add for example \"tools:\" with \"python: \\\"3.13\\\"\", or \"image: docker.io/library/debian:13\".")
@@ -277,44 +284,84 @@ func (p *parser) image(recipe, image, tools *yaml.Node) (string, []*axis) {
 		for i, value := range a.values {
 			a.images = append(a.images, p.called(image.Content[i], value))
 		}
-		return "", []*axis{a}
+		return []string{""}, []*axis{a}
 	case image != nil:
 		if value := p.text(image, "the image"); value != "" {
-			return p.called(image, value), nil
+			return []string{p.called(image, value)}, nil
 		}
 	default:
-		names := make([]string, 0, len(toolImages))
-		for name := range toolImages {
-			names = append(names, name)
+		return p.tools(tools)
+	}
+	return nil, nil
+}
+
+// tools finds the image of each tool, in the order of the recipe.
+func (p *parser) tools(node *yaml.Node) (images []string, axes []*axis) {
+	names := slices.Sorted(maps.Keys(toolImages))
+	found := p.fields(node, "the tools", names)
+	if len(found) == 0 && node.Kind == yaml.MappingNode && len(node.Content) == 0 {
+		p.add(node, "missing-image", "\"tools\" is empty", "Name one of: "+strings.Join(names, ", ")+".")
+	}
+	system := ""
+	if len(found) > 1 {
+		system = p.system(node)
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		name, value := node.Content[i].Value, node.Content[i+1]
+		if found[name] != value {
+			continue // A mistake, which has been reported.
 		}
-		slices.Sort(names)
-		found := p.fields(tools, "the tools", names)
-		if len(found) > 1 {
-			p.add(tools, "several-tools", "this version of Harbour supports one tool in \"tools\"", "Use \"image\" with an image that contains all of them.")
-		}
-		if len(found) == 0 && tools.Kind == yaml.MappingNode && len(tools.Content) == 0 {
-			p.add(tools, "missing-image", "\"tools\" is empty", "Name one of: "+strings.Join(names, ", ")+".")
-		}
-		for name, node := range found {
-			if node.Kind == yaml.SequenceNode {
-				a := p.list(name, node)
-				a.images = []string{}
-				for i, version := range a.values {
-					a.images = append(a.images, p.tool(node.Content[i], name, version))
-				}
-				return "", []*axis{a}
+		if value.Kind == yaml.SequenceNode {
+			a := p.list(name, value)
+			a.images, a.place = []string{}, len(images)
+			for i, version := range a.values {
+				a.images = append(a.images, p.tool(value.Content[i], name, version, system))
 			}
-			if version := p.text(node, "the version of "+name); version != "" {
-				return p.tool(node, name, version), nil
+			images, axes = append(images, ""), append(axes, a)
+		} else if version := p.text(value, "the version of "+name); version != "" {
+			images = append(images, p.tool(value, name, version, system))
+		}
+	}
+	return images, axes
+}
+
+// system chooses the Debian version for several tools. All of them share the
+// libraries of one system, so their images must have the same one.
+func (p *parser) system(tools *yaml.Node) string {
+	system := ""
+	for i := 1; i < len(tools.Content); i += 2 {
+		values := []*yaml.Node{tools.Content[i]}
+		if values[0].Kind == yaml.SequenceNode {
+			values = values[0].Content
+		}
+		for _, value := range values {
+			named, _, _ := strings.Cut(debianPattern.FindString(value.Value), "-")
+			switch {
+			case strings.Contains(value.Value, "alpine"):
+				p.add(value, "different-systems", "several tools work together only in images with Debian, and this one has Alpine Linux", "Remove \"alpine\" from the version.")
+			case named == "" || named == system:
+			case system == "":
+				system = named
+			default:
+				p.add(value, "different-systems", fmt.Sprintf("the tools name two versions of Debian, %s and %s", system, named), "Use the same one for all tools, or leave it out.")
 			}
 		}
 	}
-	return "", nil
+	return cmp.Or(system, debian)
 }
 
-func (p *parser) tool(node *yaml.Node, name, version string) string {
+func (p *parser) tool(node *yaml.Node, name, version, system string) string {
 	if !versionPattern.MatchString(version) {
 		p.add(node, "wrong-version", fmt.Sprintf("%q is not a version", version), "Example: \"3.13\"")
+	}
+	switch {
+	case system == "" || debianPattern.MatchString(version):
+	case version == "latest":
+		version = system
+	case name == "node" && (version == "slim" || strings.HasSuffix(version, "-slim")):
+		version = strings.TrimSuffix(version, "slim") + system + "-slim"
+	default:
+		version += "-" + system
 	}
 	return toolImages[name] + ":" + version
 }

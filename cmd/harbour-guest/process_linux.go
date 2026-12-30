@@ -95,6 +95,17 @@ func step(args []string) error {
 		return fmt.Errorf("the folder of this step does not exist: %w", err)
 	}
 	script := args[1]
+	// The engine puts the variables of the step behind those of the image, and
+	// programs use the first one of a name.
+	given, err := os.ReadFile("/proc/self/environ")
+	if err != nil {
+		return err
+	}
+	for name, value := range lastValues(string(given)) {
+		if err := os.Setenv(name, value); err != nil {
+			return err
+		}
+	}
 	// Tools such as pip place programs here when they do not run as root.
 	if home := os.Getenv("HOME"); home != "" {
 		_ = os.Setenv("PATH", home+"/.local/bin:"+os.Getenv("PATH"))

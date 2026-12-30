@@ -521,7 +521,11 @@ func (m *model) aboutRun(o *run.Overview) (a help) {
 	if o.Memory > 0 {
 		a.fact("Machine", phrase.Count(o.CPUs, "CPU")+", "+phrase.Size(o.Memory))
 	}
-	a.fact("Image", strings.TrimPrefix(strings.TrimPrefix(clean(o.Image), "docker.io/"), "library/"))
+	images := shortImage(o.Image)
+	for _, other := range o.MoreImages {
+		images += " + " + shortImage(other.Image)
+	}
+	a.fact("Image", images)
 	if o.Result != nil && o.Result.Source != nil && o.Result.Source.Commit != "" {
 		a.fact("Commit", commitText(o.Result.Source))
 	}
@@ -1125,4 +1129,8 @@ func commitText(from *source.Copy) string {
 		text += ", staged"
 	}
 	return text
+}
+
+func shortImage(name string) string {
+	return strings.TrimPrefix(strings.TrimPrefix(clean(name), "docker.io/"), "library/")
 }

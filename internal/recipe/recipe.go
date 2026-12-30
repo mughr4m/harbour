@@ -28,6 +28,11 @@ type Recipe struct {
 	Version int    `json:"version"`
 	Name    string `json:"name,omitempty"`
 	Image   string `json:"image,omitempty"`
+
+	// MoreImages are the images of the other tools. Only their tools are used, and
+	// Image gives the rest of the system.
+	MoreImages []string `json:"more_images,omitempty"`
+
 	Limits  Limits `json:"limits"`
 	History bool   `json:"history,omitempty"` // Copy the Git history as well.
 	Steps   []Step `json:"steps"`

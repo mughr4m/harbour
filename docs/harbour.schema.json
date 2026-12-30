@@ -20,10 +20,9 @@
       "examples": ["Shop"]
     },
     "tools": {
-      "description": "One tool and its version. Harbour uses the official image of that tool. A recipe has either tools or image.",
+      "description": "The tools and their versions. Harbour uses the official image of each tool. The first one also gives the rest of the system. A recipe has either tools or image.",
       "type": "object",
       "minProperties": 1,
-      "maxProperties": 1,
       "additionalProperties": false,
       "properties": {
         "go": {

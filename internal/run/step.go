@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"path"
 	"slices"
@@ -189,7 +190,7 @@ func (r *runner) step(run context.Context, machine engine.Machine, at place, res
 	code, err := machine.Exec(ctx, engine.Command{
 		Args:   []string{engine.HelperPath, "step", path.Join(work, step.Dir), step.Run},
 		User:   user,
-		Env:    environment(step, at),
+		Env:    r.environment(step, at),
 		Stdout: out,
 		Stderr: problems,
 	})
@@ -269,7 +270,7 @@ func (r *runner) tidy(ctx context.Context, machine engine.Machine, at place) err
 
 // environment lists the variables of a step. Nothing from this computer's own
 // environment is passed on.
-func environment(step recipe.Step, at place) map[string]string {
+func (r *runner) environment(step recipe.Step, at place) map[string]string {
 	const local = "localhost,127.0.0.1,::1"
 	address := "http://" + at.proxy()
 	env := map[string]string{
@@ -281,6 +282,7 @@ func environment(step recipe.Step, at place) map[string]string {
 		// Node ignores the proxy without this, and prints a warning with it.
 		env["NODE_USE_ENV_PROXY"] = "1"
 	}
+	maps.Copy(env, r.env)
 	for name, value := range step.Env {
 		env[name] = value
 	}
