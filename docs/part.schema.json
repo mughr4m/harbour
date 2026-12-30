@@ -1,0 +1,8 @@
+{
+  "$comment": "SPDX-FileCopyrightText: 2026 Ahmed Mughram. SPDX-License-Identifier: GPL-3.0-only",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/mughr4m/harbour/main/docs/part.schema.json",
+  "title": "Harbour part",
+  "description": "A file with steps that a Harbour recipe can use, version 1.",
+  "allOf": [{ "$ref": "harbour.schema.json#/definitions/part" }]
+}

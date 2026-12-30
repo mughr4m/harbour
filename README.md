@@ -173,7 +173,7 @@ Ideas without a planned stage are in [Later](https://github.com/mughr4m/harbour/
 
 ## A recipe
 
-Each project carries a `harbour.yml` file in its root folder. [The recipe format](docs/recipe.md) lists every key. It may still change before the first release.
+Each project carries a `harbour.yml` file in its root folder. [The recipe format](docs/recipe.md) lists every key. It may still change before the first release. Editors can complete and check the file with a [JSON Schema](docs/recipe.md#editor-support).
 
 ```yaml
 version: 1

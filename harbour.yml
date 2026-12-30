@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=docs/harbour.schema.json
 # Harbour tests itself with this recipe. Run "harbour run" in this folder.
 version: 1
 name: Harbour
