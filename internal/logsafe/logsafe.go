@@ -18,11 +18,14 @@ const MaxLine = 16 << 10
 type Splitter struct {
 	line     []byte
 	returned bool // The last byte was a carriage return.
+	secrets  *Secrets
 	emit     func(string)
 }
 
-// NewSplitter calls emit with every cleaned line.
-func NewSplitter(emit func(string)) *Splitter { return &Splitter{emit: emit} }
+// NewSplitter calls emit with every cleaned line, without the known secrets.
+func NewSplitter(secrets *Secrets, emit func(string)) *Splitter {
+	return &Splitter{secrets: secrets, emit: emit}
+}
 
 func (s *Splitter) Write(data []byte) (int, error) {
 	for _, b := range data {
@@ -37,7 +40,11 @@ func (s *Splitter) Write(data []byte) (int, error) {
 		default:
 			s.line = append(s.line, b)
 			if len(s.line) >= MaxLine {
-				s.flush(wholeRunes(s.line))
+				at := wholeRunes(s.line)
+				if before := s.secrets.cut(s.line, at); before > 0 {
+					at = before
+				}
+				s.flush(at)
 			}
 		}
 	}
@@ -53,7 +60,7 @@ func (s *Splitter) Close() error {
 }
 
 func (s *Splitter) flush(n int) {
-	s.emit(Clean(string(s.line[:n])))
+	s.emit(s.secrets.Hide(Clean(string(s.line[:n]))))
 	s.line = append(s.line[:0], s.line[n:]...)
 }
 

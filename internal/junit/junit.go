@@ -26,6 +26,7 @@ const (
 	maxName    = 500
 	maxMessage = 1 << 10
 	maxDetails = 8 << 10
+	maxCapture = maxDetails + logsafe.MaxSecret // So that no secret is cut before it is hidden.
 )
 
 // Outcome is the result of a test.
@@ -51,11 +52,11 @@ type Test struct {
 	Milliseconds int64   `json:"milliseconds"`
 }
 
-// Parse reads a report.
-func Parse(in io.Reader) ([]Test, error) {
+// Parse reads a report and hides the known secrets in it.
+func Parse(in io.Reader, secrets *logsafe.Secrets) ([]Test, error) {
 	limited := &io.LimitedReader{R: in, N: MaxSize + 1}
 	decoder := xml.NewDecoder(limited)
-	p := &parser{}
+	p := &parser{secrets: secrets}
 	for {
 		token, err := decoder.Token()
 		if errors.Is(err, io.EOF) && p.root {
@@ -77,6 +78,7 @@ func Parse(in io.Reader) ([]Test, error) {
 }
 
 type parser struct {
+	secrets *logsafe.Secrets
 	root    bool
 	depth   int
 	files   []string // The file of each open suite.
@@ -97,8 +99,8 @@ func (p *parser) token(token xml.Token) error {
 	case xml.EndElement:
 		p.end(t)
 	case xml.CharData:
-		if p.capture != nil && p.capture.Len() < maxDetails {
-			p.capture.Write(t[:min(len(t), maxDetails-p.capture.Len())])
+		if p.capture != nil && p.capture.Len() < maxCapture {
+			p.capture.Write(t[:min(len(t), maxCapture-p.capture.Len())])
 		}
 	}
 	return nil
@@ -108,7 +110,7 @@ func (p *parser) start(t xml.StartElement) error {
 	name := t.Name.Local
 	if !p.root {
 		if name != "testsuites" && name != "testsuite" {
-			return fmt.Errorf("the report starts with %q, which is not JUnit XML", text(name, maxName))
+			return fmt.Errorf("the report starts with %q, which is not JUnit XML", p.text(name, maxName))
 		}
 		p.root = true
 	}
@@ -128,8 +130,8 @@ func (p *parser) start(t xml.StartElement) error {
 			return fmt.Errorf("the report has more than %d tests", MaxTests)
 		}
 		p.test, p.inside = &Test{
-			Group:        text(attribute(t, "classname"), maxName),
-			Name:         text(attribute(t, "name"), maxName),
+			Group:        p.text(attribute(t, "classname"), maxName),
+			Name:         p.text(attribute(t, "name"), maxName),
 			File:         attribute(t, "file"),
 			Outcome:      Passed,
 			Milliseconds: milliseconds(attribute(t, "time")),
@@ -137,19 +139,19 @@ func (p *parser) start(t xml.StartElement) error {
 		if p.test.File == "" && len(p.files) > 0 {
 			p.test.File = p.files[len(p.files)-1]
 		}
-		p.test.File = text(p.test.File, maxName)
+		p.test.File = p.text(p.test.File, maxName)
 		if line, err := strconv.Atoi(attribute(t, "line")); err == nil && line > 0 {
 			p.test.Line = line
 		}
 	case p.test != nil && p.depth == p.inside+1 && (name == "failure" || name == "error"):
 		if p.test.Outcome != Failed { // The first failure is the one to show.
-			p.test.Message = text(attribute(t, "message"), maxMessage)
+			p.test.Message = p.text(attribute(t, "message"), maxMessage)
 			p.capture = &strings.Builder{}
 		}
 		p.test.Outcome = Failed
 	case p.test != nil && p.depth == p.inside+1 && name == "skipped" && p.test.Outcome == Passed:
 		p.test.Outcome = Skipped
-		p.test.Message = text(attribute(t, "message"), maxMessage)
+		p.test.Message = p.text(attribute(t, "message"), maxMessage)
 	}
 	return nil
 }
@@ -160,7 +162,7 @@ func (p *parser) end(t xml.EndElement) {
 		p.tests = append(p.tests, *p.test)
 		p.test = nil
 	case p.test != nil && p.depth == p.inside+1 && p.capture != nil:
-		p.test.Details = lines(p.capture.String())
+		p.test.Details = p.lines(p.capture.String())
 		if p.test.Message == "" {
 			p.test.Message, _, _ = strings.Cut(p.test.Details, "\n")
 		}
@@ -181,18 +183,19 @@ func attribute(t xml.StartElement, name string) string {
 }
 
 // text makes one safe line of limited length.
-func text(value string, most int) string {
-	value = strings.Join(strings.Fields(logsafe.Plain(logsafe.Clean(strings.ReplaceAll(cut(value, 4*most), "\n", " ")))), " ")
+func (p *parser) text(value string, most int) string {
+	value = logsafe.Plain(logsafe.Clean(strings.ReplaceAll(cut(value, 4*most+logsafe.MaxSecret), "\n", " ")))
+	value = strings.Join(strings.Fields(p.secrets.Hide(value)), " ")
 	return cut(value, most)
 }
 
 // lines makes safe lines and removes empty ones at the start and end.
-func lines(value string) string {
+func (p *parser) lines(value string) string {
 	var out []string
-	for line := range strings.SplitSeq(cut(value, maxDetails), "\n") {
-		out = append(out, strings.TrimRight(logsafe.Plain(logsafe.Clean(line)), " "))
+	for line := range strings.SplitSeq(value, "\n") {
+		out = append(out, strings.TrimRight(p.secrets.Hide(logsafe.Plain(logsafe.Clean(line))), " "))
 	}
-	return strings.Trim(strings.Join(out, "\n"), "\n")
+	return cut(strings.Trim(strings.Join(out, "\n"), "\n"), maxDetails)
 }
 
 func cut(value string, most int) string {

@@ -23,6 +23,7 @@ import (
 	"github.com/mughr4m/harbour/internal/gate"
 	"github.com/mughr4m/harbour/internal/guest"
 	"github.com/mughr4m/harbour/internal/junit"
+	"github.com/mughr4m/harbour/internal/logsafe"
 	"github.com/mughr4m/harbour/internal/parts"
 	"github.com/mughr4m/harbour/internal/phrase"
 	"github.com/mughr4m/harbour/internal/recipe"
@@ -210,6 +211,7 @@ func (r *runner) conclude(ctx context.Context, err error) {
 	default:
 		r.result.Status, r.result.Reason = Broken, err.Error()
 	}
+	r.result.Reason = r.log.without(r.result.Reason)
 }
 
 // start prepares everything up to the point where the run is on the list.
@@ -445,15 +447,27 @@ func (r *runner) copy(ctx context.Context) (io.Reader, error) {
 	c.copying.Lock()
 	defer c.copying.Unlock()
 	if c.archive == nil && c.err == nil {
-		archive, copied, err := r.archive(ctx)
+		known, err := c.tree.Secrets(ctx)
+		if err != nil {
+			err = fmt.Errorf("the files that look like secrets could not be read: %w", err)
+		}
+		var archive *os.File
+		var copied *source.Copy
+		if err == nil {
+			archive, copied, err = r.archive(ctx)
+		}
 		if err != nil && ctx.Err() != nil {
 			return nil, err // Only this version was stopped, so another one takes the copy.
 		}
 		c.archive, c.source, c.err = archive, copied, err
+		if err == nil {
+			c.known, c.secrets = known, logsafe.NewSecrets(known.Values)
+		}
 	}
 	if c.err != nil {
 		return nil, c.err
 	}
+	r.log.hide(c.secrets)
 	r.result.Source = c.source
 	copied := r.result.Source
 	what := "with uncommitted changes"
@@ -475,6 +489,15 @@ func (r *runner) copy(ctx context.Context) (io.Reader, error) {
 	}
 	if len(copied.Secrets) > 0 {
 		r.log.say("", "Left out files that look like secrets: %s", some(copied.Secrets))
+	}
+	if known := c.known; known.Files > 0 {
+		r.log.say("", "The values in %d %s are hidden in the log and the test results.", known.Files, phrase.Plural(known.Files, "file that looks like a secret", "files that look like secrets"))
+	}
+	if len(c.known.Unread) > 0 {
+		r.log.say("", "These files could not be read, so their values are not hidden: %s", some(c.known.Unread))
+	}
+	if c.known.More {
+		r.log.say("", "The project has too many secret values, so some of them are not hidden.")
 	}
 	if len(copied.Folders) > 0 {
 		r.log.say("", "Left out repositories inside the project: %s", some(copied.Folders))

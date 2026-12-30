@@ -233,7 +233,7 @@ func (r *runner) store(d *delivery, header *tar.Header, in io.Reader, keep, repo
 		if _, err := file.Seek(0, io.SeekStart); err != nil {
 			return err
 		}
-		tests, err := junit.Parse(file)
+		tests, err := junit.Parse(file, r.common.secrets)
 		if err != nil {
 			return stop(Failed, "the test report %s could not be read: %v", header.Name, err)
 		}

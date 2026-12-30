@@ -43,7 +43,7 @@ func TestClean(t *testing.T) {
 func TestSplitter(t *testing.T) {
 	split := func(parts ...string) []string {
 		var lines []string
-		s := NewSplitter(func(line string) { lines = append(lines, line) })
+		s := NewSplitter(nil, func(line string) { lines = append(lines, line) })
 		for _, part := range parts {
 			_, _ = s.Write([]byte(part))
 		}

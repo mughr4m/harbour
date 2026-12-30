@@ -157,8 +157,9 @@ func (r *runner) step(run context.Context, machine engine.Machine, at place, res
 		ctx, cancel = context.WithTimeoutCause(ctx, step.Time, stop(Exceeded, "%q took longer than its limit of %s", step.Name, step.Time))
 		defer cancel()
 	}
-	out := logsafe.NewSplitter(func(line string) { r.log.line(step.Name, Stdout, line) })
-	problems := logsafe.NewSplitter(func(line string) { r.log.line(step.Name, Stderr, line) })
+	secrets := r.common.secrets
+	out := logsafe.NewSplitter(secrets, func(line string) { r.log.line(step.Name, Stdout, line) })
+	problems := logsafe.NewSplitter(secrets, func(line string) { r.log.line(step.Name, Stderr, line) })
 
 	door := gate.New(step.Network, func(blocked gate.Blocked) {
 		if _, err := recipe.ParseSite(blocked.Site); err != nil {

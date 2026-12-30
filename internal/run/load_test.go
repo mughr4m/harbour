@@ -5,6 +5,7 @@ package run
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -191,6 +192,54 @@ func TestRunOfAChosenState(t *testing.T) {
 		}
 		if seen := look(result.Folder); seen == nil || seen.Input != test.input {
 			t.Errorf("%+v was not saved: %+v", test.input, seen)
+		}
+	}
+}
+
+// A value from a file that stays behind can still be in the code of a project.
+func TestKnownSecretsAreHidden(t *testing.T) {
+	const value, other = "Zx9-known-secret-value", "Zx9-another-secret"
+	report := `<testsuite><testcase name="login"><failure message="got ` + value + `">` + value + `</failure></testcase></testsuite>`
+	for name, versions := range map[string]string{"one": "", "versions": "env: {V: [a, b]}\n"} {
+		folder := project(t, versions+"steps: [{name: Show, run: 'echo "+value+"'}, {run: use "+other+", reports: [r.xml]}]\n")
+		if err := os.WriteFile(filepath.Join(folder, ".env"), []byte("API_KEY="+value+"\nOTHER_KEY="+other+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		plain, err := Load(folder, t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var live strings.Builder
+		data := t.TempDir()
+		result := Run(t.Context(), Options{Folder: folder, Data: data, Engine: &fake{sent: pack(t, "r.xml", report)}, Emit: func(e Event) {
+			line, _ := json.Marshal(e)
+			live.Write(append(line, '\n'))
+		}})
+		for _, want := range []string{"harbour: echo [hidden]", "use [hidden]", "The values in 1 file that looks like a secret are hidden"} {
+			if !strings.Contains(live.String(), want) {
+				t.Errorf("%s: the live view has no %q:\n%s", name, want, &live)
+			}
+		}
+		if result.Status != Failed || versions == "" && result.Recipe != plain.Checksum() {
+			t.Errorf("%s: %s %s, recipe %s", name, result.Status, result.Reason, result.Recipe)
+		}
+		whole, _ := json.Marshal(result)
+		saved := map[string]string{"live view": live.String(), "result": string(whole)}
+		err = filepath.WalkDir(data, func(name string, entry os.DirEntry, err error) error {
+			if err != nil || !entry.Type().IsRegular() {
+				return err
+			}
+			content, err := os.ReadFile(name)
+			saved[filepath.Base(name)] = string(content)
+			return err
+		})
+		if err != nil || saved[logFile] == "" || saved["tests.json"] == "" || saved[planFile] == "" {
+			t.Fatalf("%s: %v", name, err)
+		}
+		for where, text := range saved {
+			if strings.Contains(text, value) || strings.Contains(text, other) {
+				t.Errorf("%s: the %s has the value", name, where)
+			}
 		}
 	}
 }

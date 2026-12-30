@@ -46,6 +46,17 @@ A run tests one fixed copy of the project. Later changes do not reach it.
 
 The result names the commit, the branch or tag, and a checksum of all copied files. The same files have the same checksum, whether they come from the folder or from a commit.
 
+## Secret values in the log
+
+A test can print a key, for example because it is also in the code. Harbour reads the files that look like secrets on your computer and replaces their values with `[hidden]`. This covers the live output, the saved log, the test results and the JSON output.
+
+- It takes values with at least 8 characters whose name says that they are secret, such as `API_KEY` or `DB_PASSWORD`. It also takes passwords in addresses, private keys, and long values that look random.
+- Files that Git ignores count as well, except for those in ignored folders. A file with more than 64 KB, or a link that leaves the project, is not read, and the log names it.
+- The values stay in memory. Harbour does not save them or pass them to the virtual machine.
+- Kept files are not changed.
+
+This protects against accidents. A program can encode or split a value, and Harbour does not recognize it then. The main protection is that these files are never copied into the machine.
+
 ## Waiting for a run
 
 `harbour wait` waits for the latest run, prints its result and ends with the exit code of the run. With a number, it waits for that run. Ctrl+C ends only the waiting, and the run goes on.
