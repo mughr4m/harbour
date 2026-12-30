@@ -50,6 +50,19 @@ harbour cancel --reason "wrong branch"
 
 The exit code of `harbour cancel` is 0 when the runs have ended, and 2 when no such run is active.
 
+## JSON output
+
+Commands with the option `--json` print one JSON object per line. [output.schema.json](output.schema.json) is a JSON Schema for all of them, with a description of every field. The number in `version` changes only when a field is removed or gets another meaning. New fields can appear at any time, so a program should ignore those it does not know.
+
+`harbour run --json` prints each line of the log as it appears, and the result as the last line:
+
+```json
+{"version": 1, "type": "log", "log": {"number": 7, "time": "2026-12-30T10:15:02Z", "step": "Test", "source": "stdout", "text": "2 passed, 1 failed"}}
+{"version": 1, "type": "result", "result": {"id": "20261230-101500-a1b2c3", "status": "failed", "started": "2026-12-30T10:15:00Z", "milliseconds": 2300}}
+```
+
+The `tests` of a result contain the number of passed, failed and skipped tests, and the first 50 failed tests with their message, file and duration.
+
 ## Files of a run
 
 Each run has a folder in `~/Library/Application Support/Harbour/runs`. The process of the run holds a lock on `run.json` while it is alive, and the system releases the lock even after a crash. This is how Harbour knows that a run without a result was cut off. The format of these files can still change before the first release, so scripts should use the `--json` options.

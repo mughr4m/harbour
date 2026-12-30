@@ -382,12 +382,13 @@ func entryText(entry trigger.Entry) string {
 	return plainText(text)
 }
 
+type upcoming struct {
+	ID      int         `json:"id"`
+	Times   []time.Time `json:"next"`
+	Crowded bool        `json:"above_limit"`
+}
+
 func testTriggers(chosen []*trigger.Trigger, asJSON bool, stdout, stderr io.Writer) int {
-	type upcoming struct {
-		ID      int         `json:"id"`
-		Times   []time.Time `json:"next"`
-		Crowded bool        `json:"above_limit"`
-	}
 	all := make([]upcoming, len(chosen))
 	for i, t := range chosen {
 		one := upcoming{ID: t.ID, Crowded: t.Crowded(time.Now())}

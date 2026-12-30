@@ -1,0 +1,494 @@
+{
+  "$comment": "SPDX-FileCopyrightText: 2026 Ahmed Mughram. SPDX-License-Identifier: GPL-3.0-only",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/mughr4m/harbour/main/docs/output.schema.json",
+  "title": "Harbour output",
+  "description": "What the commands of Harbour print with --json, version 1. Every line is one JSON object. New fields can appear at any time, so a program must ignore those it does not know.",
+  "anyOf": [
+    { "$ref": "#/definitions/log_line" },
+    { "$ref": "#/definitions/result_line" },
+    { "$ref": "#/definitions/files" },
+    { "$ref": "#/definitions/check" },
+    { "$ref": "#/definitions/parts" },
+    { "$ref": "#/definitions/status" },
+    { "$ref": "#/definitions/triggers" },
+    { "$ref": "#/definitions/trigger_times" },
+    { "$ref": "#/definitions/trigger_log" }
+  ],
+  "definitions": {
+    "state": {
+      "description": "The state of a finished run. docs/runs.md describes each one.",
+      "enum": ["passed", "failed", "invalid", "refused", "exceeded", "error", "canceled", "interrupted"]
+    },
+    "log_line": {
+      "description": "One line of the log, from harbour run --json and harbour show --json --log.",
+      "type": "object",
+      "required": ["version", "type", "log"],
+      "properties": {
+        "version": { "description": "The version of this format. It changes only when a field is removed or gets another meaning.", "const": 1 },
+        "type": { "const": "log" },
+        "log": { "$ref": "#/definitions/event" }
+      }
+    },
+    "result_line": {
+      "description": "The result of a run. It is the last line of harbour run --json, and harbour show, wait and cancel print it as well.",
+      "type": "object",
+      "required": ["version", "type", "result"],
+      "properties": {
+        "version": { "description": "The version of this format. It changes only when a field is removed or gets another meaning.", "const": 1 },
+        "type": { "const": "result" },
+        "result": { "$ref": "#/definitions/result" }
+      }
+    },
+    "event": {
+      "description": "One line of a log.",
+      "type": "object",
+      "required": ["number", "time", "source", "text"],
+      "properties": {
+        "number": { "description": "The place in the log. The first line has the number 1.", "type": "integer", "minimum": 0 },
+        "time": { "description": "When Harbour received the line, by the clock of this computer.", "type": "string", "format": "date-time" },
+        "step": { "description": "The step that the line belongs to. It is missing for lines about the whole run.", "type": "string" },
+        "source": {
+          "description": "What wrote the line: the program of a step (stdout, stderr) or Harbour itself. A step starts with begin and ends with end.",
+          "enum": ["stdout", "stderr", "harbour", "begin", "end"]
+        },
+        "text": { "description": "The line, without control codes other than colors.", "type": "string" },
+        "result": { "description": "The result of the step. Only a line with the source end has it.", "allOf": [{"$ref": "#/definitions/step_result"}] },
+        "version_name": { "description": "The version that the line belongs to, in a run of several versions.", "type": "string" }
+      }
+    },
+    "result": {
+      "description": "A finished run, or one version of it.",
+      "type": "object",
+      "required": ["id", "status", "started", "milliseconds"],
+      "properties": {
+        "id": {
+          "description": "The number of the run. It is empty if Harbour could not start a run at all.",
+          "type": "string",
+          "pattern": "^([0-9]{8}-[0-9]{6}-[0-9a-f]{6}(-[0-9]{2})?)?$"
+        },
+        "set": { "description": "The number of the whole run, if this is the result of one version.", "type": "string" },
+        "version_name": { "description": "The version, such as python 3.13.", "type": "string" },
+        "set_size": { "description": "The number of versions that were started.", "type": "integer", "minimum": 0 },
+        "all_versions": { "description": "The versions in the recipe.", "type": "array", "items": {"type": "string"} },
+        "status": { "description": "The state of the run.", "allOf": [{"$ref": "#/definitions/state"}] },
+        "reason": { "description": "Why the run did not pass.", "type": "string" },
+        "canceled": { "description": "What stopped the run.", "allOf": [{"$ref": "#/definitions/cancellation"}] },
+        "problems": { "description": "The mistakes in the recipe.", "type": "array", "items": {"$ref": "#/definitions/problem"} },
+        "project": { "description": "The root folder of the project.", "type": "string" },
+        "recipe_checksum": { "description": "The checksum of the recipe with its parts.", "type": "string" },
+        "image": { "description": "The image of the virtual machine.", "type": "string" },
+        "image_checksum": { "description": "The checksum of that image.", "type": "string" },
+        "source": { "description": "The copy of the project that was tested.", "allOf": [{"$ref": "#/definitions/source"}] },
+        "started": { "description": "When the run started.", "type": "string", "format": "date-time" },
+        "trigger": { "description": "The number of the trigger that started the run. It is missing if a person started it.", "type": "integer", "minimum": 0 },
+        "waited_milliseconds": { "description": "How long the run waited for other runs.", "type": "integer", "minimum": 0 },
+        "milliseconds": { "description": "How long the run took, without the time that it waited.", "type": "integer", "minimum": 0 },
+        "steps": { "description": "The steps in the order of the recipe.", "type": "array", "items": {"$ref": "#/definitions/step_result"} },
+        "tests": { "description": "The test results of all steps together.", "allOf": [{"$ref": "#/definitions/tests"}] },
+        "files": { "description": "The files that the run kept.", "type": "array", "items": {"$ref": "#/definitions/file"} },
+        "folder": { "description": "The folder with the files of the run.", "type": "string" },
+        "versions": {
+          "description": "The result of each version. Only a run of several versions has it.",
+          "type": "array",
+          "items": { "$ref": "#/definitions/result" }
+        },
+        "versions_not_run": { "description": "The versions that were left out.", "type": "array", "items": {"type": "string"} }
+      }
+    },
+    "cancellation": {
+      "description": "A request to stop a run.",
+      "type": "object",
+      "required": ["by", "time"],
+      "properties": {
+        "by": { "description": "Where the request came from.", "enum": ["harbour cancel", "panel", "Ctrl+C", "closed terminal"] },
+        "reason": { "description": "The reason that a person gave.", "type": "string" },
+        "time": { "description": "When the request was made.", "type": "string", "format": "date-time" }
+      }
+    },
+    "problem": {
+      "description": "A mistake in a recipe or in a part.",
+      "type": "object",
+      "required": ["code", "line", "column", "message"],
+      "properties": {
+        "file": { "description": "The file of the part. It is missing for harbour.yml.", "type": "string" },
+        "code": { "description": "The kind of mistake, such as unknown-key.", "type": "string" },
+        "line": { "description": "The line in the file.", "type": "integer", "minimum": 0 },
+        "column": { "description": "The column in that line.", "type": "integer", "minimum": 0 },
+        "message": { "description": "What is wrong.", "type": "string" },
+        "fix": { "description": "How to correct it.", "type": "string" }
+      }
+    },
+    "source": {
+      "description": "The copy of the project.",
+      "type": "object",
+      "required": ["files", "bytes", "checksum"],
+      "properties": {
+        "files": { "description": "The number of files.", "type": "integer", "minimum": 0 },
+        "bytes": { "description": "The size of all files together.", "type": "integer", "minimum": 0 },
+        "checksum": { "description": "The checksum of the names, modes and contents.", "type": "string", "pattern": "^sha256:" },
+        "commit": { "description": "The commit that was checked out, if the project uses Git.", "type": "string" },
+        "branch": { "description": "The branch that was checked out.", "type": "string" },
+        "left_out_secrets": { "description": "Files that were left out, because their names look like secrets.", "type": "array", "items": {"type": "string"} },
+        "left_out_folders": { "description": "Repositories inside the project, which were left out.", "type": "array", "items": {"type": "string"} },
+        "history_commits": { "description": "The number of commits, if the Git history was copied.", "type": "integer", "minimum": 0 },
+        "history_secrets": { "description": "Files in the history that look like secrets.", "type": "array", "items": {"type": "string"} }
+      }
+    },
+    "step_result": {
+      "description": "The result of one step.",
+      "type": "object",
+      "required": ["name", "status", "exit_code", "began_milliseconds", "milliseconds", "bytes_sent", "bytes_received"],
+      "properties": {
+        "name": { "description": "The name of the step.", "type": "string" },
+        "status": {
+          "description": "The state of the step. A step after a failed one is skipped.",
+          "enum": ["passed", "failed", "exceeded", "error", "canceled", "interrupted", "skipped"]
+        },
+        "exit_code": { "description": "The exit code of the command.", "type": "integer" },
+        "began_milliseconds": { "description": "When the step started, counted from the start of the run without its waiting time.", "type": "integer", "minimum": 0 },
+        "milliseconds": { "description": "How long the step took.", "type": "integer", "minimum": 0 },
+        "bytes_sent": { "description": "The data that the step sent to the internet.", "type": "integer", "minimum": 0 },
+        "bytes_received": { "description": "The data that the step received from the internet.", "type": "integer", "minimum": 0 },
+        "blocked": {
+          "description": "The sites that the step tried to reach and that the recipe does not name.",
+          "type": "array",
+          "items": { "$ref": "#/definitions/blocked" }
+        },
+        "tests": { "description": "The test results of this step.", "allOf": [{"$ref": "#/definitions/tests"}] }
+      }
+    },
+    "blocked": {
+      "description": "A site that was blocked.",
+      "type": "object",
+      "required": ["site", "reason", "count"],
+      "properties": {
+        "site": { "description": "The host and port.", "type": "string" },
+        "reason": { "description": "Why it was blocked.", "type": "string" },
+        "count": { "description": "The number of attempts.", "type": "integer", "minimum": 0 }
+      }
+    },
+    "tests": {
+      "description": "The results from the test reports. The code under test writes these reports, so they are no proof that a test ran.",
+      "type": "object",
+      "required": ["passed", "failed", "skipped"],
+      "properties": {
+        "passed": { "description": "The number of tests that passed.", "type": "integer", "minimum": 0 },
+        "failed": { "description": "The number of tests that failed.", "type": "integer", "minimum": 0 },
+        "skipped": { "description": "The number of tests that were skipped.", "type": "integer", "minimum": 0 },
+        "failures": { "description": "The first 50 failed tests.", "type": "array", "items": {"$ref": "#/definitions/test"} }
+      }
+    },
+    "test": {
+      "description": "One test from a report.",
+      "type": "object",
+      "required": ["name", "outcome", "milliseconds"],
+      "properties": {
+        "step": { "description": "The step that wrote the report.", "type": "string" },
+        "group": { "description": "The class or suite of the test.", "type": "string" },
+        "name": { "description": "The name of the test.", "type": "string" },
+        "outcome": { "description": "The outcome. An error in a test counts as failed.", "enum": ["passed", "failed", "skipped"] },
+        "file": { "description": "The file of the test.", "type": "string" },
+        "line": { "description": "The line in that file.", "type": "integer", "minimum": 0 },
+        "message": { "description": "The message of the failure.", "type": "string" },
+        "details": { "description": "The rest of the output, such as a stack trace.", "type": "string" },
+        "milliseconds": { "description": "How long the test took.", "type": "integer", "minimum": 0 }
+      }
+    },
+    "file": {
+      "description": "A file that a run kept.",
+      "type": "object",
+      "required": ["path", "step", "bytes", "sha256"],
+      "properties": {
+        "path": { "description": "The path inside the project.", "type": "string" },
+        "step": { "description": "The step that made it.", "type": "string" },
+        "bytes": { "description": "The size.", "type": "integer", "minimum": 0 },
+        "sha256": { "description": "The checksum, calculated outside the virtual machine.", "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "executable": { "description": "Whether the file is a program.", "type": "boolean" }
+      }
+    },
+    "files": {
+      "description": "The kept files of a run, from harbour files --json. A run of several versions has versions in place of files.",
+      "type": "object",
+      "required": ["version", "run"],
+      "properties": {
+        "version": { "description": "The version of this format. It changes only when a field is removed or gets another meaning.", "const": 1 },
+        "run": { "description": "The number of the run.", "type": "string" },
+        "files": { "description": "The files.", "type": "array", "items": {"$ref": "#/definitions/file"} },
+        "versions": {
+          "description": "The files of each version.",
+          "type": "array",
+          "items": {
+            "description": "One version.",
+            "type": "object",
+            "required": ["run", "version_name", "files"],
+            "properties": {
+              "run": { "description": "The number of the version.", "type": "string" },
+              "version_name": { "description": "The name of the version.", "type": "string" },
+              "files": { "description": "The files.", "type": "array", "items": {"$ref": "#/definitions/file"} }
+            }
+          }
+        }
+      },
+      "anyOf": [{"required": ["files"]}, {"required": ["versions"]}]
+    },
+    "check": {
+      "description": "The answer of harbour check --json.",
+      "type": "object",
+      "required": ["version", "valid"],
+      "properties": {
+        "version": { "description": "The version of this format. It changes only when a field is removed or gets another meaning.", "const": 1 },
+        "valid": { "description": "Whether the recipe has no mistakes.", "type": "boolean" },
+        "error": { "description": "Why the recipe could not be read.", "type": "string" },
+        "problems": { "description": "The mistakes.", "type": "array", "items": {"$ref": "#/definitions/problem"} },
+        "checksum": { "description": "The checksum of the recipe with its parts.", "type": "string" },
+        "plan": { "description": "The recipe with all defaults and parts. It needs the option --plan.", "allOf": [{"$ref": "#/definitions/recipe"}] }
+      }
+    },
+    "recipe": {
+      "description": "A recipe with all defaults and parts filled in.",
+      "type": "object",
+      "required": ["version", "limits", "steps"],
+      "properties": {
+        "version": { "description": "The version of the recipe format.", "const": 1 },
+        "name": { "description": "The name of the project.", "type": "string" },
+        "image": { "description": "The image. It is missing if the recipe has several versions.", "type": "string" },
+        "limits": {
+          "description": "The most that one run may use.",
+          "type": "object",
+          "required": ["cpus", "memory_bytes", "disk_bytes", "time_ns"],
+          "properties": {
+            "cpus": { "description": "Processors.", "type": "integer", "minimum": 0 },
+            "memory_bytes": { "description": "Memory.", "type": "integer", "minimum": 0 },
+            "disk_bytes": { "description": "Disk space.", "type": "integer", "minimum": 0 },
+            "time_ns": { "description": "Time in nanoseconds.", "type": "integer", "minimum": 0 }
+          }
+        },
+        "history": { "description": "Whether the Git history is copied.", "type": "boolean" },
+        "steps": { "description": "The steps.", "type": "array", "items": {"$ref": "#/definitions/step"} },
+        "schedule": { "description": "The schedule that the recipe suggests.", "type": "string" },
+        "versions": {
+          "description": "The combinations that the steps run with.",
+          "type": "array",
+          "items": {
+            "description": "One combination.",
+            "type": "object",
+            "required": ["name", "image"],
+            "properties": {
+              "name": { "description": "The name.", "type": "string" },
+              "image": { "description": "The image.", "type": "string" },
+              "env": { "description": "The variables of this combination.", "type": "object", "additionalProperties": {"type": "string"} }
+            }
+          }
+        }
+      }
+    },
+    "step": {
+      "description": "One step of a recipe.",
+      "type": "object",
+      "required": ["name", "run", "dir", "network", "env", "root", "needs"],
+      "properties": {
+        "name": { "description": "The name.", "type": "string" },
+        "run": { "description": "The command.", "type": "string" },
+        "dir": { "description": "The folder in which it runs.", "type": "string" },
+        "network": {
+          "description": "The sites that it may reach.",
+          "type": ["array", "null"],
+          "items": {
+            "description": "A site that a step may reach.",
+            "type": "object",
+            "required": ["host"],
+            "properties": {
+              "host": { "description": "The name. *. stands for every name below it.", "type": "string" },
+              "port": { "description": "The port. Without one, 80 and 443 are allowed.", "type": "integer", "minimum": 0 }
+            }
+          }
+        },
+        "env": { "description": "The variables.", "type": ["object", "null"], "additionalProperties": {"type": "string"} },
+        "root": { "description": "Whether it runs as the administrator of the virtual machine.", "type": "boolean" },
+        "time_ns": { "description": "Its own time limit in nanoseconds.", "type": "integer", "minimum": 0 },
+        "needs": { "description": "The steps that must pass first.", "type": ["array", "null"], "items": {"type": "string"} },
+        "part": { "description": "The file of the part that it comes from.", "type": "string" },
+        "keep": { "description": "The files to keep.", "type": "array", "items": {"type": "string"} },
+        "reports": { "description": "The test reports to read.", "type": "array", "items": {"type": "string"} }
+      }
+    },
+    "parts": {
+      "description": "The parts of a recipe, from harbour parts --json.",
+      "type": "object",
+      "required": ["version", "parts"],
+      "properties": {
+        "version": { "description": "The version of this format. It changes only when a field is removed or gets another meaning.", "const": 1 },
+        "parts": { "description": "The parts.", "type": ["array", "null"], "items": {"$ref": "#/definitions/part"} }
+      }
+    },
+    "part": {
+      "description": "One part.",
+      "type": "object",
+      "required": ["name", "inputs", "network", "root", "steps"],
+      "properties": {
+        "name": { "description": "The name in the recipe.", "type": "string" },
+        "file": { "description": "The file, if it is in the project.", "type": "string" },
+        "origin": {
+          "description": "The place of a part in a Git repository.",
+          "type": "object",
+          "required": ["git", "commit", "file"],
+          "properties": {
+            "git": { "description": "The address of the repository.", "type": "string" },
+            "commit": { "description": "The full commit.", "type": "string" },
+            "file": { "description": "The file.", "type": "string" }
+          }
+        },
+        "inputs": {
+          "description": "The inputs.",
+          "type": ["array", "null"],
+          "items": {
+            "description": "One input.",
+            "type": "object",
+            "required": ["name", "type", "default", "required"],
+            "properties": {
+              "name": { "description": "The name.", "type": "string" },
+              "about": { "description": "What it is for.", "type": "string" },
+              "type": { "description": "The type.", "enum": ["text", "number", "bool", "file"] },
+              "default": { "description": "The value if a step gives none.", "type": "string" },
+              "required": { "description": "Whether a step must give a value.", "type": "boolean" },
+              "options": { "description": "The possible values.", "type": "array", "items": {"type": "string"} }
+            }
+          }
+        },
+        "network": { "description": "The sites that its steps reach.", "type": ["array", "null"], "items": {"type": "string"} },
+        "root": { "description": "Whether a step needs to be the administrator.", "type": "boolean" },
+        "steps": { "description": "The steps.", "type": ["array", "null"], "items": {"$ref": "#/definitions/step"} }
+      }
+    },
+    "status": {
+      "description": "The service and the active runs, from harbour status --json.",
+      "type": "object",
+      "required": ["version", "service", "runs"],
+      "properties": {
+        "version": { "description": "The version of this format. It changes only when a field is removed or gets another meaning.", "const": 1 },
+        "service": {
+          "description": "The background service.",
+          "type": "object",
+          "required": ["installed"],
+          "properties": {
+            "installed": { "description": "Whether it starts when the owner signs in.", "type": "boolean" },
+            "running": {
+              "description": "The service that runs now.",
+              "type": "object",
+              "required": ["process", "version", "started"],
+              "properties": {
+                "process": { "description": "The number of its process.", "type": "integer", "minimum": 0 },
+                "version": { "description": "The version of Harbour.", "type": "string" },
+                "started": { "description": "When it started.", "type": "string", "format": "date-time" }
+              }
+            },
+            "gave_up": { "description": "When the service stopped trying, because it failed too often.", "type": "string", "format": "date-time" },
+            "reason": { "description": "Why it does not run.", "type": "string" },
+            "log": { "description": "The file with its log.", "type": "string" }
+          }
+        },
+        "runs": {
+          "description": "The active runs, the oldest first.",
+          "type": "array",
+          "items": {
+            "description": "One run.",
+            "type": "object",
+            "required": ["id", "name", "state", "waiting"],
+            "properties": {
+              "id": { "description": "The number of the run.", "type": "string" },
+              "name": { "description": "The name of the project.", "type": "string" },
+              "version_name": { "description": "The version.", "type": "string" },
+              "state": { "description": "The state of a run without a result.", "enum": ["waiting", "running", "stopping"] },
+              "waiting": { "description": "Whether it has no virtual machine yet.", "type": "boolean" },
+              "waiting_for": { "description": "What it waits for.", "enum": ["turn", "memory", "disk", "pressure"] },
+              "reason": { "description": "The same in words.", "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "triggers": {
+      "description": "The triggers, from harbour trigger --json.",
+      "type": "object",
+      "required": ["version", "paused", "service", "triggers"],
+      "properties": {
+        "version": { "description": "The version of this format. It changes only when a field is removed or gets another meaning.", "const": 1 },
+        "paused": { "description": "Whether all triggers are paused.", "type": "boolean" },
+        "service": { "description": "Whether the background service is running.", "type": "boolean" },
+        "triggers": {
+          "description": "The triggers.",
+          "type": "array",
+          "items": {
+            "description": "One trigger.",
+            "type": "object",
+            "required": ["id", "folder", "schedule", "missed", "most_per_hour", "since"],
+            "properties": {
+              "id": { "description": "Its number.", "type": "integer", "minimum": 0 },
+              "folder": { "description": "The root folder of the project.", "type": "string" },
+              "schedule": { "description": "Its times.", "type": "string" },
+              "suggested": { "description": "Whether the schedule comes from the recipe.", "type": "boolean" },
+              "zone": { "description": "The time zone, if it is not the one of this computer.", "type": "string" },
+              "missed": { "description": "What happens with times that passed during sleep.", "enum": ["once", "skip"] },
+              "most_per_hour": { "description": "The most starts in an hour.", "type": "integer", "minimum": 0 },
+              "only": { "description": "The versions to run.", "type": "string" },
+              "since": { "description": "Earlier times do not count.", "type": "string", "format": "date-time" },
+              "next": { "description": "The next time.", "type": "string", "format": "date-time" },
+              "last": { "description": "The newest line of its log.", "allOf": [{"$ref": "#/definitions/trigger_entry"}] },
+              "new_suggestion": {
+                "description": "The schedule that the recipe suggests now, if it changed. The value none means that it suggests nothing.",
+                "type": "string"
+              },
+              "problem": { "description": "Why it cannot start a run.", "type": "string" },
+              "waiting_for_access": { "description": "Whether the service still has to read the folder for the first time.", "type": "boolean" }
+            }
+          }
+        }
+      }
+    },
+    "trigger_times": {
+      "description": "The next times, from harbour trigger test --json.",
+      "type": "object",
+      "required": ["version", "triggers"],
+      "properties": {
+        "version": { "description": "The version of this format. It changes only when a field is removed or gets another meaning.", "const": 1 },
+        "triggers": {
+          "description": "The triggers.",
+          "type": "array",
+          "items": {
+            "description": "One trigger.",
+            "type": "object",
+            "required": ["id", "next", "above_limit"],
+            "properties": {
+              "id": { "description": "Its number.", "type": "integer", "minimum": 0 },
+              "next": { "description": "The next times.", "type": "array", "items": {"type": "string", "format": "date-time"} },
+              "above_limit": { "description": "Whether the schedule has more times in an hour than the limit allows.", "type": "boolean" }
+            }
+          }
+        }
+      }
+    },
+    "trigger_log": {
+      "description": "Every start and every skipped time, from harbour trigger log --json.",
+      "type": "object",
+      "required": ["version", "entries"],
+      "properties": {
+        "version": { "description": "The version of this format. It changes only when a field is removed or gets another meaning.", "const": 1 },
+        "entries": { "description": "The lines, the oldest first.", "type": "array", "items": {"$ref": "#/definitions/trigger_entry"} }
+      }
+    },
+    "trigger_entry": {
+      "description": "One line of the trigger log.",
+      "type": "object",
+      "required": ["time", "trigger", "event"],
+      "properties": {
+        "time": { "description": "When it happened.", "type": "string", "format": "date-time" },
+        "trigger": { "description": "The number of the trigger.", "type": "integer", "minimum": 0 },
+        "event": { "description": "What happened.", "enum": ["started", "skipped", "ended"] },
+        "run": { "description": "The number of the run.", "type": "string" },
+        "status": { "description": "The state of the run that ended.", "allOf": [{"$ref": "#/definitions/state"}] },
+        "reason": { "description": "Why.", "type": "string" }
+      }
+    }
+  }
+}

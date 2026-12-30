@@ -186,6 +186,16 @@ func leftovers(data string) func(context.Context) (int, error) {
 	}
 }
 
+type activeRun struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Version string `json:"version_name,omitempty"`
+	State   string `json:"state"`
+	Waiting bool   `json:"waiting"`
+	Why     string `json:"waiting_for,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+}
+
 func statusCommand(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("status", flag.ContinueOnError)
 	asJSON := flags.Bool("json", false, "")
@@ -202,18 +212,9 @@ func statusCommand(args []string, stdout, stderr io.Writer) int {
 		return problem(stderr, err)
 	}
 	if *asJSON {
-		type entry struct {
-			ID      string `json:"id"`
-			Name    string `json:"name"`
-			Version string `json:"version_name,omitempty"`
-			State   string `json:"state"`
-			Waiting bool   `json:"waiting"`
-			Why     string `json:"waiting_for,omitempty"`
-			Reason  string `json:"reason,omitempty"`
-		}
-		runs := make([]entry, len(active))
+		runs := make([]activeRun, len(active))
 		for i, o := range active {
-			runs[i] = entry{o.ID, o.Name, o.VersionName, string(o.Now()), o.Waiting, o.Why.For, o.Why.Text}
+			runs[i] = activeRun{o.ID, o.Name, o.VersionName, string(o.Now()), o.Waiting, o.Why.For, o.Why.Text}
 		}
 		_ = json.NewEncoder(stdout).Encode(map[string]any{"version": 1, "service": status, "runs": runs})
 		return exitPassed
