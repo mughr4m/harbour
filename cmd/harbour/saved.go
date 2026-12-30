@@ -30,6 +30,9 @@ func saved(flags *flag.FlagSet, args []string, stdout, stderr io.Writer) (result
 		result, err = run.Find(data, id)
 	}
 	if err != nil {
+		if active, _ := run.Match(data, id); id != "" && len(active) > 0 {
+			err = fmt.Errorf("run %s has no result yet. To wait for it: harbour wait %s", id, id)
+		}
 		fmt.Fprintln(stderr, "harbour:", err)
 		return nil, exitMistake
 	}

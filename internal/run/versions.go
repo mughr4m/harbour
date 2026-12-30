@@ -105,7 +105,7 @@ func Pick(from *recipe.Recipe, only string) ([]recipe.Version, error) {
 // common is what the versions of one set share.
 type common struct {
 	images  sync.Mutex // One download at a time, because it is often the same image.
-	once    sync.Once
+	copying sync.Mutex
 	archive *os.File
 	source  *source.Copy
 	err     error
@@ -157,8 +157,8 @@ func join(results []*Result) *Result {
 	}
 	missing := first.SetSize - len(results)
 	switch {
-	case whole.Status == Canceled:
-		whole.Reason = ErrCanceled.Error()
+	case whole.Status == Canceled && len(bad) == len(results):
+		whole.Reason, whole.Canceled = first.Reason, first.Canceled
 	case whole.Status == Interrupted:
 		whole.Reason = ErrInterrupted.Error()
 	case len(bad) > 0:

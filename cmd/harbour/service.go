@@ -205,13 +205,14 @@ func statusCommand(args []string, stdout, stderr io.Writer) int {
 			ID      string `json:"id"`
 			Name    string `json:"name"`
 			Version string `json:"version_name,omitempty"`
+			State   string `json:"state"`
 			Waiting bool   `json:"waiting"`
 			Why     string `json:"waiting_for,omitempty"`
 			Reason  string `json:"reason,omitempty"`
 		}
 		runs := make([]entry, len(active))
 		for i, o := range active {
-			runs[i] = entry{o.ID, o.Name, o.VersionName, o.Waiting, o.Why.For, o.Why.Text}
+			runs[i] = entry{o.ID, o.Name, o.VersionName, string(o.Now()), o.Waiting, o.Why.For, o.Why.Text}
 		}
 		_ = json.NewEncoder(stdout).Encode(map[string]any{"version": 1, "service": status, "runs": runs})
 		return exitPassed
@@ -247,21 +248,19 @@ func printActive(out io.Writer, active []*run.Overview) {
 		fmt.Fprintln(out, "No run is active.")
 		return
 	}
-	for _, waiting := range []bool{false, true} {
-		title := "\nRunning:"
-		if waiting {
-			title = "\nWaiting, the next one first:"
-		}
+	titles := map[run.Status]string{run.Running: "Running:", run.Stopping: "Stopping:", run.Waiting: "Waiting, the next one first:"}
+	for _, state := range []run.Status{run.Running, run.Stopping, run.Waiting} {
+		title := titles[state]
 		for _, o := range active {
-			if o.Waiting != waiting {
+			if o.Now() != state {
 				continue
 			}
 			if title != "" {
-				fmt.Fprintln(out, title)
+				fmt.Fprintf(out, "\n%s\n", title)
 				title = ""
 			}
 			fmt.Fprintf(out, "  %s  %s\n", o.ID, names([]*run.Overview{o}))
-			if o.Why.For != "" && o.Why.For != run.ForTurn { // Its place in the list says the same.
+			if state == run.Waiting && o.Why.For != "" && o.Why.For != run.ForTurn { // Its place in the list says the same.
 				fmt.Fprintf(out, "    %s\n", o.Why.Text)
 			}
 		}

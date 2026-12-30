@@ -15,7 +15,7 @@ import (
 const strayAge = time.Hour // A folder without a plan belongs to a run that begins, or to one that never did.
 
 // errLost is the reason of a run whose process ended without a result.
-var errLost error = &stopped{Interrupted, "the run was cut off, because its Harbour process ended early. A crash, a restart or a loss of power can cause this"}
+var errLost error = &stopped{Interrupted, "the run was cut off, because its Harbour process ended early. A crash, a restart or a loss of power can cause this", nil}
 
 // Recover gives a result to every run whose process ended without one, and
 // removes what such a run left in its folder. It never changes a result.
@@ -91,7 +91,7 @@ func recoverRun(folder string, plan *Plan) error {
 	}
 	for _, entry := range entries {
 		switch entry.Name() {
-		case planFile, roomFile, diskFile, waitFile, logFile:
+		case planFile, roomFile, diskFile, waitFile, cancelFile, logFile:
 			continue
 		}
 		if err := os.RemoveAll(filepath.Join(folder, entry.Name())); err != nil {
@@ -106,6 +106,10 @@ func rebuild(folder string, plan *Plan) *Result {
 	result := &Result{
 		Member: plan.Member, ID: plan.ID, Status: Interrupted, Reason: errLost.Error(), Project: plan.Project,
 		Recipe: plan.Recipe, Image: plan.Image, Started: plan.Started, Trigger: plan.Trigger,
+	}
+	if request := requested(folder); request != nil {
+		// It was asked to end, and then its process did not get to the result.
+		result.Status, result.Reason, result.Canceled = Canceled, request.Canceled().Error(), request
 	}
 	places := map[string]int{}
 	for i, name := range plan.Steps {
@@ -151,7 +155,7 @@ func rebuild(folder string, plan *Plan) *Result {
 	}
 	for at, began := range begun {
 		step := &result.Steps[at]
-		step.Status, step.Began, step.Milliseconds = Interrupted, since(began), last.Sub(began).Milliseconds()
+		step.Status, step.Began, step.Milliseconds = result.Status, since(began), last.Sub(began).Milliseconds()
 	}
 	result.Milliseconds = since(last)
 	return result

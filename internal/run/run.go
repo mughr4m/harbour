@@ -50,6 +50,7 @@ type Result struct {
 	ID            string          `json:"id"`
 	Status        Status          `json:"status"`
 	Reason        string          `json:"reason,omitempty"`
+	Canceled      *Request        `json:"canceled,omitempty"` // Who stopped it, and why.
 	Problems      recipe.Problems `json:"problems,omitempty"`
 	Project       string          `json:"project,omitempty"`
 	Recipe        string          `json:"recipe_checksum,omitempty"`
@@ -114,14 +115,15 @@ const (
 
 // stopped is an outcome that is not a problem of Harbour itself.
 type stopped struct {
-	status Status
-	reason string
+	status  Status
+	reason  string
+	request *Request // Of the person who stopped it, if it is known.
 }
 
 func (s *stopped) Error() string { return s.reason }
 
 func stop(status Status, format string, args ...any) error {
-	return &stopped{status, fmt.Sprintf(format, args...)}
+	return &stopped{status, fmt.Sprintf(format, args...), nil}
 }
 
 type runner struct {
@@ -197,12 +199,12 @@ func (r *runner) conclude(ctx context.Context, err error) {
 	case err == nil:
 		r.result.Status = Passed
 	case errors.As(err, &outcome):
-		r.result.Status, r.result.Reason = outcome.status, outcome.reason
+		r.result.Status, r.result.Reason, r.result.Canceled = outcome.status, outcome.reason, outcome.request
 	case ctx.Err() != nil:
 		if !errors.As(context.Cause(ctx), &outcome) {
 			outcome = canceled
 		}
-		r.result.Status, r.result.Reason = outcome.status, outcome.reason
+		r.result.Status, r.result.Reason, r.result.Canceled = outcome.status, outcome.reason, outcome.request
 	default:
 		r.result.Status, r.result.Reason = Broken, err.Error()
 	}
@@ -242,13 +244,14 @@ func (r *runner) start(ctx context.Context) error {
 
 // finish waits for its turn and runs the steps.
 func (r *runner) finish(ctx context.Context) error {
-	if err := r.wait(ctx); err != nil {
-		return err
-	}
 	ctx, end := context.WithCancelCause(ctx)
 	defer end(nil)
-	go r.watchRoom(ctx, end)
-	err := r.work(ctx)
+	go r.listen(ctx, end)
+	err := r.wait(ctx)
+	if err == nil {
+		go r.watchRoom(ctx, end)
+		err = r.work(ctx)
+	}
 	var outcome *stopped
 	if err != nil && !errors.As(err, &outcome) {
 		return cause(ctx, err)
@@ -408,7 +411,15 @@ func (r *runner) allowed(ctx context.Context) error {
 // version that has its turn takes it for all.
 func (r *runner) copy(ctx context.Context) (io.Reader, error) {
 	c := r.common
-	c.once.Do(func() { c.archive, c.source, c.err = r.archive(ctx) })
+	c.copying.Lock()
+	defer c.copying.Unlock()
+	if c.archive == nil && c.err == nil {
+		archive, copied, err := r.archive(ctx)
+		if err != nil && ctx.Err() != nil {
+			return nil, err // Only this version was stopped, so another one takes the copy.
+		}
+		c.archive, c.source, c.err = archive, copied, err
+	}
 	if c.err != nil {
 		return nil, c.err
 	}

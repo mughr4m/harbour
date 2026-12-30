@@ -9,6 +9,7 @@ import (
 	ossignal "os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -80,17 +81,22 @@ func TestWatchAndStop(t *testing.T) {
 		t.Errorf("log: %s", text)
 	}
 
-	if err := o.Stop(); err != nil {
-		t.Fatal(err)
+	for _, reason := range []string{"wrong \x1b[31mbranch\n", "too late"} {
+		if err := o.Cancel(Request{By: ByCommand, Reason: reason}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if result := <-ended; result.Status != Canceled {
-		t.Errorf("%s: %s", result.Status, result.Reason)
+	if !look(o.Folder).Ending {
+		t.Error("the request is not shown")
+	}
+	if result := <-ended; result.Status != Canceled || result.Reason != "the run was stopped with harbour cancel: wrong branch" || result.Canceled == nil || result.Canceled.By != ByCommand || result.Canceled.Time.IsZero() {
+		t.Errorf("%s: %s, %+v", result.Status, result.Reason, result.Canceled)
 	}
 	until(t, "the end of the log", read("end:canceled"))
 	if got := states(t, w); got != "live canceled" {
 		t.Error(got)
 	}
-	if err := o.Stop(); err == nil {
+	if err := o.Cancel(Request{}); err == nil {
 		t.Error("an ended run was stopped again")
 	}
 }
@@ -108,7 +114,7 @@ func TestInterruptedRun(t *testing.T) {
 	if got := states(t, NewWatcher(data)); got != "x interrupted" {
 		t.Error(got)
 	}
-	if err := look(folder).Stop(); err == nil {
+	if err := look(folder).signal(os.Interrupt.(syscall.Signal)); err == nil {
 		t.Error("a signal was sent to a process that is not a run")
 	}
 	if _, err := Find(data, ""); err == nil {

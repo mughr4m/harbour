@@ -6,10 +6,13 @@
 package engine
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestOnlyOwnStartsAreEnded(t *testing.T) {
@@ -49,5 +52,41 @@ func TestChannelsOfEndedRuns(t *testing.T) {
 	}
 	if err := (&Apple{sockets: filepath.Join(a.sockets, "none")}).closeChannels(nil); err != nil {
 		t.Error(err)
+	}
+}
+
+// A start that is canceled must finish, because the engine would go on without it.
+func TestCanceledStartFinishes(t *testing.T) {
+	folder := t.TempDir()
+	program := filepath.Join(folder, "container")
+	script := "#!/bin/sh\necho begun > " + folder + "/begun\nsleep 1\necho created > " + folder + "/created\n"
+	if err := os.WriteFile(program, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	a := &Apple{program: program, sockets: folder}
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() {
+		for {
+			if _, err := os.Stat(filepath.Join(folder, "begun")); err == nil || t.Context().Err() != nil {
+				cancel()
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	if err := a.create(ctx, "run"); !errors.Is(err, context.Canceled) {
+		t.Errorf("%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(folder, "created")); err != nil {
+		t.Errorf("the start was cut off: %v", err)
+	}
+	if err := os.Remove(filepath.Join(folder, "created")); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.create(ctx, "run"); !errors.Is(err, context.Canceled) {
+		t.Errorf("%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(folder, "created")); err == nil {
+		t.Error("a machine was started after the cancel")
 	}
 }

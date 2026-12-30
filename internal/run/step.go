@@ -109,7 +109,7 @@ func joined(problems []error) error {
 			reasons = append(reasons, other.reason)
 		}
 	}
-	return &stopped{first.status, strings.Join(reasons, "; ")}
+	return &stopped{first.status, strings.Join(reasons, "; "), first.request}
 }
 
 // place is where a step runs.

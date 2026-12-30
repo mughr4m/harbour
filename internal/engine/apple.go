@@ -35,6 +35,7 @@ const (
 
 	signaled   = 128 // Exit codes above this mean that a signal ended the program.
 	noticeTime = 2 * time.Second
+	createTime = 20 * time.Second // For the start of a machine that nobody needs any more. It takes 6 seconds when 8 start.
 )
 
 // Apple uses Apple's container program, which runs each container in its own
@@ -219,7 +220,7 @@ func (a *Apple) Start(ctx context.Context, spec Spec) (Machine, error) {
 		args = append(args, "--publish-socket", socket+":"+RelayPath(door))
 	}
 	args = append(args, spec.Image, "hold", strconv.Itoa(int(spec.Time/time.Second)))
-	if _, err := a.run(ctx, args...); err != nil {
+	if err := a.create(ctx, args...); err != nil {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 		defer cancel()
 		_ = m.Destroy(cleanup)
@@ -227,6 +228,28 @@ func (a *Apple) Start(ctx context.Context, spec Spec) (Machine, error) {
 	}
 	m.unused, _ = m.allocated()
 	return m, nil
+}
+
+// create starts a machine. A command that is killed leaves the engine at work, and
+// the machine then appears after its removal. So a canceled start may finish.
+func (a *Apple) create(ctx context.Context, args ...string) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	command, kill := context.WithCancel(context.WithoutCancel(ctx))
+	defer kill()
+	stop := context.AfterFunc(ctx, func() {
+		select {
+		case <-command.Done():
+		case <-time.After(createTime):
+			kill()
+		}
+	})
+	defer stop()
+	if _, err := a.run(command, args...); err != nil && ctx.Err() == nil {
+		return err
+	}
+	return ctx.Err()
 }
 
 func (a *Apple) socket(id string, door int) string {
@@ -297,21 +320,37 @@ func (a *Apple) Clean(ctx context.Context, alive func(string) bool) (int, error)
 	return removed, a.closeChannels(alive)
 }
 
-// endStarts ends the commands of runs that were cut off while their machine was
-// starting. Otherwise the machine could appear after the cleanup.
+// endStarts waits for the commands of runs that were cut off while their machine
+// was starting. Otherwise the machine could appear after the cleanup.
 func (a *Apple) endStarts(ctx context.Context, alive func(string) bool) error {
-	out, err := exec.CommandContext(ctx, "/bin/ps", "-axww", "-o", "pid=,command=").Output()
-	if err != nil {
-		return fmt.Errorf("the processes could not be listed: %w", err)
-	}
-	for line := range strings.Lines(string(out)) {
-		number, command, _ := strings.Cut(strings.TrimSpace(line), " ")
-		id, mine := a.starts(strings.TrimSpace(command))
-		if process, err := strconv.Atoi(number); err == nil && mine && !alive(id) {
-			_ = syscall.Kill(process, syscall.SIGKILL) // It can have ended by itself.
+	for began := time.Now(); ; {
+		out, err := exec.CommandContext(ctx, "/bin/ps", "-axww", "-o", "pid=,command=").Output()
+		if err != nil {
+			return fmt.Errorf("the processes could not be listed: %w", err)
+		}
+		var left []int
+		for line := range strings.Lines(string(out)) {
+			number, command, _ := strings.Cut(strings.TrimSpace(line), " ")
+			id, mine := a.starts(strings.TrimSpace(command))
+			if process, err := strconv.Atoi(number); err == nil && mine && !alive(id) {
+				left = append(left, process)
+			}
+		}
+		if len(left) == 0 {
+			return nil
+		}
+		if time.Since(began) >= createTime {
+			for _, process := range left {
+				_ = syscall.Kill(process, syscall.SIGKILL) // It can have ended by itself.
+			}
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(200 * time.Millisecond):
 		}
 	}
-	return nil
 }
 
 // starts reports whether a command starts a machine of this copy of Harbour.

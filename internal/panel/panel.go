@@ -697,9 +697,19 @@ func (m *model) stop(o *run.Overview) tea.Cmd {
 	if o.Set != "" {
 		m.ending = o.Set
 	}
+	all := m.siblings(o)
 	return func() tea.Msg {
-		if err := o.Stop(); err != nil {
-			return noteMsg(err.Error())
+		asked := 0
+		var problem error
+		for _, one := range all { // Some versions can have ended.
+			if err := one.Cancel(run.Request{By: run.ByPanel}); err == nil {
+				asked++
+			} else {
+				problem = err
+			}
+		}
+		if asked == 0 {
+			return noteMsg(problem.Error())
 		}
 		return nil
 	}

@@ -166,7 +166,7 @@ func (m *model) drawMenus(c *canvas) {
 		x += len(name) + 3
 	}
 	if o := m.current(); o != nil {
-		right := shorten(clean(o.Name), o, 32) + " [" + stateOf(o.State, o.Waiting) + "] "
+		right := shorten(clean(o.Name), o, 32) + " [" + stateOf(o.Now()) + "] "
 		if at := c.width - ansi.StringWidth(right); at > x {
 			c.text(at, 1, c.width-at, m.theme.menus, right)
 		}
@@ -174,15 +174,12 @@ func (m *model) drawMenus(c *canvas) {
 }
 
 // stateOf is one word for what became of a run or a step.
-func stateOf(state run.Status, waiting bool) string {
-	switch {
-	case waiting && state == run.Running:
-		return "WAITING"
-	case state == "":
+func stateOf(state run.Status) string {
+	if state == "" {
 		return "PENDING"
 	}
 	if word := map[run.Status]string{
-		run.Running: "RUNNING", run.Passed: "PASSED", run.Failed: "FAILED", run.Canceled: "STOPPED",
+		run.Waiting: "WAITING", run.Running: "RUNNING", run.Stopping: "ENDING", run.Invalid: "INVALID", run.Refused: "REFUSED", run.Passed: "PASSED", run.Failed: "FAILED", run.Canceled: "STOPPED",
 		run.Exceeded: "LIMIT", run.Interrupted: "LOST", run.Skipped: "NOT RUN",
 	}[state]; word != "" {
 		return word
@@ -190,9 +187,9 @@ func stateOf(state run.Status, waiting bool) string {
 	return "ERROR"
 }
 
-func (m *model) colorOf(state run.Status, waiting bool) string {
+func (m *model) colorOf(state run.Status) string {
 	switch {
-	case waiting && state == run.Running:
+	case state == run.Waiting || state == run.Stopping:
 		return m.theme.notice
 	case state == run.Running:
 		return m.theme.busy
@@ -209,13 +206,12 @@ func (m *model) colorOf(state run.Status, waiting bool) string {
 // entry is a line of a list. Dots lead from its name to its state, as in the
 // self test of a computer. While it goes on, a bar fills their place.
 type entry struct {
-	name    string
-	state   run.Status
-	waiting bool
-	done    float64 // Negative if it is not known.
-	note    string  // Takes the first dots, if there is room for it.
-	time    string
-	timed   bool // It has a column for the time.
+	name  string
+	state run.Status
+	done  float64 // Negative if it is not known.
+	note  string  // Takes the first dots, if there is room for it.
+	time  string
+	timed bool // It has a column for the time.
 }
 
 const (
@@ -234,15 +230,15 @@ func (m *model) line(e entry, names, width int) string {
 	space := max(width-3-names-1-1-stateWidth-len(end), 0)
 	lead := paint(m.theme.faint, strings.Repeat(".", before+space))
 	switch {
-	case e.state == run.Running && !e.waiting && e.done >= 0:
+	case e.state == run.Running && e.done >= 0:
 		lead = strings.Repeat(" ", before) + m.gauge(e.done, space)
 	case e.note != "" && space >= 14:
 		note := ansi.Truncate(e.note, space, "…") + " "
 		dots := max(space-ansi.StringWidth(note), 0)
 		lead = strings.Repeat(" ", before) + fit(note+paint(m.theme.faint, strings.Repeat(".", dots)), space)
 	}
-	state := stateOf(e.state, e.waiting)
-	return "   " + name + " " + lead + " " + fit("["+paint(m.colorOf(e.state, e.waiting), state)+"]", stateWidth) + end
+	state := stateOf(e.state)
+	return "   " + name + " " + lead + " " + fit("["+paint(m.colorOf(e.state), state)+"]", stateWidth) + end
 }
 
 // columns is the first line of a list.
@@ -314,7 +310,7 @@ func (m *model) drawItems(c *canvas, a area) help {
 		if from+i == at && m.current() != nil {
 			o = m.current()
 		}
-		e := entry{name: names[from+i], state: o.State, waiting: o.Waiting, done: -1, time: m.time(o), timed: timed}
+		e := entry{name: names[from+i], state: o.Now(), done: -1, time: m.time(o), timed: timed}
 		if o.State != run.Passed {
 			e.note = m.outcome(o)
 		}
@@ -404,6 +400,8 @@ func testName(test junit.Test) string {
 func (m *model) outcome(o *run.Overview) string {
 	result := o.Result
 	switch {
+	case o.Ending:
+		return paint(m.theme.notice, "Stopping.") + " The virtual machine is removed first."
 	case o.Waiting:
 		first, rest, _ := strings.Cut(clean(o.Why.Text), ". ")
 		if rest == "" {
@@ -437,6 +435,9 @@ func (m *model) outcome(o *run.Overview) string {
 		}
 		return paint(m.theme.good, "Passed")
 	case o.State == run.Canceled:
+		if result.Canceled != nil && result.Canceled.Reason != "" {
+			return paint(m.theme.notice, "Stopped:") + " " + clean(result.Canceled.Reason)
+		}
 		return paint(m.theme.notice, "Stopped") + " before its end"
 	case o.State == run.Exceeded:
 		return paint(m.theme.notice, "Over the limit:") + " " + clean(result.Reason)
@@ -550,7 +551,7 @@ func (m *model) history(o *run.Overview) (number, total int, letters string) {
 			number++
 		}
 		if total <= most && other.State != run.Running {
-			letters = paint(m.colorOf(other.State, false), stateOf(other.State, false)[:1]) + letters
+			letters = paint(m.colorOf(other.State), stateOf(other.State)[:1]) + letters
 		}
 	}
 	return number, total, letters
@@ -582,7 +583,7 @@ func (m *model) drawSteps(c *canvas, a area) help {
 
 func (m *model) stepEntry(o *run.Overview, l *log, at int) entry {
 	r := l.rows[at]
-	e := entry{name: r.name, state: r.state, waiting: o.Waiting, done: -1, timed: true}
+	e := entry{name: r.name, state: r.state, done: -1, timed: true}
 	if r.failed() {
 		e.note = paint(m.theme.bad, several(r.tests.Failed, "test")+" failed")
 	} else if r.result != nil && r.state == run.Failed {
@@ -615,7 +616,7 @@ func (m *model) stepEntry(o *run.Overview, l *log, at int) entry {
 func (m *model) aboutStep(o *run.Overview, l *log) (a help) {
 	r := l.rows[m.shown(l)]
 	e := m.stepEntry(o, l, m.shown(l))
-	color := m.colorOf(e.state, e.waiting)
+	color := m.colorOf(e.state)
 	switch e.state {
 	case "":
 		var names []string
