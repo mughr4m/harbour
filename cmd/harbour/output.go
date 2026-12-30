@@ -183,7 +183,7 @@ func (p *printer) outcome(result *run.Result) {
 	} else {
 		word := map[run.Status]string{
 			run.Failed: "Failed", run.Invalid: "Not started", run.Refused: "Not started",
-			run.Exceeded: "Stopped", run.Canceled: "Canceled", run.Broken: "Harbour had a problem",
+			run.Exceeded: "Stopped", run.Canceled: "Canceled", run.Interrupted: "Interrupted", run.Broken: "Harbour had a problem",
 		}[result.Status]
 		fmt.Fprintf(p.out, "%s: %s (%s)\n", p.paint("1;31", word), logsafe.Plain(logsafe.Clean(result.Reason)), total)
 	}

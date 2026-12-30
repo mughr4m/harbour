@@ -34,6 +34,9 @@ Usage:
   harbour show [--json] [--log] [run]      Show a finished run, or its whole log
   harbour files [--json] [--to folder] [run]
                                            List or copy the files that a run kept
+  harbour start                            Keep Harbour ready in the background
+  harbour stop [--wait time]               End the background service and all runs
+  harbour status [--json]                  Show the service and the active runs
   harbour version                          Show the version
 
 The recipe is the file harbour.yml in the project's root folder. A run is named
@@ -45,6 +48,10 @@ A recipe can list several versions of a tool, and then runs once for each. With
 In a terminal, harbour run opens the live panel. A run goes on when the panel is
 closed. With --plain, or when a program reads the output, it prints lines.
 
+harbour start sets up a service that starts when you sign in, and lists what it
+added. A run does not need it. harbour stop removes all of that. It gives active
+runs one minute to finish, or the time after --wait, such as 10m or 0s.
+
 Exit codes:
   0  passed
   1  a step failed
@@ -52,7 +59,7 @@ Exit codes:
   3  the recipe asks for more than this computer allows
   4  the run went over its time or disk limit
   5  Harbour or the virtual machine had a problem
-  130  the run was stopped, or the panel was closed before the run ended
+  130  the run or the command was stopped, or the panel was closed before the run ended
 `
 
 // Exit codes. Scripts depend on them, so a number never changes its meaning.
@@ -68,7 +75,7 @@ const (
 
 var exitCodes = map[run.Status]int{
 	run.Passed: exitPassed, run.Failed: exitFailed, run.Invalid: exitMistake, run.Refused: exitRefused,
-	run.Exceeded: exitExceeded, run.Broken: exitProblem, run.Canceled: exitCanceled,
+	run.Exceeded: exitExceeded, run.Broken: exitProblem, run.Canceled: exitCanceled, run.Interrupted: exitCanceled,
 }
 
 func main() { os.Exit(command(os.Args[1:], os.Stdout, os.Stderr)) }
@@ -90,6 +97,14 @@ func command(args []string, stdout, stderr io.Writer) int {
 		return showCommand(args[1:], stdout, stderr)
 	case "files":
 		return filesCommand(args[1:], stdout, stderr)
+	case "start":
+		return startCommand(args[1:], stdout, stderr)
+	case "stop":
+		return stopCommand(args[1:], stdout, stderr)
+	case "status":
+		return statusCommand(args[1:], stdout, stderr)
+	case "service": // Used by the system, for the background service itself.
+		return serviceCommand(stderr)
 	case "version", "--version":
 		fmt.Fprintln(stdout, "harbour", version)
 		return exitPassed
@@ -142,11 +157,8 @@ func runCommand(args []string, stdout, stderr io.Writer) int {
 			}
 		}
 	}
-	ctx, release := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	ctx, release := stoppable()
 	defer release()
-	// A second Ctrl+C ends Harbour at once. The machine then ends by itself, and
-	// the next run removes it.
-	context.AfterFunc(ctx, release)
 
 	show := newPrinter(stdout, *asJSON)
 	data, err := dataFolder()
@@ -170,6 +182,31 @@ func runCommand(args []string, stdout, stderr io.Writer) int {
 		show.result(result)
 	}
 	return exitCodes[result.Status]
+}
+
+// stoppable ends when a person or the system stops this program. The system
+// sends another signal than a terminal, so the result can say which one it was.
+func stoppable() (ctx context.Context, release func()) {
+	ctx, end := context.WithCancelCause(context.Background())
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	go func() {
+		select {
+		case <-ctx.Done():
+		case got := <-signals:
+			// A second Ctrl+C ends Harbour at once. The machine then ends by itself,
+			// and the next run removes it.
+			signal.Stop(signals)
+			if got == syscall.SIGTERM {
+				end(run.ErrInterrupted)
+			}
+			end(run.ErrCanceled)
+		}
+	}()
+	return ctx, func() {
+		signal.Stop(signals)
+		end(nil)
+	}
 }
 
 func dataFolder() (string, error) {

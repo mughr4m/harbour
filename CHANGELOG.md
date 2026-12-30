@@ -12,6 +12,8 @@ This file lists the changes that users will notice. The format follows [Keep a C
 - A recipe can list several versions of a tool, several images or several values of a variable. Harbour runs all steps once for each combination, in separate machines, and `exclude` leaves combinations out. `harbour run --only` runs one version
 - `harbour run` shows the run in a live panel, and `harbour` opens the panel for all runs. The panel looks like the setup utility of a BIOS. Its menus show the steps, output, failed tests and kept files, and single keys stop a run or start it again. A run goes on when the panel is closed. `--plain` prints lines instead
 - Several runs share at most half of the computer's memory. A run that does not fit waits for the others, and its result shows the waiting time separately
+- `harbour start` sets up a background service that starts when you sign in, and lists what it added. It removes virtual machines that a crash left behind. `harbour status` shows the service and the active runs
+- `harbour stop` removes the service and ends all runs, after giving them time to finish. A run that is cut off has the status `interrupted`, which is separate from a failed test and from a run that someone stopped
 - `history: true` in a recipe gives the machine the Git history of the project, with its tags
 - `harbour show` prints a finished run and its log
 - `harbour check` finds the mistakes in a recipe and shows what would run

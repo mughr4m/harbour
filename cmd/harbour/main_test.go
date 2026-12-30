@@ -72,7 +72,7 @@ func TestCheckAsJSON(t *testing.T) {
 }
 
 func TestEveryStatusHasAnExitCode(t *testing.T) {
-	for _, status := range []run.Status{run.Passed, run.Failed, run.Invalid, run.Refused, run.Exceeded, run.Canceled, run.Broken} {
+	for _, status := range []run.Status{run.Passed, run.Failed, run.Invalid, run.Refused, run.Exceeded, run.Canceled, run.Interrupted, run.Broken} {
 		if code, ok := exitCodes[status]; !ok || (code == exitPassed) != (status == run.Passed) {
 			t.Errorf("%s has the code %d", status, code)
 		}

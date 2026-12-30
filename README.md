@@ -65,6 +65,21 @@ A run is a process of its own, so it goes on when the panel or the terminal is c
 
 The panel fits a window of 80 columns, works without a mouse, and shows a sign or a word beside each color. It leaves out colors when the `NO_COLOR` variable is set.
 
+## In the background
+
+`harbour start` sets up a small service on your Mac. It starts when you sign in and needs no administrator rights. The command lists every file and setting that it added, and `harbour stop` removes them again. The first time, macOS may tell you that a background item was added.
+
+So far the service has one task: at its start and every 10 minutes, it removes virtual machines that a crash left behind. Runs on a [schedule](https://github.com/mughr4m/harbour/issues/41) will need it. `harbour run` and the panel work without it.
+
+- `harbour status` shows whether the service is running and which runs are active.
+- `harbour stop` also ends all runs. Each has one minute to finish, or the time that you set with `--wait`, such as `--wait 10m`. After that it is stopped, its virtual machine is removed, and its result says `interrupted`. A run that is still waiting for memory ends at once.
+- macOS starts the service again if it fails. After 5 starts within 10 minutes it stays stopped until the next sign-in or `harbour start`, and `harbour status` shows the reason.
+- The service uses a copy of the program. After an update, `harbour start` replaces the copy.
+
+The service opens no network port and no socket. An idle one should use less than 20 MB of memory and almost no processor time (6 MB on a MacBook Air with an M2), and it keeps no virtual machine running.
+
+Any program that runs under your account can start and stop Harbour, including an AI agent.
+
 ## Planned design
 
 - Every run uses new Linux virtual machines, which are destroyed when it ends. An option to run a trusted project without one is planned for later. It will be off by default and marked as unsafe.

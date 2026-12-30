@@ -417,7 +417,9 @@ func (m *model) outcome(o *run.Overview) string {
 			}
 		}
 		return text
-	case o.State == run.Interrupted || result == nil:
+	case o.State == run.Interrupted && result != nil:
+		return paint(m.theme.notice, "Cut off.") + " Harbour or the computer was stopped before the run ended."
+	case result == nil:
 		return paint(m.theme.notice, "Lost.") + " Harbour ended before the run did."
 	case o.State == run.Passed:
 		if result.Tests != nil {

@@ -136,7 +136,7 @@ func join(results []*Result) *Result {
 	var ended time.Time
 	var bad []string
 	// The first of these statuses that a version has is the one of the set.
-	order := []Status{Failed, Broken, Exceeded, Refused, Invalid, Canceled, Passed}
+	order := []Status{Failed, Broken, Exceeded, Refused, Invalid, Interrupted, Canceled, Passed}
 	for _, one := range results {
 		whole.Waited = min(whole.Waited, one.Waited)
 		if end := one.Started.Add(time.Duration(one.Waited+one.Milliseconds) * time.Millisecond); end.After(ended) {
@@ -158,7 +158,9 @@ func join(results []*Result) *Result {
 	missing := first.SetSize - len(results)
 	switch {
 	case whole.Status == Canceled:
-		whole.Reason = "the run was stopped"
+		whole.Reason = ErrCanceled.Error()
+	case whole.Status == Interrupted:
+		whole.Reason = ErrInterrupted.Error()
 	case len(bad) > 0:
 		whole.Reason = fmt.Sprintf("%d of %d versions did not pass: %s", len(bad), first.SetSize, strings.Join(bad, "; "))
 	case missing > 0:
