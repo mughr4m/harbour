@@ -27,6 +27,25 @@ Only `failed` means that the project did not pass its own checks. A result has a
 
 A run of several versions has one state for each version. Its own state is `passed` only if all versions passed.
 
+## What a run tests
+
+A run tests one fixed copy of the project. Later changes do not reach it.
+
+| Command | Files |
+|:--|:--|
+| `harbour run` | The folder with its uncommitted and new files |
+| `harbour run --staged` | The staged files, which are those that `git commit` would save |
+| `harbour run --commit v1.0` | A commit, a branch or a tag |
+
+- With `--staged` and `--commit`, the recipe and its parts come from the same place as the other files. The project's folder still needs a `harbour.yml`, because Harbour finds the project by it.
+- A branch stands for its newest commit on this computer. Harbour does not contact a server.
+- If a branch and a tag have the same name, `refs/heads/name` or `refs/tags/name` says which one is meant.
+- Files that look like secrets are left out in every case, and so are repositories inside the project. Files that Git LFS stores elsewhere are only pointers in a commit.
+- Harbour reads the files as Git has saved them and starts none of the hooks and filters of the repository.
+- The log warns about names that differ only in the case of their letters, and about files that a sparse checkout leaves out.
+
+The result names the commit, the branch or tag, and a checksum of all copied files. The same files have the same checksum, whether they come from the folder or from a commit.
+
 ## Waiting for a run
 
 `harbour wait` waits for the latest run, prints its result and ends with the exit code of the run. With a number, it waits for that run. Ctrl+C ends only the waiting, and the run goes on.

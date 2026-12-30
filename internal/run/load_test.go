@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/mughr4m/harbour/internal/recipe"
+	"github.com/mughr4m/harbour/internal/source"
 )
 
 // The recipe is read outside the virtual machine, so a hostile project must not
@@ -99,11 +101,11 @@ func TestPrepareDownloadsOnlyWhatIsNeeded(t *testing.T) {
 		t.Errorf("load: %v", err)
 	}
 	write("wrong: x\n")
-	if _, err := Prepare(t.Context(), project, data, say); said != 0 || err == nil || !strings.Contains(err.Error(), "unknown-key") {
+	if _, err := Prepare(t.Context(), project, data, source.Input{}, say); said != 0 || err == nil || !strings.Contains(err.Error(), "unknown-key") {
 		t.Errorf("with a mistake: %v, %d messages", err, said)
 	}
 	write("")
-	if _, err := Prepare(t.Context(), project, data, say); said != 1 || err == nil || !strings.Contains(err.Error(), "could not be downloaded") {
+	if _, err := Prepare(t.Context(), project, data, source.Input{}, say); said != 1 || err == nil || !strings.Contains(err.Error(), "could not be downloaded") {
 		t.Errorf("without a server: %v, %d messages", err, said)
 	}
 }
@@ -128,5 +130,67 @@ func TestLoadUsesASavedPart(t *testing.T) {
 	r, err := Load(project, data)
 	if err != nil || r.Steps[0].Name != "A: Saved" || r.Steps[0].Part != origin.String() {
 		t.Errorf("%+v, %v", r, err)
+	}
+}
+
+// The recipe and its parts come from the chosen state, like all other files.
+func TestRunOfAChosenState(t *testing.T) {
+	folder := project(t, "parts: {p: part.yml}\nsteps: [{name: Committed, use: p}]\n")
+	part := filepath.Join(folder, "part.yml")
+	write := func(name, text string) {
+		if err := os.WriteFile(name, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git := func(args ...string) {
+		command := exec.Command("git", append([]string{"-C", folder, "-c", "user.name=a", "-c", "user.email=a@example.org"}, args...)...)
+		command.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+		if out, err := command.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	write(part, "version: 1\nsteps: [{name: old, run: ls}]\n")
+	git("init", "-q", "-b", "main")
+	git("add", "part.yml")
+	git("commit", "-q", "-m", "without a recipe")
+	git("tag", "empty")
+	git("add", ".")
+	git("commit", "-q", "-m", "first")
+	git("tag", "v1")
+	write(part, "version: 1\nsteps: [{name: staged, run: ls}]\n")
+	git("add", ".")
+	write(part, "version: 1\nsteps: [{name: uncommitted, run: ls}]\n")
+
+	data := t.TempDir()
+	for _, test := range []struct {
+		input     source.Input
+		status    Status
+		step, log string
+	}{
+		{source.Input{}, Passed, "uncommitted", "with uncommitted changes"},
+		{source.Input{Staged: true}, Passed, "staged", "from the staged changes"},
+		{source.Input{Commit: "v1"}, Passed, "old", "with the tag v1."},
+		{source.Input{Commit: "main"}, Passed, "old", "of the branch main."},
+		{source.Input{Commit: "empty"}, Invalid, "harbour.yml cannot be read, because it is not in the commit", ""},
+		{source.Input{Commit: "nothing"}, Invalid, `no commit, branch or tag "nothing"`, ""},
+	} {
+		var log strings.Builder
+		result := Run(t.Context(), Options{Folder: folder, Input: test.input, Data: data, Engine: &fake{}, Emit: func(e Event) { log.WriteString(e.Text + "\n") }})
+		if result.Status != test.status || !strings.Contains(log.String(), test.log) {
+			t.Errorf("%+v: %s %s\n%s", test.input, result.Status, result.Reason, &log)
+			continue
+		}
+		if test.status == Invalid {
+			if !strings.Contains(result.Reason, test.step) {
+				t.Errorf("%+v: %s", test.input, result.Reason)
+			}
+			continue
+		}
+		if len(result.Steps) != 1 || !strings.Contains(result.Steps[0].Name, test.step) {
+			t.Errorf("%+v ran %+v", test.input, result.Steps)
+		}
+		if seen := look(result.Folder); seen == nil || seen.Input != test.input {
+			t.Errorf("%+v was not saved: %+v", test.input, seen)
+		}
 	}
 }

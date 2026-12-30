@@ -36,14 +36,23 @@ type repository struct {
 
 // history adds a new .git folder with the commit that is checked out, all
 // commits before it and their tags. The folder is made from the objects alone.
-// Settings, hooks, remote addresses, stashes and other branches stay behind.
-func (c *Copy) history(ctx context.Context, folder string, archive *tar.Writer) error {
+// Settings, hooks, remote addresses, stashes and other branches stay behind. A
+// chosen commit counts as checked out, on its own branch if it has one.
+func (c *Copy) history(ctx context.Context, folder string, archive *tar.Writer, chosen bool) error {
 	if c.Commit == "" {
 		return fmt.Errorf("%w, and the project has no commit", ErrHistory)
 	}
 	from, err := findRepository(ctx, folder)
 	if err != nil {
 		return err
+	}
+	if chosen {
+		if from.branch = ""; c.Branch != "" {
+			from.branch = "refs/heads/" + c.Branch
+		}
+		if from.branch != "" && !isBranch(ctx, folder, from.branch) {
+			return fmt.Errorf("%w, and %q is not a valid branch", ErrHistory, c.Branch)
+		}
 	}
 	tags, err := git(ctx, folder, "for-each-ref", "--merged="+c.Commit, "--format=%(objectname) %(refname)", "refs/tags")
 	if err != nil {
@@ -101,14 +110,10 @@ func findRepository(ctx context.Context, folder string) (*repository, error) {
 	if !own || filepath.Dir(lines[3]) != lines[2] {
 		return nil, foreign
 	}
-	err = filepath.WalkDir(lines[3], func(_ string, entry fs.DirEntry, err error) error {
-		if err == nil && entry.Type()&fs.ModeSymlink != 0 {
-			return foreign
-		}
-		return err
-	})
-	if err != nil {
+	if real, err := withoutLinks(lines[3]); err != nil {
 		return nil, err
+	} else if !real {
+		return nil, foreign
 	}
 	borrowed, err := os.ReadFile(filepath.Join(lines[3], "info", "alternates"))
 	if err == nil && len(bytes.TrimSpace(borrowed)) > 0 {

@@ -127,10 +127,18 @@
         "files": { "description": "The number of files.", "type": "integer", "minimum": 0 },
         "bytes": { "description": "The size of all files together.", "type": "integer", "minimum": 0 },
         "checksum": { "description": "The checksum of the names, modes and contents.", "type": "string", "pattern": "^sha256:" },
-        "commit": { "description": "The commit that was checked out, if the project uses Git.", "type": "string" },
-        "branch": { "description": "The branch that was checked out.", "type": "string" },
+        "commit": { "description": "The commit that was checked out or chosen, if the project uses Git.", "type": "string" },
+        "branch": { "description": "The branch that was checked out or chosen.", "type": "string" },
+        "tag": { "description": "The tag that was chosen.", "type": "string" },
+        "staged": { "description": "Whether only the staged changes were copied.", "type": "boolean" },
         "left_out_secrets": { "description": "Files that were left out, because their names look like secrets.", "type": "array", "items": {"type": "string"} },
         "left_out_folders": { "description": "Repositories inside the project, which were left out.", "type": "array", "items": {"type": "string"} },
+        "same_except_case": {
+          "description": "Files whose names differ only in the case of their letters. A Mac usually stores them as one file.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "not_checked_out": { "description": "The number of files that a sparse checkout leaves out.", "type": "integer", "minimum": 0 },
         "history_commits": { "description": "The number of commits, if the Git history was copied.", "type": "integer", "minimum": 0 },
         "history_secrets": { "description": "Files in the history that look like secrets.", "type": "array", "items": {"type": "string"} }
       }

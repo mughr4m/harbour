@@ -15,6 +15,8 @@ import (
 	"slices"
 	"syscall"
 	"time"
+
+	"github.com/mughr4m/harbour/internal/source"
 )
 
 // States of a run that has no result. An interrupted run can have one. All states
@@ -53,6 +55,8 @@ type Plan struct {
 
 	Recipe  string `json:"recipe_checksum,omitempty"`
 	Trigger int    `json:"trigger,omitempty"`
+
+	Input source.Input `json:"input,omitzero"` // What the owner chose to test.
 }
 
 const (
@@ -68,7 +72,7 @@ func (r *runner) announce() error {
 		Member: r.result.Member, ID: r.result.ID, Project: r.result.Project, Name: r.recipe.Name, Image: r.recipe.Image,
 		Started: r.result.Started, Process: os.Getpid(),
 		CPUs: r.recipe.Limits.CPUs, Memory: r.recipe.Limits.Memory, Share: r.most,
-		Recipe: r.result.Recipe, Trigger: r.result.Trigger,
+		Recipe: r.result.Recipe, Trigger: r.result.Trigger, Input: r.Input,
 	}
 	if plan.Name == "" {
 		plan.Name = filepath.Base(plan.Project)

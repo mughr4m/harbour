@@ -18,6 +18,7 @@ import (
 	"github.com/mughr4m/harbour/internal/logsafe"
 	"github.com/mughr4m/harbour/internal/phrase"
 	"github.com/mughr4m/harbour/internal/run"
+	"github.com/mughr4m/harbour/internal/source"
 )
 
 const (
@@ -519,7 +520,7 @@ func (m *model) aboutRun(o *run.Overview) (a help) {
 	}
 	a.fact("Image", strings.TrimPrefix(strings.TrimPrefix(clean(o.Image), "docker.io/"), "library/"))
 	if o.Result != nil && o.Result.Source != nil && o.Result.Source.Commit != "" {
-		a.fact("Commit", fmt.Sprintf("%.7s on %s", o.Result.Source.Commit, clean(o.Result.Source.Branch)))
+		a.fact("Commit", commitText(o.Result.Source))
 	}
 	number, total, letters := m.history(o)
 	a.fact("Run", fmt.Sprintf("%d of %d", number, total))
@@ -1099,4 +1100,19 @@ func short(d time.Duration) string {
 		return fmt.Sprintf("%d:%02d", int(d.Minutes()), int(d.Seconds())%60)
 	}
 	return fmt.Sprintf("%d:%02d:%02d", int(d.Hours()), int(d.Minutes())%60, int(d.Seconds())%60)
+}
+
+// commitText names the commit of a run, and what was tested besides it.
+func commitText(from *source.Copy) string {
+	text := fmt.Sprintf("%.7s", from.Commit)
+	switch {
+	case from.Branch != "":
+		text += " on " + clean(from.Branch)
+	case from.Tag != "":
+		text += ", tag " + clean(from.Tag)
+	}
+	if from.Staged {
+		text += ", staged"
+	}
+	return text
 }

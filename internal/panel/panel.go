@@ -18,14 +18,15 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/mughr4m/harbour/internal/run"
+	"github.com/mughr4m/harbour/internal/source"
 )
 
 // Options say what the panel shows.
 type Options struct {
-	Data   string                                       // Harbour's own folder.
-	Folder string                                       // A project that the menu offers to run. Empty for none.
-	Launch func(folder, only string) (*Launched, error) // With the name of a version, or all.
-	First  *Launched                                    // A run that was just started. Empty to look around.
+	Data   string                                                           // Harbour's own folder.
+	Folder string                                                           // A project that the menu offers to run. Empty for none.
+	Launch func(folder, only string, input source.Input) (*Launched, error) // With the name of a version, or all.
+	First  *Launched                                                        // A run that was just started. Empty to look around.
 }
 
 // Launched is a run in a process of its own.
@@ -631,8 +632,8 @@ func (m *model) actions() []action {
 	fresh := action{"N", "New Run Here", "Starts a run of the project in the folder where Harbour was opened.", "The folder where Harbour was opened has no harbour.yml file.", nil}
 	if o != nil {
 		again.not, stop.not, files.not = "", "This run has already ended.", m.why(menuFiles)
-		again.do = func() tea.Cmd { return m.launch(o.Project, "") }
-		only.do = func() tea.Cmd { return m.launch(o.Project, o.VersionName) }
+		again.do = func() tea.Cmd { return m.launch(o.Project, "", o.Input) }
+		only.do = func() tea.Cmd { return m.launch(o.Project, o.VersionName, o.Input) }
 		stop.do = func() tea.Cmd { return m.confirm(o) }
 		files.do = func() tea.Cmd { return export(o.Result) }
 		if slices.ContainsFunc(m.siblings(o), goesOn) {
@@ -640,8 +641,16 @@ func (m *model) actions() []action {
 		} else if o.Project == "" {
 			again.not = "The folder of this project was not saved."
 		}
+		files := "with its files as they are now"
+		switch {
+		case o.Input.Staged:
+			files = "with the changes that are staged now"
+		case o.Input.Commit != "":
+			files = "from " + clean(o.Input.Commit)
+		}
+		again.help = "Starts a new run of this project, " + files + "."
 		if o.VersionName != "" {
-			again.label, again.help = "Run All Versions Again", "Starts a new run of this project for every version, with its files as they are now."
+			again.label, again.help = "Run All Versions Again", "Starts a new run of this project for every version, "+files+"."
 			only.not = again.not
 			stop.help = "Ends this run with all its versions and removes the virtual machines. The logs stay. It asks first."
 		}
@@ -661,7 +670,7 @@ func (m *model) actions() []action {
 	}
 	if m.Folder != "" {
 		fresh.label = "New Run of " + clean(filepath.Base(m.Folder))
-		fresh.not, fresh.do = "", func() tea.Cmd { return m.launch(m.Folder, "") }
+		fresh.not, fresh.do = "", func() tea.Cmd { return m.launch(m.Folder, "", source.Input{}) }
 	}
 	all := []action{again, stop, fresh, files, older, newer,
 		{"V", "Change Colors", "Goes to the next colors: blue, gray, or those of your terminal.", "", func() tea.Cmd { m.recolor(); return nil }},
@@ -684,10 +693,10 @@ func (m *model) beside(by int) *run.Overview {
 	return nil
 }
 
-func (m *model) launch(folder, only string) tea.Cmd {
+func (m *model) launch(folder, only string, input source.Input) tea.Cmd {
 	m.note = "Starting…"
 	return func() tea.Msg {
-		launched, err := m.Launch(folder, only)
+		launched, err := m.Launch(folder, only, input)
 		return launchedMsg{launched, err}
 	}
 }

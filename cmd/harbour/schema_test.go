@@ -292,6 +292,8 @@ func TestSchemaOfCommands(t *testing.T) {
 		{"result_line", []string{"wait", "--json", id}, false},
 		{"result_line", []string{"run", "--json", mistake}, true},
 		{"result_line", []string{"run", "--json", t.TempDir()}, true},
+		{"result_line", []string{"run", "--json", "--commit", "main", good}, true},
+		{"result_line", []string{"run", "--json", "--commit", "main", "--staged", good}, true},
 		{"files", []string{"files", "--json"}, false},
 		{"files", []string{"files", "--json", id + "-01"}, false},
 		{"check", []string{"check", "--json", good}, false},

@@ -87,11 +87,12 @@ type StepResult struct {
 
 // Options say what to run and where.
 type Options struct {
-	ID      string // Made by NewID. Empty for a new one.
-	Folder  string // Any folder inside the project.
-	Only    string // The name or value of the versions to run. Empty for all.
-	Trigger int    // The number of the trigger that starts it, if there is one.
-	Data    string // Harbour's own folder.
+	ID      string       // Made by NewID. Empty for a new one.
+	Folder  string       // Any folder inside the project.
+	Input   source.Input // What to copy. The zero value is the folder with its uncommitted changes.
+	Only    string       // The name or value of the versions to run. Empty for all.
+	Trigger int          // The number of the trigger that starts it, if there is one.
+	Data    string       // Harbour's own folder.
 	Engine  engine.Engine
 	Emit    func(Event)
 }
@@ -292,11 +293,24 @@ func (r *runner) load(ctx context.Context) error {
 	}
 	r.result.Project = project
 	say := func(format string, args ...any) { r.log.say("", format, args...) }
-	found, err := Prepare(ctx, project, r.Data, say)
+	// A branch or the staged changes can change during the run, so all files are
+	// chosen now.
+	tree, err := source.Open(ctx, project, r.Input)
+	if errors.Is(err, source.ErrInput) {
+		return stop(Invalid, "%v", err)
+	}
+	if err != nil {
+		return err
+	}
+	r.common.tree = tree
+	found, err := prepare(ctx, project, r.Data, tree, say, recipe.Parse)
 	var problems recipe.Problems
 	if errors.As(err, &problems) {
 		r.result.Problems = problems
 		return stop(Invalid, "the recipe has %d %s", len(problems), phrase.Plural(len(problems), "mistake", "mistakes"))
+	}
+	if errors.Is(err, source.ErrInput) {
+		return stop(Invalid, "%v", err)
 	}
 	if err != nil {
 		return err
@@ -312,22 +326,26 @@ func (r *runner) use(recipe *recipe.Recipe) {
 // Load reads the recipe in a project's root folder, with the parts that it uses.
 // It reads only files of the project and parts that were downloaded before.
 func Load(project, data string) (*recipe.Recipe, error) {
-	return read(project, data, recipe.Parse)
+	return read(context.Background(), project, data, nil, recipe.Parse)
 }
 
 // Prepare is Load, and also downloads the parts that are missing. It does this
 // only for a recipe without mistakes.
-func Prepare(ctx context.Context, project, data string, say func(format string, args ...any)) (*recipe.Recipe, error) {
-	return prepare(ctx, project, data, say, recipe.Parse)
+func Prepare(ctx context.Context, project, data string, input source.Input, say func(format string, args ...any)) (*recipe.Recipe, error) {
+	tree, err := source.Open(ctx, project, input)
+	if err != nil {
+		return nil, err
+	}
+	return prepare(ctx, project, data, tree, say, recipe.Parse)
 }
 
 // Parts reads the parts that a recipe names, and downloads what is missing.
 func Parts(ctx context.Context, project, data string, say func(format string, args ...any)) ([]recipe.Part, error) {
-	return prepare(ctx, project, data, say, recipe.Parts)
+	return prepare(ctx, project, data, nil, say, recipe.Parts)
 }
 
-func prepare[T any](ctx context.Context, project, data string, say func(string, ...any), parse func([]byte, recipe.Reader) (T, error)) (T, error) {
-	found, err := read(project, data, parse)
+func prepare[T any](ctx context.Context, project, data string, tree *source.Tree, say func(string, ...any), parse func([]byte, recipe.Reader) (T, error)) (T, error) {
+	found, err := read(ctx, project, data, tree, parse)
 	var missing *recipe.Missing
 	if !errors.As(err, &missing) {
 		return found, err
@@ -342,17 +360,24 @@ func prepare[T any](ctx context.Context, project, data string, say func(string, 
 			return found, err
 		}
 	}
-	return read(project, data, parse)
+	return read(ctx, project, data, tree, parse)
 }
 
-func read[T any](project, data string, parse func([]byte, recipe.Reader) (T, error)) (found T, err error) {
+// read takes the recipe from the project's folder, or from the chosen commit.
+func read[T any](ctx context.Context, project, data string, tree *source.Tree, parse func([]byte, recipe.Reader) (T, error)) (found T, err error) {
 	root, err := os.OpenRoot(project)
 	if err != nil {
 		return found, err
 	}
 	defer root.Close()
-	reader := &reader{root, parts.NewStore(data)}
+	reader := &reader{root: root, store: parts.NewStore(data)}
+	if tree != nil && tree.Input != (source.Input{}) {
+		reader.chosen = func(name string) ([]byte, error) { return tree.Read(ctx, name) }
+	}
 	content, err := reader.File(recipe.FileName)
+	if err != nil && reader.chosen != nil {
+		return found, fmt.Errorf("%w: %s cannot be read, because %w", source.ErrInput, recipe.FileName, err)
+	}
 	if err != nil {
 		return found, fmt.Errorf("%s cannot be read: %w", recipe.FileName, err)
 	}
@@ -361,13 +386,17 @@ func read[T any](project, data string, parse func([]byte, recipe.Reader) (T, err
 
 // reader finds the files that make up a recipe.
 type reader struct {
-	root  *os.Root
-	store *parts.Store
+	root   *os.Root
+	store  *parts.Store
+	chosen func(name string) ([]byte, error) // For a commit or the staged changes.
 }
 
 func (r *reader) Stored(origin recipe.Origin) ([]byte, error) { return r.store.Read(origin) }
 
 func (r *reader) File(name string) ([]byte, error) {
+	if r.chosen != nil {
+		return r.chosen(name)
+	}
 	// Opening a pipe would otherwise wait for someone to write into it.
 	file, err := r.root.OpenFile(filepath.FromSlash(name), os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
@@ -427,7 +456,17 @@ func (r *runner) copy(ctx context.Context) (io.Reader, error) {
 	}
 	r.result.Source = c.source
 	copied := r.result.Source
-	r.log.say("", "Copied %d %s, with uncommitted changes.", copied.Files, phrase.Plural(copied.Files, "file", "files"))
+	what := "with uncommitted changes"
+	if r.Input != (source.Input{}) {
+		what = "from " + c.tree.String()
+	}
+	r.log.say("", "Copied %d %s, %s.", copied.Files, phrase.Plural(copied.Files, "file", "files"), what)
+	if len(copied.Alike) > 0 {
+		r.log.say("", "These names differ only in the case of their letters, and a Mac usually stores them as one file: %s", some(copied.Alike))
+	}
+	if copied.Sparse > 0 {
+		r.log.say("", "The sparse checkout of the project leaves out %d %s, so the machine does not have them.", copied.Sparse, phrase.Plural(copied.Sparse, "file", "files"))
+	}
 	if copied.Commits > 0 {
 		r.log.say("", "Copied the Git history with %d %s.", copied.Commits, phrase.Plural(copied.Commits, "commit", "commits"))
 	}
@@ -453,7 +492,7 @@ func (r *runner) archive(ctx context.Context) (*os.File, *source.Copy, error) {
 		archive.Close()
 		return nil, nil, err
 	}
-	copied, err := source.Write(ctx, r.result.Project, archive, r.recipe.History)
+	copied, err := r.common.tree.Write(ctx, archive, r.recipe.History)
 	if err == nil {
 		return archive, copied, nil
 	}
@@ -461,7 +500,7 @@ func (r *runner) archive(ctx context.Context) (*os.File, *source.Copy, error) {
 	if ctx.Err() != nil {
 		return nil, nil, err
 	}
-	if errors.Is(err, source.ErrHistory) {
+	if errors.Is(err, source.ErrHistory) || errors.Is(err, source.ErrInput) {
 		return nil, nil, stop(Invalid, "%v", err)
 	}
 	return nil, nil, fmt.Errorf("the project could not be copied: %w", err)

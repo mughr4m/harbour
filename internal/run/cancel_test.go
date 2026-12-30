@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/mughr4m/harbour/internal/engine"
+	"github.com/mughr4m/harbour/internal/source"
 )
 
 func begun(t *testing.T, folder string) {
@@ -176,7 +177,11 @@ func TestStopWithoutAFile(t *testing.T) {
 // takes the copy must not end the others.
 func TestStoppedVersionLeavesTheCopyToOthers(t *testing.T) {
 	folder := project(t, "steps: [{run: a}]")
-	shared := &common{}
+	tree, err := source.Open(t.Context(), folder, source.Input{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared := &common{tree: tree}
 	defer shared.close()
 	one := func() *runner {
 		r := newRunner(Options{Data: t.TempDir()})
