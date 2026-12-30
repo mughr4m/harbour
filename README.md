@@ -198,4 +198,6 @@ Report security problems privately by following [SECURITY.md](SECURITY.md).
 
 Copyright (C) 2026 Ahmed Mughram.
 
-Harbour is free software under the [GNU General Public License, version 3 only](LICENSE). It comes with no warranty, and the author is not liable for damage caused by using it, to the extent the law allows. [NOTICE.md](NOTICE.md) has the details.
+Harbour is free and will always be free. There is one edition, with no payment, account or usage counters.
+
+It is free software under the [GNU General Public License, version 3 only](LICENSE). It comes with no warranty, and the author is not liable for damage caused by using it, to the extent the law allows. [NOTICE.md](NOTICE.md) has the details.
