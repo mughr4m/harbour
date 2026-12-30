@@ -39,16 +39,16 @@ Usage:
                                            Stop a run and remove its virtual machine
   harbour files [--json] [--to folder] [run]
                                            List or copy the files that a run kept
-  harbour start                            Keep Harbour ready in the background
+  harbour start                            Install and start the background service
   harbour stop [--wait time]               End the background service and all runs
   harbour status [--json]                  Show the service and the active runs
-  harbour trigger                          List what starts runs by itself
+  harbour trigger                          List all triggers
   harbour trigger add [--schedule times] [options] [folder]
-                                           Run a project again and again
+                                           Add a schedule for a project
   harbour trigger test [--json] [number]   Show the next times
   harbour trigger log [--json] [number]    Show every start and every skipped time
   harbour trigger remove <number>          Remove a trigger
-  harbour trigger pause, resume            Stop all automatic starts for a while
+  harbour trigger pause, resume            Pause or resume all automatic starts
   harbour version                          Show the version
 
 The recipe is the file harbour.yml in the project's root folder. A run is named

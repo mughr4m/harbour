@@ -2,7 +2,7 @@
 
 Harbour is open source, and anyone may use, study and change it under the [license](LICENSE). In this repository, only invited collaborators can open pull requests.
 
-## What everyone can do
+## Ways to contribute
 
 - Report a bug or suggest a feature in [issues](https://github.com/mughr4m/harbour/issues).
 - Ask a question or share an idea in [discussions](https://github.com/mughr4m/harbour/discussions).
@@ -20,7 +20,7 @@ Invitations are the maintainer's decision and usually follow helpful issues or d
 1. Pick an issue and agree on the approach there. Planned issues are proposals until then. Start with one whose "Depends on" issues are closed.
 2. Create a branch from `main` named `type/short-name`, such as `fix/log-limit`. The types are `build`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`, `refactor`, `revert`, `style` and `test`.
 3. Keep the change to one purpose. Add tests, and update the documents and [CHANGELOG.md](CHANGELOG.md) if users will notice it. Update the checkboxes of every issue that the change affects.
-4. Open a pull request. Its title follows [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), such as `fix: stop logs at the limit`. Link the issue with `Closes #12`.
+4. Open a pull request. Its title follows [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), such as `fix(run): enforce the log size limit`. It names the change with a precise verb, and the affected area in parentheses. Issue titles name the feature or the problem, such as `JSON Schema for harbour.yml`. Link the issue with `Closes #12`.
 5. The checks must pass and the maintainer must approve before it is merged.
 
 Pull requests are squashed into one commit, and the branch is deleted after the merge. Nobody pushes to `main` directly.

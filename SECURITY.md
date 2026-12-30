@@ -6,7 +6,7 @@ Do not open a public issue for a security problem. Use [private vulnerability re
 
 Include the version or commit, your operating system, the steps to reproduce the problem, and what an attacker could gain. A small test project helps.
 
-## What happens next
+## Response process
 
 1. The maintainer replies in the private report within 14 days.
 2. If the problem is confirmed, its severity is scored with CVSS 4.0 and a fix is prepared in private.
@@ -16,7 +16,7 @@ Please keep the problem private until then. If there is no fix after 90 days, yo
 
 This process is based on the guidance in ISO/IEC 29147 and ISO/IEC 30111.
 
-## What counts
+## Scope
 
 Harbour runs code that it treats as hostile. These are security problems:
 
