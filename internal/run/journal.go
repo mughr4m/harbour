@@ -163,31 +163,29 @@ func (j *journal) close() error {
 	return err
 }
 
-// save writes the result next to the log and removes the oldest runs.
+// save writes the result next to the log and removes the oldest runs. The result
+// is saved even if the rest is not, and then it says so.
 func (r *runner) save() error {
-	if err := r.log.close(); err != nil {
-		return err
-	}
+	err := r.log.close()
 	if r.result.Folder == "" {
-		return nil
+		return err
 	}
 	if len(r.tests) > 0 {
-		tests, err := json.Marshal(r.tests)
-		if err != nil {
-			return err
+		tests, problem := json.Marshal(r.tests)
+		if problem == nil {
+			problem = WriteWhole(filepath.Join(r.result.Folder, "tests.json"), append(tests, '\n'))
 		}
-		if err := WriteWhole(filepath.Join(r.result.Folder, "tests.json"), append(tests, '\n')); err != nil {
-			return err
-		}
+		err = errors.Join(err, problem)
 	}
-	data, err := json.MarshalIndent(r.result, "", "  ")
-	if err != nil {
+	if err != nil && r.result.Status == Passed {
+		r.result.Status, r.result.Reason = Broken, "the log could not be saved: "+err.Error()
+	}
+	if err := saveResult(r.result.Folder, r.result); err != nil {
 		return err
 	}
-	if err := WriteWhole(filepath.Join(r.result.Folder, "result.json"), append(data, '\n')); err != nil {
-		return err
-	}
-	return prune(filepath.Dir(r.result.Folder), keepRuns, keepBytes)
+	// What cannot be removed now is tried again by the next run.
+	_ = prune(filepath.Dir(r.result.Folder), keepRuns, keepBytes)
+	return nil
 }
 
 // prune removes the oldest ended runs until both limits are met. The newest one
@@ -230,7 +228,7 @@ func endedSets(folder string) ([][]string, error) {
 	for _, entry := range entries {
 		name := entry.Name()
 		full := filepath.Join(folder, name)
-		_, unfinished := os.Stat(filepath.Join(full, "result.json"))
+		_, unfinished := os.Stat(filepath.Join(full, resultFile))
 		_, unknown := os.Stat(filepath.Join(full, planFile))
 		if !entry.IsDir() || unfinished != nil && unknown != nil {
 			continue

@@ -50,9 +50,16 @@ type Plan struct {
 	CPUs   int     `json:"cpus,omitempty"`
 	Memory int64   `json:"memory_bytes,omitempty"`
 	Share  int64   `json:"share_bytes,omitempty"` // The memory for all runs together.
+
+	Recipe  string `json:"recipe_checksum,omitempty"`
+	Trigger int    `json:"trigger,omitempty"`
 }
 
-const planFile = "run.json"
+const (
+	planFile   = "run.json"
+	resultFile = "result.json"
+	logFile    = "log.jsonl"
+)
 
 // announce saves the plan. The process holds a lock on the file until the run
 // has a result, and the lock disappears with the process.
@@ -61,6 +68,7 @@ func (r *runner) announce() error {
 		Member: r.result.Member, ID: r.result.ID, Project: r.result.Project, Name: r.recipe.Name, Image: r.recipe.Image,
 		Started: r.result.Started, Process: os.Getpid(),
 		CPUs: r.recipe.Limits.CPUs, Memory: r.recipe.Limits.Memory, Share: r.most,
+		Recipe: r.result.Recipe, Trigger: r.result.Trigger,
 	}
 	if plan.Name == "" {
 		plan.Name = filepath.Base(plan.Project)
@@ -230,7 +238,7 @@ func look(folder string) *Overview {
 	alive := planned && locked(folder)
 	// The result is saved before the lock ends, so it is read after the lock.
 	result := &Result{}
-	switch err := readJSON(filepath.Join(folder, "result.json"), result); {
+	switch err := readJSON(filepath.Join(folder, resultFile), result); {
 	case err == nil:
 		result.Folder = folder
 		o.Result, o.State = result, result.Status
@@ -259,13 +267,16 @@ func readJSON(name string, value any) error {
 	return json.Unmarshal(data, value)
 }
 
-// WriteWhole replaces a file in one step, so that nobody reads half of it.
+// WriteWhole replaces a file in one step, so that nobody reads half of it, also
+// after a loss of power.
 func WriteWhole(name string, data []byte) error {
 	file, err := os.CreateTemp(filepath.Dir(name), ".new-*")
 	if err != nil {
 		return err
 	}
-	_, err = file.Write(data)
+	if _, err = file.Write(data); err == nil {
+		err = file.Sync()
+	}
 	if closing := file.Close(); err == nil {
 		err = closing
 	}
@@ -286,7 +297,7 @@ type Tail struct {
 
 // OpenLog opens the log of a run at its start.
 func OpenLog(folder string) (*Tail, error) {
-	file, err := os.Open(filepath.Join(folder, "log.jsonl"))
+	file, err := os.Open(filepath.Join(folder, logFile))
 	if err != nil {
 		return nil, err
 	}

@@ -71,6 +71,7 @@ type Work struct {
 	Version string
 	Log     io.Writer
 	Clean   func(context.Context) (removed int, err error) // Removes leftover machines.
+	Recover func() (recovered int, err error)              // Saves results of runs that were cut off. It can be missing.
 	Keeper  Keeper                                         // Starts runs without a person. It can be missing.
 
 	every, look, hang time.Duration // Only tests change these.
@@ -189,10 +190,30 @@ func (w Work) serve(ctx context.Context) error {
 		w.quit()
 	})
 	defer watchdog.Stop()
-	last, trouble := "", ""
+	last, trouble, unsaved := "", "", ""
 	var cleaned time.Time
 	for {
 		watchdog.Reset(w.hang)
+		if w.Recover != nil {
+			recovered, err := w.Recover()
+			if recovered > 0 {
+				what := "1 run that was"
+				if recovered > 1 {
+					what = fmt.Sprintf("%d runs that were", recovered)
+				}
+				w.say("Saved the result of %s cut off.", what)
+				cleaned = time.Time{} // Their machines are probably still there.
+			}
+			problem := ""
+			if err != nil {
+				problem = err.Error()
+			}
+			if problem != unsaved {
+				if unsaved = problem; problem != "" {
+					w.say("The result of a run that was cut off could not be saved: %s", problem)
+				}
+			}
+		}
 		if cleaned.IsZero() || time.Since(cleaned) >= w.every {
 			if problem := w.clean(ctx); problem != last && ctx.Err() == nil {
 				if last = problem; problem != "" {

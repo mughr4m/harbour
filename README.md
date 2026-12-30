@@ -80,7 +80,7 @@ The panel fits a window of 80 columns, works without a mouse, and shows a sign o
 
 `harbour start` sets up a small service on your Mac. It starts when you sign in and needs no administrator rights. The command lists every file and setting that it added, and `harbour stop` removes them again. The first time, macOS may tell you that a background item was added.
 
-The service starts runs on a [schedule](#on-a-schedule). At its start and every 10 minutes, it also removes virtual machines that a crash left behind. `harbour run` and the panel work without it.
+The service starts runs on a [schedule](#on-a-schedule). It also cleans up after a crash. If the process of a run ends early, the service notices it within seconds, removes the virtual machine and saves a result with the status `interrupted`. That result shows which steps had passed. `harbour run` and the panel work without the service, and then the next run does this cleanup.
 
 - `harbour status` shows whether the service is running and which runs are active.
 - `harbour stop` also ends all runs. Each has one minute to finish, or the time that you set with `--wait`, such as `--wait 10m`. After that it is stopped, its virtual machine is removed, and its result says `interrupted`. A run that is still waiting for memory ends at once.

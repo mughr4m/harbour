@@ -38,7 +38,7 @@ func Find(data, id string) (*Result, error) {
 	saved := 0
 	for _, set := range sets {
 		set = slices.DeleteFunc(set, func(folder string) bool {
-			_, err := os.Stat(filepath.Join(folder, "result.json"))
+			_, err := os.Stat(filepath.Join(folder, resultFile))
 			return err != nil
 		})
 		if len(set) > 0 {
@@ -64,7 +64,7 @@ func Find(data, id string) (*Result, error) {
 	var results []*Result
 	for _, folder := range last {
 		result := &Result{}
-		if err := readJSON(filepath.Join(folder, "result.json"), result); err != nil {
+		if err := readJSON(filepath.Join(folder, resultFile), result); err != nil {
 			return nil, fmt.Errorf("the saved result is damaged: %w", err)
 		}
 		result.Folder = folder

@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/mughr4m/harbour/internal/engine"
 )
 
 // TestRunInProcess is a run in a process of its own, for the test below.
@@ -30,7 +32,16 @@ func TestRunInProcess(t *testing.T) {
 	if os.Getenv("HARBOUR_TEST_DEAF") == "" {
 		go func() { <-signals; end(ErrInterrupted) }()
 	}
-	Run(ctx, Options{ID: os.Getenv("HARBOUR_TEST_ID"), Folder: folder, Data: os.Getenv("HARBOUR_TEST_DATA"), Engine: &fake{}})
+	data := os.Getenv("HARBOUR_TEST_DATA")
+	var with engine.Engine = &fake{}
+	if os.Getenv("HARBOUR_TEST_VM") != "" {
+		apple, err := engine.NewApple(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		with = apple
+	}
+	Run(ctx, Options{ID: os.Getenv("HARBOUR_TEST_ID"), Folder: folder, Data: data, Engine: with})
 }
 
 func TestHalt(t *testing.T) {
@@ -109,7 +120,7 @@ type cleaner struct {
 	mu sync.Mutex
 }
 
-func (c *cleaner) Clean(context.Context) (int, error) {
+func (c *cleaner) Clean(context.Context, func(string) bool) (int, error) {
 	if !c.mu.TryLock() {
 		return 0, errors.New("two at once")
 	}

@@ -6,11 +6,13 @@ package run
 import (
 	"context"
 	"fmt"
+	"math/rand/v2"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -416,5 +418,88 @@ steps:
 	if strings.Contains(out, "reached the other site") || strings.Contains(out, "still open") || len(result.Steps) != 5 || result.Steps[2].Name != "First: Say" ||
 		len(result.Steps[1].Blocked) != 1 || !strings.HasPrefix(result.Steps[1].Blocked[0].Site, "example.org") {
 		t.Errorf("%+v\n%s", result.Steps, out)
+	}
+}
+
+// A crash at any moment, also while a machine starts, must leave no machine, no
+// channel, no process and no run without a result after the next cleanup.
+func TestVMCrash(t *testing.T) {
+	if os.Getenv("HARBOUR_VM_TESTS") == "" {
+		t.Skip("set HARBOUR_VM_TESTS=1 to start real virtual machines")
+	}
+	data, err := os.MkdirTemp("", "hb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(data) })
+	apple, err := engine.NewApple(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := apple.Prepare(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	folder := t.TempDir()
+	recipe := "version: 1\nimage: " + testImage + "\nlimits: {memory: 512MB, cpus: 1}\nsteps: [{run: sleep 1}, {run: sleep 40}]"
+	if err := os.WriteFile(filepath.Join(folder, "harbour.yml"), []byte(recipe), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	container := "/opt/homebrew/opt/container/bin/container"
+	const runs = 12
+	var group sync.WaitGroup
+	for i := range runs {
+		id := NewID(time.Now().Add(time.Duration(i) * time.Second))
+		command := inProcess(t, data, id, folder, "HARBOUR_TEST_VM=1")
+		delay := time.Duration(500+rand.IntN(5500)) * time.Millisecond
+		group.Go(func() {
+			time.Sleep(delay)
+			if i%4 == 0 {
+				// The machine disappears, and the run has to notice it by itself.
+				for began := time.Now(); time.Since(began) < 30*time.Second; time.Sleep(50 * time.Millisecond) {
+					if log, _ := os.ReadFile(filepath.Join(data, "runs", id, logFile)); strings.Contains(string(log), `"source":"begin"`) {
+						break
+					}
+				}
+				time.Sleep(delay / 5)
+				_ = exec.Command(container, "kill", "harbour-"+id).Run()
+			} else {
+				_ = command.Process.Kill()
+			}
+			_ = command.Wait()
+		})
+	}
+	group.Wait()
+	machines, err := exec.Command(container, "list", "--all").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := Recover(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	removed, err := Clean(t.Context(), data, apple)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Fprintf(t.Output(), "%d results saved and %d machines removed\n%s", recovered, removed, machines)
+
+	time.Sleep(5 * time.Second) // Something that still starts would appear now.
+	seen, err := NewWatcher(data).Runs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range seen {
+		if o.Result == nil || o.State != Interrupted && o.State != Broken {
+			t.Errorf("%s is %s with the result %+v", o.ID, o.State, o.Result)
+		}
+		if exists, err := apple.Exists(t.Context(), o.ID); err != nil || exists {
+			t.Errorf("the machine of %s is still there: %v", o.ID, err)
+		}
+		if out, _ := exec.Command("pgrep", "-fl", "harbour-"+o.ID).Output(); len(out) != 0 {
+			t.Errorf("a process is left: %s", out)
+		}
+	}
+	if left, _ := filepath.Glob(filepath.Join(data, "*.sock")); len(left) != 0 {
+		t.Errorf("channels were left behind: %v", left)
 	}
 }

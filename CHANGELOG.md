@@ -14,8 +14,9 @@ This file lists the changes that users will notice. The format follows [Keep a C
 - A part can also come from a public Git repository, at one exact commit. It is downloaded once and saved, so later runs work without a network. `harbour parts` downloads the parts of a recipe and shows their inputs, sites and commands
 - `harbour run` shows the run in a live panel, and `harbour` opens the panel for all runs. The panel looks like the setup utility of a BIOS. Its menus show the steps, output, failed tests and kept files, and single keys stop a run or start it again. A run goes on when the panel is closed. `--plain` prints lines instead
 - Several runs share at most half of the computer's memory. A run that does not fit waits for the others, and its result shows the waiting time separately
-- `harbour start` sets up a background service that starts when you sign in, and lists what it added. It removes virtual machines that a crash left behind. `harbour status` shows the service and the active runs
+- `harbour start` sets up a background service that starts when you sign in, and lists what it added. It removes virtual machines that a crash left behind, within seconds. `harbour status` shows the service and the active runs
 - `harbour stop` removes the service and ends all runs, after giving them time to finish. A run that is cut off has the status `interrupted`, which is separate from a failed test and from a run that someone stopped
+- A run that a crash cut off gets a result, with the steps that had passed and the status `interrupted`. If only its virtual machine stops, the status is `error`. Neither counts as a failed test
 - `harbour trigger add` runs a project on a schedule, such as `every 6h` or `0 2 * * *`. One run makes up for the times that passed while the computer was asleep. `harbour trigger` shows the next times, a log with a reason for every start and every skipped time, and can pause all automatic starts
 - A recipe can suggest a schedule with `schedule`. It stays inactive until the owner accepts it, and so does every later change
 - `history: true` in a recipe gives the machine the Git history of the project, with its tags

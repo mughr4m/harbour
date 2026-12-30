@@ -69,8 +69,8 @@ func halt(ctx context.Context, data string, patience, ending time.Duration) erro
 	}
 }
 
-// Clean removes the machines that ended runs left behind. Only one process does
-// this at a time, because two would disturb each other.
+// Clean removes the machines and channels that ended runs left behind. Only one
+// process does this at a time, because two would disturb each other.
 func Clean(ctx context.Context, data string, from engine.Engine) (removed int, err error) {
 	lock, err := os.OpenFile(filepath.Join(data, "clean.lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
@@ -80,7 +80,7 @@ func Clean(ctx context.Context, data string, from engine.Engine) (removed int, e
 	for {
 		err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
-			return from.Clean(ctx)
+			return from.Clean(ctx, func(id string) bool { return wholeID.MatchString(id) && locked(filepath.Join(data, "runs", id)) })
 		}
 		if !errors.Is(err, syscall.EWOULDBLOCK) {
 			return 0, err

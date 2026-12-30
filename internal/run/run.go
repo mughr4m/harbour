@@ -216,6 +216,9 @@ func (r *runner) start(ctx context.Context) error {
 	if err := r.allowed(ctx); err != nil {
 		return err
 	}
+	if _, err := Recover(r.Data); err != nil {
+		r.log.say("", "The result of an earlier run that was cut off could not be saved: %v", err)
+	}
 	if removed, err := Clean(ctx, r.Data, r.Engine); err != nil {
 		return fmt.Errorf("machines of earlier runs could not be removed: %w", err)
 	} else if removed > 0 {
@@ -231,7 +234,7 @@ func (r *runner) start(ctx context.Context) error {
 		return err
 	}
 	r.result.Folder = folder
-	if err := r.log.saveTo(filepath.Join(folder, "log.jsonl")); err != nil {
+	if err := r.log.saveTo(filepath.Join(folder, logFile)); err != nil {
 		return err
 	}
 	return r.announce()
@@ -460,8 +463,12 @@ func (r *runner) inMachine(ctx context.Context, archive io.Reader) (err error) {
 		// This must also work after a cancellation.
 		remove, cancel := context.WithTimeout(context.WithoutCancel(ctx), removeTime)
 		defer cancel()
-		if problem := machine.Destroy(remove); problem != nil && err == nil {
-			err = fmt.Errorf("the virtual machine could not be removed: %w", problem)
+		if problem := machine.Destroy(remove); problem != nil {
+			if err == nil {
+				err = fmt.Errorf("the virtual machine could not be removed: %w", problem)
+			} else {
+				r.log.say("", "The virtual machine could not be removed, and the next cleanup tries again: %v", problem)
+			}
 		}
 	}()
 	if err := r.inside(setup, machine, nil, "user", fmt.Sprint(stepUser), home); err != nil {

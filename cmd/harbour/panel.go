@@ -91,6 +91,7 @@ func openPanel(project, only string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "harbour:", err)
 		return exitProblem
 	}
+	_, _ = run.Recover(data) // The panel also shows runs that have no result.
 	options := panel.Options{Data: data, Launch: func(folder, only string) (*panel.Launched, error) {
 		started, err := launch(folder, only)
 		if err != nil {

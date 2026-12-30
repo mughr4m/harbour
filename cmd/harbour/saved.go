@@ -24,6 +24,9 @@ func saved(flags *flag.FlagSet, args []string, stdout, stderr io.Writer) (result
 	}
 	data, err := dataFolder()
 	if err == nil {
+		// Without the background service, nobody else may have noticed a crash. If
+		// it does not work, the results that exist can still be shown.
+		_, _ = run.Recover(data)
 		result, err = run.Find(data, id)
 	}
 	if err != nil {
