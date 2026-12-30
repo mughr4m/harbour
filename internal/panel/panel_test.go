@@ -57,6 +57,12 @@ func save(t *testing.T, data string, number int, name string, events []run.Event
 	if result != nil {
 		result.ID, result.Project, result.Started = id, plan.Project, started
 		write("result.json", result)
+		if err := os.MkdirAll(filepath.Join(folder, "files"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for _, file := range result.Files {
+			write(filepath.Join("files", file.SHA256), "a file")
+		}
 	} else {
 		write("room", 1<<30)
 		file, err := os.Open(filepath.Join(folder, "run.json"))
@@ -215,7 +221,11 @@ func TestMenus(t *testing.T) {
 	press(m, "left")
 	has(t, m, "> Blocked x")
 	press(m, "right", "right")
-	has(t, m, "dist/app", "5.0 MB", "C Copy Files")
+	has(t, m, "dist/app", "5.0 MB", "1 file, 5.0 MB", "C Copy Files")
+	m.current().Result.Files[0].Pinned = true
+	has(t, m, "[pinned] dist/app")
+	m.current().Result.Files[0].Pinned, m.current().Result.Files[0].Removed = false, true
+	has(t, m, "removed", "0 files, 0 B")
 	press(m, "esc", "home")
 	has(t, m, "Output of Prepare", "> Copied")
 	press(m, "right", "esc", "esc")

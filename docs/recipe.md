@@ -275,9 +275,21 @@ A path starts in the folder of the step. `*` stands for part of a name, `?` for 
 
 - The step fails if one of the paths matches no file. Files are also saved when the command fails, which helps with screenshots and logs.
 - Links are left out, and the log names them. The step fails if a path includes a `.git` folder, because Git can start programs from there.
-- A run, or each version of it, can keep 1000 files and 1 GB. Harbour stores the last 100 runs, up to 5 GB, and then removes the oldest. The versions of one run count as one and are removed together.
+- A run, or each version of it, can keep 1000 files and 1 GB.
+- Kept files expire 30 days after the start of their run. Its result and log stay. The next command or run removes expired files, and so does the background service.
+- Harbour stores the last 100 runs, up to 5 GB, and then removes the oldest. The versions of one run count as one and are removed together.
 
-`harbour files` lists the files of the latest run. `harbour files --to folder` copies them to a new or empty folder and tests their checksums. The files come from the project's code, so open them with the same care.
+`harbour files` lists the files of the latest run, with the day on which they expire. `harbour files --to folder` copies them to a new or empty folder and tests their checksums. The files come from the project's code, so open them with the same care.
+
+A pinned file never expires:
+
+```sh
+harbour files --pin dist/app 20261230-101500-a1b2c3
+```
+
+- A run with a pinned file stays as well, so that the origin of the file is known. Such runs do not count toward the 100 runs and the 5 GB.
+- `--unpin` ends the protection, and `--delete` removes files at once. A pinned file has to be unpinned before it can be deleted.
+- All three take a path or a pattern, as in `keep`. A single `.` stands for all files. Without the number of a run, they apply to the latest one.
 
 ## Test reports
 

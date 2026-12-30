@@ -68,6 +68,7 @@ func Find(data, id string) (*Result, error) {
 			return nil, fmt.Errorf("the saved result is damaged: %w", err)
 		}
 		result.Folder = folder
+		result.describe()
 		results = append(results, result)
 	}
 	if results[0].Set == "" || len(id) > setLength {
@@ -78,8 +79,15 @@ func Find(data, id string) (*Result, error) {
 
 // Export copies the kept files of a run into a new or empty folder, where each
 // version has a folder of its own. It tests every checksum and never replaces a
-// file.
+// file. Files that are gone are left out.
 func Export(result *Result, target string) error {
+	left := len(result.Left())
+	for _, one := range result.Versions {
+		left += len(one.Left())
+	}
+	if left == 0 {
+		return errors.New("no kept file is left, because they expired or were deleted")
+	}
 	entries, err := os.ReadDir(target)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -96,7 +104,7 @@ func Export(result *Result, target string) error {
 	}
 	defer root.Close()
 	for i, one := range result.Versions {
-		if len(one.Files) == 0 {
+		if len(one.Left()) == 0 {
 			continue
 		}
 		if err := exportAll(root, one, fmt.Sprintf("%02d-%s", i+1, unusual.ReplaceAllString(one.VersionName, "-"))); err != nil {
@@ -110,7 +118,7 @@ func Export(result *Result, target string) error {
 var unusual = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 
 func exportAll(root *os.Root, result *Result, into string) error {
-	for _, file := range result.Files {
+	for _, file := range result.Left() {
 		if problem := wrongName(file.Path); problem != "" {
 			return fmt.Errorf("%q was not copied: %s", file.Path, problem)
 		}

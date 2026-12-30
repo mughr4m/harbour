@@ -367,6 +367,13 @@ func TestProblemsWithLeftovers(t *testing.T) {
 		}
 		return 0, errors.New("the engine is broken")
 	}
+	expired := 0
+	work.Expire = func() (int, error) {
+		if expired++; expired == 1 {
+			return 1, nil
+		}
+		return 0, errors.New("the folder is locked")
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	ended := make(chan error, 1)
 	go func() { ended <- work.Serve(ctx) }()
@@ -375,7 +382,8 @@ func TestProblemsWithLeftovers(t *testing.T) {
 	if err := <-ended; err != nil {
 		t.Error("a problem with leftovers ended the service")
 	}
-	if text := log.String(); !strings.Contains(text, "Removed 2 virtual machines") || strings.Count(text, "the engine is broken") != 1 {
+	if text := log.String(); !strings.Contains(text, "Removed 2 virtual machines") || strings.Count(text, "the engine is broken") != 1 ||
+		!strings.Contains(text, "Removed 1 kept file that expired.") || strings.Count(text, "the folder is locked") != 1 {
 		t.Error(text)
 	}
 }

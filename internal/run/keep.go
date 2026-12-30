@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/mughr4m/harbour/internal/engine"
@@ -43,6 +44,11 @@ type File struct {
 	Bytes      int64  `json:"bytes"`
 	SHA256     string `json:"sha256"`
 	Executable bool   `json:"executable,omitempty"`
+
+	// These can change after the run, so they are worked out when a result is read.
+	Pinned  bool       `json:"pinned,omitempty"`
+	Expires *time.Time `json:"expires,omitempty"`
+	Removed bool       `json:"removed,omitempty"`
 }
 
 // Tests sums up the test reports.

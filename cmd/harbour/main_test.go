@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mughr4m/harbour/internal/gate"
 	"github.com/mughr4m/harbour/internal/run"
@@ -202,7 +203,7 @@ func saveSet(t *testing.T) (id string) {
 	t.Helper()
 	data := t.TempDir()
 	t.Setenv("HARBOUR_DATA", data)
-	id = "20260101-000000-abcdef"
+	id = time.Now().UTC().Format("20060102-150405") + "-abcdef"
 	for i, name := range []string{"python 3.12", "python 3.13"} {
 		one := fmt.Sprintf("%s-%02d", id, i+1)
 		folder := filepath.Join(data, "runs", one)
@@ -317,5 +318,35 @@ func TestPartsCannotForgeLines(t *testing.T) {
 	}
 	if needs != 1 || strings.ContainsAny(out.String(), "\x1b\r") || !strings.Contains(out.String(), "  Needs the sites: a.org\n") {
 		t.Errorf("%q", out.String())
+	}
+}
+
+func TestPinnedAndDeletedFiles(t *testing.T) {
+	id := saveSet(t)
+	until := time.Now().UTC().AddDate(0, 0, run.KeepDays).Local().Format("2006-01-02")
+	for _, test := range []struct {
+		args []string
+		code int
+		want string
+	}{
+		{[]string{"files"}, exitPassed, "out/a.txt (until " + until + ")"},
+		{[]string{"files", "--pin", "out", id + "-01"}, exitPassed, "Pinned 1 file of run " + id + "-01."},
+		{[]string{"files"}, exitPassed, "out/a.txt (pinned)"},
+		{[]string{"files", "--json", id + "-01"}, exitPassed, `"pinned":true`},
+		{[]string{"files", "--delete", "."}, exitMistake, "is pinned, so nothing was deleted. To unpin it first: harbour files --unpin out/a.txt " + id + "-01"},
+		{[]string{"files", "--delete", ".", "--unpin", "."}, exitMistake, "cannot be used together"},
+		{[]string{"files", "--unpin", "b.txt"}, exitMistake, "has no kept file b.txt"},
+		{[]string{"files", "--unpin", "."}, exitPassed, "Unpinned 2 files"},
+		{[]string{"files", "--delete", ".", id + "-01"}, exitPassed, "Deleted 1 file of run " + id + "-01."},
+		{[]string{"files", id + "-01"}, exitPassed, "out/a.txt (removed)"},
+		{[]string{"files", "--to", filepath.Join(t.TempDir(), "a"), id + "-01"}, exitMistake, "expired or were deleted"},
+		{[]string{"show", id + "-01"}, exitPassed, "The kept files expired or were deleted."},
+		{[]string{"files", "--delete", "out/a.txt", "--json"}, exitPassed, `"removed":true`},
+	} {
+		var out, errors bytes.Buffer
+		code := command(test.args, &out, &errors)
+		if code != test.code || !strings.Contains(out.String()+errors.String(), test.want) {
+			t.Errorf("%v: %d %s%s", test.args, code, &out, &errors)
+		}
 	}
 }
