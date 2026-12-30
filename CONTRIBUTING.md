@@ -19,7 +19,7 @@ Invitations are the maintainer's decision and usually follow helpful issues or d
 
 1. Pick an issue and agree on the approach there. Planned issues are proposals until then. Start with one whose "Depends on" issues are closed.
 2. Create a branch from `main` named `type/short-name`, such as `fix/log-limit`. The types are `build`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`, `refactor`, `revert`, `style` and `test`.
-3. Keep the change to one purpose. Add tests, and update the documents and [CHANGELOG.md](CHANGELOG.md) if users will notice it.
+3. Keep the change to one purpose. Add tests, and update the documents and [CHANGELOG.md](CHANGELOG.md) if users will notice it. Update the checkboxes of every issue that the change affects.
 4. Open a pull request. Its title follows [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), such as `fix: stop logs at the limit`. Link the issue with `Closes #12`.
 5. The checks must pass and the maintainer must approve before it is merged.
 
