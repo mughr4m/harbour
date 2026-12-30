@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -22,6 +23,7 @@ import (
 	"github.com/mughr4m/harbour/internal/gate"
 	"github.com/mughr4m/harbour/internal/guest"
 	"github.com/mughr4m/harbour/internal/junit"
+	"github.com/mughr4m/harbour/internal/parts"
 	"github.com/mughr4m/harbour/internal/recipe"
 	"github.com/mughr4m/harbour/internal/source"
 )
@@ -147,7 +149,7 @@ func Run(ctx context.Context, options Options) *Result {
 		options.ID = NewID(time.Now())
 	}
 	r := newRunner(options)
-	err := r.load()
+	err := r.load(ctx)
 	if err == nil && (len(r.recipe.Versions) > 0 || r.Only != "") {
 		return r.versions(ctx)
 	}
@@ -260,7 +262,7 @@ func (r *runner) download(ctx context.Context) (err error) {
 }
 
 // load finds and reads the recipe.
-func (r *runner) load() error {
+func (r *runner) load(ctx context.Context) error {
 	if len(r.ID) != setLength || !wholeID.MatchString(r.ID) {
 		return stop(Invalid, "%q is not the number of a run", r.ID)
 	}
@@ -269,7 +271,8 @@ func (r *runner) load() error {
 		return stop(Invalid, "%v", err)
 	}
 	r.result.Project = project
-	found, err := Load(project)
+	say := func(format string, args ...any) { r.log.say("", format, args...) }
+	found, err := Prepare(ctx, project, r.Data, say)
 	var problems recipe.Problems
 	if errors.As(err, &problems) {
 		r.result.Problems = problems
@@ -287,38 +290,82 @@ func (r *runner) use(recipe *recipe.Recipe) {
 }
 
 // Load reads the recipe in a project's root folder, with the parts that it uses.
-// It reads only files of the project.
-func Load(project string) (*recipe.Recipe, error) {
+// It reads only files of the project and parts that were downloaded before.
+func Load(project, data string) (*recipe.Recipe, error) {
+	return read(project, data, recipe.Parse)
+}
+
+// Prepare is Load, and also downloads the parts that are missing. It does this
+// only for a recipe without mistakes.
+func Prepare(ctx context.Context, project, data string, say func(format string, args ...any)) (*recipe.Recipe, error) {
+	return prepare(ctx, project, data, say, recipe.Parse)
+}
+
+// Parts reads the parts that a recipe names, and downloads what is missing.
+func Parts(ctx context.Context, project, data string, say func(format string, args ...any)) ([]recipe.Part, error) {
+	return prepare(ctx, project, data, say, recipe.Parts)
+}
+
+func prepare[T any](ctx context.Context, project, data string, say func(string, ...any), parse func([]byte, recipe.Reader) (T, error)) (T, error) {
+	found, err := read(project, data, parse)
+	var missing *recipe.Missing
+	if !errors.As(err, &missing) {
+		return found, err
+	}
+	store := parts.NewStore(data)
+	for i, origin := range missing.Parts {
+		if slices.Contains(missing.Parts[:i], origin) {
+			continue
+		}
+		say("Downloading the part %s from %s. This happens once.", origin.File, origin.Repository)
+		if err := store.Fetch(ctx, origin); err != nil {
+			return found, err
+		}
+	}
+	return read(project, data, parse)
+}
+
+func read[T any](project, data string, parse func([]byte, recipe.Reader) (T, error)) (found T, err error) {
 	root, err := os.OpenRoot(project)
+	if err != nil {
+		return found, err
+	}
+	defer root.Close()
+	reader := &reader{root, parts.NewStore(data)}
+	content, err := reader.File(recipe.FileName)
+	if err != nil {
+		return found, fmt.Errorf("%s cannot be read: %w", recipe.FileName, err)
+	}
+	return parse(content, reader)
+}
+
+// reader finds the files that make up a recipe.
+type reader struct {
+	root  *os.Root
+	store *parts.Store
+}
+
+func (r *reader) Stored(origin recipe.Origin) ([]byte, error) { return r.store.Read(origin) }
+
+func (r *reader) File(name string) ([]byte, error) {
+	// Opening a pipe would otherwise wait for someone to write into it.
+	file, err := r.root.OpenFile(filepath.FromSlash(name), os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		// The library has no value to compare this error with.
+		if strings.Contains(err.Error(), "path escapes") {
+			return nil, errors.New("it is a link that leaves the project. Use a copy, or a relative link inside the project")
+		}
+		return nil, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close()
-	read := func(name string) ([]byte, error) {
-		// Opening a pipe would otherwise wait for someone to write into it.
-		file, err := root.OpenFile(filepath.FromSlash(name), os.O_RDONLY|syscall.O_NONBLOCK, 0)
-		if err != nil {
-			// The library has no value to compare this error with.
-			if strings.Contains(err.Error(), "path escapes") {
-				return nil, errors.New("it is a link that leaves the project. Use a copy, or a relative link inside the project")
-			}
-			return nil, err
-		}
-		defer file.Close()
-		info, err := file.Stat()
-		if err != nil {
-			return nil, err
-		}
-		if !info.Mode().IsRegular() {
-			return nil, errors.New("it is not a file")
-		}
-		return io.ReadAll(io.LimitReader(file, 1<<20))
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("it is not a file")
 	}
-	data, err := read(recipe.FileName)
-	if err != nil {
-		return nil, fmt.Errorf("%s cannot be read: %w", recipe.FileName, err)
-	}
-	return recipe.Parse(data, read)
+	return io.ReadAll(io.LimitReader(file, 1<<20))
 }
 
 // allowed refuses a recipe that asks for more than half of the memory or for

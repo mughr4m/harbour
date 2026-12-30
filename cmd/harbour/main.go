@@ -31,6 +31,7 @@ Usage:
   harbour run [--json] [--plain] [--only version] [folder]
                                            Run the recipe of a project
   harbour check [--json] [--plan] [folder] Check the recipe without running it
+  harbour parts [--json] [folder]          Show the parts of a recipe and what they need
   harbour show [--json] [--log] [run]      Show a finished run, or its whole log
   harbour files [--json] [--to folder] [run]
                                            List or copy the files that a run kept
@@ -51,6 +52,10 @@ by its number, or by the start of it. Without one, the latest run is used.
 
 A recipe can list several versions of a tool, and then runs once for each. With
 --only, it runs just for the versions with that name or value, such as 3.13.
+
+A recipe can use steps from other files, which are called parts. harbour parts
+downloads those of Git repositories, and so does harbour run. Later runs use the
+saved copy.
 
 In a terminal, harbour run opens the live panel. A run goes on when the panel is
 closed. With --plain, or when a program reads the output, it prints lines.
@@ -109,6 +114,8 @@ func command(args []string, stdout, stderr io.Writer) int {
 		return runCommand(args[1:], stdout, stderr)
 	case "check":
 		return checkCommand(args[1:], stdout, stderr)
+	case "parts":
+		return partsCommand(args[1:], stdout, stderr)
 	case "show":
 		return showCommand(args[1:], stdout, stderr)
 	case "files":
@@ -169,10 +176,17 @@ func runCommand(args []string, stdout, stderr io.Writer) int {
 	if *background == "" && !*asJSON && !*plain && interactive(stdout) {
 		// A mistake is easier to read as plain lines.
 		if root, err := source.FindRoot(project, recipe.FileName); err == nil {
-			if read, err := run.Load(root); err == nil {
+			read, err := prepare(root, stdout)
+			var problems recipe.Problems
+			switch {
+			case errors.Is(err, context.Canceled):
+				return exitCanceled
+			case err == nil:
 				if _, err = run.Pick(read, *only); err == nil {
 					return openPanel(root, *only, stdout, stderr)
 				}
+			case !errors.As(err, &problems):
+				return problem(stderr, err)
 			}
 		}
 	}
@@ -201,6 +215,21 @@ func runCommand(args []string, stdout, stderr io.Writer) int {
 		show.result(result)
 	}
 	return exitCodes[result.Status]
+}
+
+// prepare reads a recipe, and downloads its missing parts before the panel opens.
+func prepare(project string, stdout io.Writer) (*recipe.Recipe, error) {
+	data, err := dataFolder()
+	if err != nil {
+		return nil, err
+	}
+	ctx, release := stoppable()
+	defer release()
+	return run.Prepare(ctx, project, data, sayTo(stdout))
+}
+
+func sayTo(out io.Writer) func(string, ...any) {
+	return func(format string, args ...any) { fmt.Fprintf(out, format+"\n", args...) }
 }
 
 // stoppable ends when a person or the system stops this program. The system
@@ -257,7 +286,10 @@ func checkCommand(args []string, stdout, stderr io.Writer) int {
 	project, err := source.FindRoot(start, recipe.FileName)
 	var read *recipe.Recipe
 	if err == nil {
-		read, err = run.Load(project)
+		var data string
+		if data, err = dataFolder(); err == nil {
+			read, err = run.Load(project, data)
+		}
 	}
 	switch {
 	case errors.As(err, &checked.Problems):

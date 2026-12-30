@@ -137,7 +137,7 @@ type addition struct {
 }
 
 func (a *addition) run(data string, stdout, stderr io.Writer) int {
-	made, code, err := a.make()
+	made, code, err := a.make(data)
 	if err != nil {
 		fmt.Fprintln(stderr, "harbour:", err)
 		return code
@@ -171,12 +171,12 @@ func (a *addition) run(data string, stdout, stderr io.Writer) int {
 }
 
 // make checks everything while the owner is here to correct it.
-func (a *addition) make() (*trigger.Trigger, int, error) {
+func (a *addition) make(data string) (*trigger.Trigger, int, error) {
 	project, err := source.FindRoot(a.folder, recipe.FileName)
 	if err != nil {
 		return nil, exitMistake, err
 	}
-	read, err := run.Load(project)
+	read, err := run.Load(project, data)
 	if err == nil {
 		_, err = run.Pick(read, a.only)
 	}
@@ -289,7 +289,7 @@ func listTriggers(data string, list *trigger.List, asJSON bool, stdout, stderr i
 			one.Next = &next
 		}
 		if t.Suggested {
-			if read, err := run.Load(t.Folder); err == nil && read.Schedule != t.Schedule {
+			if read, err := run.Load(t.Folder, data); err == nil && read.Schedule != t.Schedule {
 				if one.Suggestion = read.Schedule; read.Schedule == "" {
 					one.Suggestion = "none"
 				}

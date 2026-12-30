@@ -16,11 +16,18 @@ import (
 // files stands for the files of a project.
 type files map[string]string
 
-func (f files) read(name string) ([]byte, error) {
+func (f files) File(name string) ([]byte, error) {
 	if text, ok := f[name]; ok {
 		return []byte(text), nil
 	}
 	return nil, fs.ErrNotExist
+}
+
+func (f files) Stored(origin Origin) ([]byte, error) {
+	if text, ok := f[origin.String()]; ok {
+		return []byte(text), nil
+	}
+	return nil, ErrNotStored
 }
 
 const checksPart = `version: 1
@@ -58,7 +65,7 @@ steps:
     network: ["*.npmjs.org"]
   - {name: Pack, run: a}
   - {name: Late, run: a, needs: [Web, Pack]}
-`), files{"ci/checks.yml": checksPart}.read)
+`), files{"ci/checks.yml": checksPart})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +105,7 @@ steps:
   - {name: A, use: echo, with: {TEXT: "a; $(id)"}, needs: []}
   - {name: B, use: echo, with: {TEXT: 3.10}, needs: []}
   - {name: C, use: echo, with: {TEXT: }, needs: [A]}
-`), files{"echo.yaml": "version: 1\ninputs: {TEXT: }\nsteps: [{run: echo \"$TEXT\"}, {name: More, run: ls, needs: []}]\n"}.read)
+`), files{"echo.yaml": "version: 1\ninputs: {TEXT: }\nsteps: [{run: echo \"$TEXT\"}, {name: More, run: ls, needs: []}]\n"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,6 +154,7 @@ func TestPartMistakes(t *testing.T) {
 		"other sites":        {"different-networks", "", "version: 1\nsteps: [{run: ls, network: [a.org]}]\n", "run: ls}, {use: p, needs: [], network: [a.org]"},
 		"too many":           {"too-many-steps", "", many, "use: p}, {use: p"},
 		"bad default":        {"wrong-input", "ci/p.yml", "version: 1\ninputs: {A: {type: number, default: b}}\nsteps: [{run: ls}]\n", "use: p"},
+		"two-line text":      {"wrong-name", "ci/p.yml", "version: 1\ninputs: {A: {about: \"a\\nb\"}}\nsteps: [{run: ls}]\n", "use: p, with: {A: c}"},
 		"bad type":           {"wrong-type", "ci/p.yml", "version: 1\ninputs: {A: {type: file}}\nsteps: [{run: ls}]\n", "use: p"},
 		"bad input name":     {"wrong-variable", "ci/p.yml", "version: 1\ninputs: {a-b: {}}\nsteps: [{run: ls}]\n", "use: p"},
 		"input and variable": {"hidden-input", "ci/p.yml", "version: 1\ninputs: {A: {}}\nsteps: [{run: ls, env: {A: b}}]\n", "use: p, with: {A: c}"},
@@ -162,7 +170,7 @@ func TestPartMistakes(t *testing.T) {
 		"different networks": {"different-networks", "ci/p.yml", "version: 1\nsteps: [{run: ls, network: [a.org]}, {run: ls, needs: []}]\n", "use: p, network: [a.org]"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := Parse([]byte("version: 1\nimage: debian:13\nenv: {LISTED: [a, b]}\nparts: {p: ci/p.yml}\nsteps: [{"+test.step+"}]\n"), files{"ci/p.yml": test.part}.read)
+			_, err := Parse([]byte("version: 1\nimage: debian:13\nenv: {LISTED: [a, b]}\nparts: {p: ci/p.yml}\nsteps: [{"+test.step+"}]\n"), files{"ci/p.yml": test.part})
 			var problems Problems
 			if !errors.As(err, &problems) || !slices.ContainsFunc(problems, func(p Problem) bool { return p.Code == test.code && p.File == test.file }) {
 				t.Fatalf("want %s in %q, got %v", test.code, test.file, err)
@@ -175,16 +183,26 @@ func TestPartMistakes(t *testing.T) {
 	}
 }
 
+// asking notes the files that are asked for, and has none.
+type asking struct{ names *[]string }
+
+func (a asking) File(name string) ([]byte, error) {
+	*a.names = append(*a.names, name)
+	return nil, fs.ErrNotExist
+}
+
+func (a asking) Stored(origin Origin) ([]byte, error) {
+	*a.names = append(*a.names, origin.String())
+	return nil, ErrNotStored
+}
+
 func TestPartFiles(t *testing.T) {
 	for text, code := range map[string]string{
 		"../other.yml": "wrong-part", "/etc/x.yml": "wrong-part", `ci\x.yml`: "wrong-part", "ci/x.txt": "wrong-part", "ci": "wrong-part",
-		"ci/missing.yml": "wrong-part", "a/../../x.yml": "wrong-part", "{git: a}": "wrong-type", "": "missing-value",
+		"ci/missing.yml": "wrong-part", "a/../../x.yml": "wrong-part", "[a]": "wrong-type", "": "missing-value",
 	} {
 		asked := []string{}
-		_, err := Parse([]byte("version: 1\nimage: debian:13\nparts:\n  p: "+text+"\nsteps: [{use: p}]\n"), func(name string) ([]byte, error) {
-			asked = append(asked, name)
-			return nil, fs.ErrNotExist
-		})
+		_, err := Parse([]byte("version: 1\nimage: debian:13\nparts:\n  p: "+text+"\nsteps: [{use: p}]\n"), asking{&asked})
 		var problems Problems
 		if !errors.As(err, &problems) || len(problems) != 1 || problems[0].Code != code || problems[0].Line != 4 {
 			t.Errorf("%q: %v", text, err)
@@ -199,7 +217,7 @@ func TestPartFiles(t *testing.T) {
 func TestMissingSiteFix(t *testing.T) {
 	project := files{"p.yml": "version: 1\nsteps: [{run: ls, network: [\"*.a.org\", b.org]}, {run: ls, network: [b.org, \"c.org:8443\"]}]\n"}
 	head := "version: 1\nimage: debian:13\nparts: {p: p.yml}\nsteps:\n- name: A\n  use: p\n"
-	_, err := Parse([]byte(head+"  network: [d.org]\n"), project.read)
+	_, err := Parse([]byte(head+"  network: [d.org]\n"), project)
 	var problems Problems
 	if !errors.As(err, &problems) || len(problems) != 1 {
 		t.Fatal(err)
@@ -208,7 +226,7 @@ func TestMissingSiteFix(t *testing.T) {
 	if line = strings.TrimSuffix(line, `"`); line != `network: [d.org, "*.a.org", b.org, c.org:8443]` {
 		t.Errorf("fix: %s", line)
 	}
-	if _, err := Parse([]byte(head+"  "+line+"\n"), project.read); err != nil {
+	if _, err := Parse([]byte(head+"  "+line+"\n"), project); err != nil {
 		t.Error(err)
 	}
 }
@@ -218,7 +236,7 @@ func FuzzPart(f *testing.F) {
 	f.Fuzz(func(t *testing.T, part, with []byte) {
 		start := time.Now()
 		recipe := "version: 1\nimage: debian:13\nparts: {p: p.yml}\nsteps: [{use: p, with: {" + string(with) + "}}, {use: p, needs: []}]\n"
-		r, err := Parse([]byte(recipe), files{"p.yml": string(part)}.read)
+		r, err := Parse([]byte(recipe), files{"p.yml": string(part)})
 		if took := time.Since(start); took > time.Second {
 			t.Fatalf("reading took %v", took)
 		}
@@ -256,8 +274,103 @@ func TestCoveredSites(t *testing.T) {
 }
 
 func TestPartWithSeveralImages(t *testing.T) {
-	r, err := Parse([]byte("version: 1\nimage: [debian:12, debian:13]\nparts: {p: p.yml}\nsteps: [{use: p}]\n"), files{"p.yml": "version: 1\ninputs: {image: {default: a}}\nsteps: [{run: ls}]\n"}.read)
+	r, err := Parse([]byte("version: 1\nimage: [debian:12, debian:13]\nparts: {p: p.yml}\nsteps: [{use: p}]\n"), files{"p.yml": "version: 1\ninputs: {image: {default: a}}\nsteps: [{run: ls}]\n"})
 	if err != nil || len(r.Versions) != 2 || r.Steps[0].Env["image"] != "a" {
 		t.Errorf("%+v, %v", r, err)
+	}
+}
+
+const oneCommit = "0123456789012345678901234567890123456789" // YAML could take it for a number.
+
+func fromGit(git, commit, file string) string {
+	return "version: 1\nimage: debian:13\nparts:\n  p: {git: " + git + ", commit: " + commit + ", file: " + file + "}\nsteps: [{name: A, use: p}, {run: ls, needs: [A]}]\n"
+}
+
+func TestPartFromGit(t *testing.T) {
+	text := fromGit("https://example.com/a/b", oneCommit, "ci/p.yml")
+	origin := Origin{Repository: "https://example.com/a/b", Commit: oneCommit, File: "ci/p.yml"}
+
+	_, err := Parse([]byte(text), files{})
+	var missing *Missing
+	if !errors.As(err, &missing) || len(missing.Parts) != 1 || missing.Parts[0] != origin || missing.Problems[0].Code != "missing-download" {
+		t.Errorf("before the download: %v", err)
+	}
+	var problems Problems
+	if !errors.As(err, &problems) || len(problems) != 1 {
+		t.Errorf("other callers see no problem: %v", err)
+	}
+	// With another mistake, nothing may be downloaded.
+	if _, err := Parse([]byte(text+"other: x\n"), files{}); errors.As(err, &missing) || !errors.As(err, &problems) || len(problems) != 2 {
+		t.Errorf("with a mistake: %v", err)
+	}
+
+	r, err := Parse([]byte(text), files{origin.String(): "version: 1\nsteps: [{run: ls}]\n"})
+	if err != nil || len(r.Steps) != 2 || r.Steps[0].Part != origin.String() {
+		t.Errorf("%+v, %v", r, err)
+	}
+	// It gets no more rights than a file of the project.
+	_, err = Parse([]byte(text), files{origin.String(): "version: 1\nsteps: [{run: ls, network: [c.org]}]\n"})
+	if !errors.As(err, &problems) || problems[0].Code != "missing-site" {
+		t.Errorf("an unapproved site: %v", err)
+	}
+	_, err = Parse([]byte(text), files{origin.String(): "version: 1\nsteps: []\n"})
+	if !errors.As(err, &problems) || problems[0].File != "example.com/a/b@012345678901:ci/p.yml" {
+		t.Errorf("a mistake in the part: %v", err)
+	}
+}
+
+func TestWrongOrigins(t *testing.T) {
+	const good = "https://example.com/a/b"
+	for name, test := range map[string]struct{ code, text string }{
+		"other protocol": {"wrong-part", fromGit("http://example.com/a/b", oneCommit, "p.yml")},
+		"ssh":            {"wrong-part", fromGit("git@example.com:a/b", oneCommit, "p.yml")},
+		"program":        {"wrong-part", fromGit("\"ext::sh -c id\"", oneCommit, "p.yml")},
+		"file":           {"wrong-part", fromGit("file:///etc", oneCommit, "p.yml")},
+		"option":         {"wrong-part", fromGit("--upload-pack=id", oneCommit, "p.yml")},
+		"password":       {"wrong-part", fromGit("https://me:x@example.com/a", oneCommit, "p.yml")},
+		"port":           {"wrong-part", fromGit("https://example.com:22/a", oneCommit, "p.yml")},
+		"address":        {"wrong-part", fromGit("https://127.0.0.1/a", oneCommit, "p.yml")},
+		"short address":  {"wrong-part", fromGit("https://localhost/a", oneCommit, "p.yml")},
+		"pattern":        {"wrong-part", fromGit("https://*.example.com/a", oneCommit, "p.yml")},
+		"large letters":  {"wrong-part", fromGit("https://Example.com/a", oneCommit, "p.yml")},
+		"question":       {"wrong-part", fromGit("\"https://example.com/a?b\"", oneCommit, "p.yml")},
+		"up":             {"wrong-part", fromGit("https://example.com/a/../b", oneCommit, "p.yml")},
+		"no path":        {"wrong-part", fromGit("https://example.com", oneCommit, "p.yml")},
+		"two lines":      {"wrong-part", fromGit("\"https://example.com/a\\nb\"", oneCommit, "p.yml")},
+		"long":           {"wrong-part", fromGit("https://example.com/"+strings.Repeat("a", 300), oneCommit, "p.yml")},
+		"branch":         {"wrong-commit", fromGit(good, "main", "p.yml")},
+		"short commit":   {"wrong-commit", fromGit(good, oneCommit[:12], "p.yml")},
+		"list":           {"wrong-commit", fromGit(good, "["+oneCommit+"]", "p.yml")},
+		"file outside":   {"wrong-part", fromGit(good, oneCommit, "../p.yml")},
+		"other file":     {"wrong-part", fromGit(good, oneCommit, "p.sh")},
+		"no commit":      {"wrong-part", strings.Replace(fromGit(good, oneCommit, "p.yml"), ", commit: "+oneCommit, "", 1)},
+		"other key":      {"unknown-key", fromGit(good, oneCommit, "p.yml, tag: v1")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var asked []string
+			_, err := Parse([]byte(test.text), asking{&asked})
+			var problems Problems
+			var missing *Missing
+			if !errors.As(err, &problems) || len(problems) != 1 || problems[0].Code != test.code || errors.As(err, &missing) || len(asked) != 0 {
+				t.Errorf("want one %s, got %v, asked for %v", test.code, err, asked)
+			}
+		})
+	}
+}
+
+func TestShowParts(t *testing.T) {
+	// The step does not use it correctly yet, and that is no problem here.
+	parts, err := Parts([]byte("version: 1\nparts: {b: b.yml, a: ci/checks.yml}\nsteps: [{use: a}]\n"), files{
+		"ci/checks.yml": checksPart, "b.yml": "version: 1\nsteps: [{run: ls, root: true}]\n",
+	})
+	if err != nil || len(parts) != 2 || parts[0].Name != "a" || !parts[1].Root || parts[0].Root {
+		t.Fatalf("%+v, %v", parts, err)
+	}
+	a := parts[0]
+	if len(a.Inputs) != 4 || !a.Inputs[0].Required || a.Inputs[0].About != "The npm script to run" || a.Inputs[1].Default != "2" || !slices.Equal(a.Network, []string{"registry.npmjs.org"}) {
+		t.Errorf("%+v", a)
+	}
+	if parts, err := Parts([]byte("version: 1\nsteps: [{run: ls}]\n"), files{}); err != nil || len(parts) != 0 {
+		t.Errorf("%v, %v", parts, err)
 	}
 }
