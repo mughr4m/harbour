@@ -21,6 +21,7 @@ import (
 	"github.com/mughr4m/harbour/internal/engine"
 	"github.com/mughr4m/harbour/internal/junit"
 	"github.com/mughr4m/harbour/internal/logsafe"
+	"github.com/mughr4m/harbour/internal/phrase"
 	"github.com/mughr4m/harbour/internal/pick"
 	"github.com/mughr4m/harbour/internal/recipe"
 )
@@ -130,7 +131,7 @@ func (r *runner) receive(d *delivery, in io.Reader) error {
 	var links []string
 	defer func() {
 		if len(links) > 0 {
-			r.log.say(d.step.Name, "Left out %d %s: %s", len(links), plural(len(links), "link", "links"), some(links))
+			r.log.say(d.step.Name, "Left out %d %s: %s", len(links), phrase.Plural(len(links), "link", "links"), some(links))
 		}
 	}()
 	for {
@@ -265,7 +266,7 @@ func judge(step recipe.Step, code int, d *delivery) error {
 			}
 		}
 	}
-	tests := fmt.Sprintf("%d failed %s", failed, plural(failed, "test", "tests"))
+	tests := fmt.Sprintf("%d failed %s", failed, phrase.Plural(failed, "test", "tests"))
 	switch {
 	case code != 0 && failed > 0:
 		return stop(Failed, "%q ended with exit code %d and %s", step.Name, code, tests)

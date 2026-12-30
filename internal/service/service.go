@@ -108,7 +108,7 @@ func (w Work) Serve(ctx context.Context) error {
 	if err := w.serve(ctx); err != nil {
 		w.say("The service ended: %v", err)
 		past.Reason = err.Error()
-		return errors.Join(err, save(list, past))
+		return errors.Join(err, run.WriteJSON(list, past))
 	}
 	w.say("The service was asked to end.")
 	return remove(list)
@@ -152,7 +152,7 @@ func (w Work) count(now time.Time) (*starts, error) {
 	} else {
 		past.Times = append(past.Times, now)
 	}
-	return past, save(name, past)
+	return past, run.WriteJSON(name, past)
 }
 
 func (s *starts) why() string {
@@ -178,7 +178,7 @@ func (w Work) serve(ctx context.Context) error {
 		defer w.Keeper.End()
 	}
 	state := State{Process: os.Getpid(), Version: w.Version, Started: time.Now().UTC()}
-	if err := save(filepath.Join(folder(w.Data), stateFile), state); err != nil {
+	if err := run.WriteJSON(filepath.Join(folder(w.Data), stateFile), state); err != nil {
 		return err
 	}
 	w.say("Harbour %s is ready.", w.Version)
@@ -310,14 +310,6 @@ func readStarts(name string) (*starts, error) {
 		err = json.Unmarshal(text, past)
 	}
 	return past, err
-}
-
-func save(name string, value any) error {
-	text, err := json.Marshal(value)
-	if err != nil {
-		return err
-	}
-	return run.WriteWhole(name, append(text, '\n'))
 }
 
 func remove(name string) error {

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mughr4m/harbour/internal/phrase"
 	"github.com/mughr4m/harbour/internal/run"
 )
 
@@ -116,7 +117,7 @@ func (k *Keeper) Begin() error {
 	return k.save()
 }
 
-func (k *Keeper) save() error { return save(filepath.Join(k.Folder, stateFile), k.state) }
+func (k *Keeper) save() error { return run.WriteJSON(filepath.Join(k.Folder, stateFile), k.state) }
 
 // Tick looks at the clock and starts what is due.
 func (k *Keeper) Tick(now time.Time) error {
@@ -217,7 +218,7 @@ func (k *Keeper) act(t *Trigger, past *Past, paused bool, due int, late bool, no
 		}
 	}
 	past.Starts = recent
-	missed := fmt.Sprintf("%d %s passed while the computer was asleep or off", due, plural(due, "time", "times"))
+	missed := fmt.Sprintf("%d %s passed while the computer was asleep or off", due, phrase.Plural(due, "time", "times"))
 	if due == mostCount {
 		missed = "more than " + missed
 	}
@@ -234,7 +235,7 @@ func (k *Keeper) act(t *Trigger, past *Past, paused bool, due int, late bool, no
 	case k.busy(t.ID, past.Run):
 		skip = fmt.Sprintf("run %s of this trigger is still active", past.Run)
 	case len(past.Starts) >= t.Most:
-		skip = fmt.Sprintf("it reached its limit of %d %s in an hour", t.Most, plural(t.Most, "start", "starts"))
+		skip = fmt.Sprintf("it reached its limit of %d %s in an hour", t.Most, phrase.Plural(t.Most, "start", "starts"))
 	}
 	if skip != "" {
 		return note(k.Data, Entry{Time: now, Trigger: t.ID, Event: Skipped, Reason: skip})
@@ -356,11 +357,4 @@ func Explain(code int, output string) string {
 		text = fmt.Sprintf("it ended with code %d and without a reason", code)
 	}
 	return strings.TrimPrefix(text, "harbour: ")
-}
-
-func plural(n int, one, many string) string {
-	if n == 1 {
-		return one
-	}
-	return many
 }

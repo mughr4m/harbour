@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/mughr4m/harbour/internal/phrase"
 	"github.com/mughr4m/harbour/internal/run"
 )
 
@@ -137,7 +138,7 @@ func filesCommand(args []string, stdout, stderr io.Writer) int {
 		}
 		_ = json.NewEncoder(stdout).Encode(all)
 	case *target != "":
-		fmt.Fprintf(stdout, "Copied %s to %s. Every checksum is correct.\n", count(total, "file"), *target)
+		fmt.Fprintf(stdout, "Copied %s to %s. Every checksum is correct.\n", phrase.Count(total, "file"), *target)
 	case total == 0:
 		fmt.Fprintf(stdout, "Run %s kept no files.\n", result.ID)
 	default:
@@ -146,26 +147,9 @@ func filesCommand(args []string, stdout, stderr io.Writer) int {
 				fmt.Fprintln(stdout, one.VersionName)
 			}
 			for _, file := range one.Files {
-				fmt.Fprintf(stdout, "%s  %9s  %s\n", file.SHA256[:min(12, len(file.SHA256))], sizeText(file.Bytes), file.Path)
+				fmt.Fprintf(stdout, "%s  %9s  %s\n", file.SHA256[:min(12, len(file.SHA256))], phrase.Size(file.Bytes), file.Path)
 			}
 		}
 	}
 	return exitPassed
-}
-
-func count(n int, what string) string {
-	if n == 1 {
-		return "1 " + what
-	}
-	return fmt.Sprintf("%d %ss", n, what)
-}
-
-func sizeText(n int64) string {
-	switch {
-	case n >= 1<<20:
-		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
-	case n >= 1<<10:
-		return fmt.Sprintf("%.1f KB", float64(n)/(1<<10))
-	}
-	return fmt.Sprintf("%d B", n)
 }

@@ -11,6 +11,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/mughr4m/harbour/internal/phrase"
 	"github.com/mughr4m/harbour/internal/recipe"
 	"github.com/mughr4m/harbour/internal/run"
 	"github.com/mughr4m/harbour/internal/source"
@@ -64,7 +65,7 @@ func partsCommand(args []string, stdout, stderr io.Writer) int {
 }
 
 func showPart(out io.Writer, part recipe.Part) {
-	fmt.Fprintf(out, "%s: %s from ", part.Name, count(len(part.Steps), "step"))
+	fmt.Fprintf(out, "%s: %s from ", part.Name, phrase.Count(len(part.Steps), "step"))
 	if part.Origin == nil {
 		fmt.Fprintln(out, plainText(part.File))
 	} else {

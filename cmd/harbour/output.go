@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mughr4m/harbour/internal/logsafe"
+	"github.com/mughr4m/harbour/internal/phrase"
 	"github.com/mughr4m/harbour/internal/run"
 )
 
@@ -114,7 +115,7 @@ func (p *printer) versions(result *run.Result) {
 	for _, one := range result.Versions {
 		line := one.VersionName + " " + seconds(one.Milliseconds)
 		if one.Tests != nil {
-			line += fmt.Sprintf(", %s, %d failed", count(one.Tests.Passed+one.Tests.Failed+one.Tests.Skipped, "test"), one.Tests.Failed)
+			line += fmt.Sprintf(", %s, %d failed", phrase.Count(one.Tests.Passed+one.Tests.Failed+one.Tests.Skipped, "test"), one.Tests.Failed)
 		}
 		if one.Status == run.Passed {
 			line = p.paint("32", "✓ "+line)
@@ -129,7 +130,7 @@ func (p *printer) versions(result *run.Result) {
 	}
 	fmt.Fprintln(p.out)
 	if kept > 0 {
-		fmt.Fprintf(p.out, "Kept %s. To copy them: harbour files --to <folder> %s\n\n", count(kept, "file"), result.ID)
+		fmt.Fprintf(p.out, "Kept %s. To copy them: harbour files --to <folder> %s\n\n", phrase.Count(kept, "file"), result.ID)
 	}
 	p.outcome(result)
 	example := max(slices.IndexFunc(result.Versions, func(one *run.Result) bool { return one.Status != run.Passed }), 0)
@@ -160,7 +161,7 @@ func (p *printer) one(result *run.Result) {
 		for _, file := range result.Files {
 			size += file.Bytes
 		}
-		fmt.Fprintf(p.out, "Kept %s (%s). To copy them: harbour files --to <folder> %s\n\n", count(len(result.Files), "file"), sizeText(size), result.ID)
+		fmt.Fprintf(p.out, "Kept %s (%s). To copy them: harbour files --to <folder> %s\n\n", phrase.Count(len(result.Files), "file"), phrase.Size(size), result.ID)
 	}
 	p.outcome(result)
 	if result.Folder != "" {
@@ -207,7 +208,7 @@ func (p *printer) tests(tests *run.Tests) {
 	}
 	for i, test := range tests.Failures {
 		if i == most {
-			fmt.Fprintf(p.out, "and %s that are not shown. The file tests.json next to the log has all tests.\n", count(tests.Failed-most, "failed test"))
+			fmt.Fprintf(p.out, "and %s that are not shown. The file tests.json next to the log has all tests.\n", phrase.Count(tests.Failed-most, "failed test"))
 			break
 		}
 		name := test.Name
@@ -226,7 +227,7 @@ func (p *printer) tests(tests *run.Tests) {
 			fmt.Fprintf(p.out, "  %s\n", place+test.Message)
 		}
 	}
-	fmt.Fprintf(p.out, "%s: %d passed, %d failed, %d skipped\n\n", count(tests.Passed+tests.Failed+tests.Skipped, "test"), tests.Passed, tests.Failed, tests.Skipped)
+	fmt.Fprintf(p.out, "%s: %d passed, %d failed, %d skipped\n\n", phrase.Count(tests.Passed+tests.Failed+tests.Skipped, "test"), tests.Passed, tests.Failed, tests.Skipped)
 }
 
 // problem reports an error from before the run.

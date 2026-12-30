@@ -84,7 +84,7 @@ func newWorld(t *testing.T, triggers ...*Trigger) *world {
 		return nil
 	})
 	// The tests have a clock of their own, so the service is as old as that.
-	if err := save(filepath.Join(w.Folder, stateFile), &State{Began: begin}); err != nil {
+	if err := run.WriteJSON(filepath.Join(w.Folder, stateFile), &State{Began: begin}); err != nil {
 		t.Fatal(err)
 	}
 	w.restart()
