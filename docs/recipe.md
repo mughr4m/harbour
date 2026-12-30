@@ -29,6 +29,7 @@ steps:
 | `env` | no | Variables for every step. A variable can have a list of values |
 | `exclude` | no | Combinations of listed values to leave out. See [Several versions](#several-versions) |
 | `network` | no | Sites for every step that does not have its own list |
+| `schedule` | no | A suggestion for when to run by itself. See [Suggested schedule](#suggested-schedule) |
 | `steps` | yes | The steps. They run in this order, unless a step has `needs` |
 
 ## Keys of a step
@@ -145,6 +146,21 @@ Harbour then makes a new `.git` folder with the commit that is checked out, all 
 - Git refuses to work in a step with `root: true`, because the project belongs to another user.
 - The recipe must be in the root folder of the repository, and the history can have 1 GB.
 - Linked worktrees and shallow clones work. A repository that borrows objects from another one is refused, and so is a `.git` entry that leads to another repository. Submodules and Git LFS files are not fetched.
+
+## Suggested schedule
+
+A recipe can suggest when the project should be tested without a person:
+
+```yaml
+schedule: every 6h
+```
+
+The other form has the five fields of cron: minute, hour, day of the month, month and weekday. `"0 2 * * mon-fri"` means 02:00 from Monday to Friday. Put it in quotes, because `*` has a meaning of its own in YAML.
+
+- The suggestion starts nothing by itself. `harbour trigger add` without `--schedule` accepts it.
+- If the recipe later suggests other times, the accepted ones stay active. `harbour trigger` shows the difference, and another `harbour trigger add` accepts the new times.
+- As in cron, one of the two is enough if both the day of the month and the weekday are limited.
+- The shortest time for `every` is `5m`, and the longest is `30d`. It counts from the moment at which you accept it.
 
 ## Kept files
 

@@ -164,7 +164,7 @@ func TestSystemCarriesOutTriggers(t *testing.T) {
 		t.Errorf("%+v", skips)
 	}
 
-	if out := i.must("stop"); !strings.Contains(out, "stay on the list and start nothing") {
+	if out := i.must("stop"); !strings.Contains(out, "The list of triggers is kept (2 triggers)") {
 		t.Error(out)
 	}
 	i.must("start") // It knows nothing of the time without a service.

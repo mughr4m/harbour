@@ -14,6 +14,8 @@ This file lists the changes that users will notice. The format follows [Keep a C
 - Several runs share at most half of the computer's memory. A run that does not fit waits for the others, and its result shows the waiting time separately
 - `harbour start` sets up a background service that starts when you sign in, and lists what it added. It removes virtual machines that a crash left behind. `harbour status` shows the service and the active runs
 - `harbour stop` removes the service and ends all runs, after giving them time to finish. A run that is cut off has the status `interrupted`, which is separate from a failed test and from a run that someone stopped
+- `harbour trigger add` runs a project on a schedule, such as `every 6h` or `0 2 * * *`. One run makes up for the times that passed while the computer was asleep. `harbour trigger` shows the next times, a log with a reason for every start and every skipped time, and can pause all automatic starts
+- A recipe can suggest a schedule with `schedule`. It stays inactive until the owner accepts it, and so does every later change
 - `history: true` in a recipe gives the machine the Git history of the project, with its tags
 - `harbour show` prints a finished run and its log
 - `harbour check` finds the mistakes in a recipe and shows what would run

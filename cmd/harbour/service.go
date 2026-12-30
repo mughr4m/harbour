@@ -83,7 +83,7 @@ func startCommand(args []string, stdout, stderr io.Writer) int {
 		return problem(stderr, err)
 	}
 	if len(list.Triggers) > 0 {
-		fmt.Fprintf(stdout, "\nThe service carries out your %s. To see them: harbour trigger\n", count(len(list.Triggers), "trigger"))
+		fmt.Fprintf(stdout, "\nIt carries out %s. To see the next times: harbour trigger\n", count(len(list.Triggers), "trigger"))
 		awaitAccess(ctx, stdout, found.Data, list.Triggers)
 	}
 	return exitPassed
@@ -146,7 +146,7 @@ func stopCommand(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintln(stdout, "No run and no virtual machine of Harbour is left.")
 	if list, err := trigger.Read(found.Data); err == nil && len(list.Triggers) > 0 {
-		fmt.Fprintf(stdout, "Your %s stay on the list and start nothing until: harbour start\n", count(len(list.Triggers), "trigger"))
+		fmt.Fprintf(stdout, "The list of triggers is kept (%s), and starts nothing until: harbour start\n", count(len(list.Triggers), "trigger"))
 	}
 	return exitPassed
 }
