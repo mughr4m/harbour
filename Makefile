@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-only
 
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo unknown)
+STATICCHECK_VERSION = v0.8.2
 HELPERS = internal/guest/bin/harbour-guest-linux-arm64 internal/guest/bin/harbour-guest-linux-amd64
 
-.PHONY: build helpers test test-vm test-service check readme-logo clean
+.PHONY: build helpers test test-vm test-service check lint readme-logo clean
 
 build: helpers
 	go build -trimpath -ldflags '-X main.version=$(VERSION)' -o bin/harbour ./cmd/harbour
@@ -33,6 +34,10 @@ check: helpers
 	GOOS=linux go vet ./...
 	$(call logo,#1B0B4D) | cmp - assets/readme/logo-light.svg
 	$(call logo,#E8EDFF) | cmp - assets/readme/logo-dark.svg
+
+# This is separate from "check", because it downloads the checking tool.
+lint: helpers
+	go run honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION) -checks all ./...
 
 # GitHub cannot color a picture in the README, so it needs a copy of the name
 # for each of its themes. The anchor in it is blue in both.
