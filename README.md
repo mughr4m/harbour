@@ -1,7 +1,7 @@
 <h1>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/readme/logo-dark.svg">
-    <img src="assets/readme/logo-light.svg" alt="Harbour, Continuous Integration &amp; Delivery" width="343">
+    <img src="assets/readme/logo-light.svg" alt="Harbour, Continuous Integration &amp; Delivery" width="300">
   </picture>
 </h1>
 

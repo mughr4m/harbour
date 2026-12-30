@@ -31,17 +31,17 @@ check: helpers
 	test -z "$$(gofmt -l cmd internal)"
 	go vet ./...
 	GOOS=linux go vet ./...
-	$(call logo,#466EFF,#1B0B4D) | cmp - assets/readme/logo-light.svg
-	$(call logo,#466EFF,#E8EDFF) | cmp - assets/readme/logo-dark.svg
+	$(call logo,#1B0B4D) | cmp - assets/readme/logo-light.svg
+	$(call logo,#E8EDFF) | cmp - assets/readme/logo-dark.svg
 
-# GitHub cannot color a picture in the README, so it needs a copy of the logo
-# for each of its themes. The colors are those of the icon and of the name.
-logo = sed -e 's/class="iconmark" fill="currentColor"/fill="$(1)"/' -e 's/class="wordmark" fill="currentColor"/fill="$(2)"/' assets/brand/brandmark.svg
+# GitHub cannot color a picture in the README, so it needs a copy of the name
+# for each of its themes.
+logo = sed -e 's/fill="currentColor"/fill="$(1)"/' assets/brand/wordmark.svg
 
 readme-logo:
 	mkdir -p assets/readme
-	$(call logo,#466EFF,#1B0B4D) > assets/readme/logo-light.svg
-	$(call logo,#466EFF,#E8EDFF) > assets/readme/logo-dark.svg
+	$(call logo,#1B0B4D) > assets/readme/logo-light.svg
+	$(call logo,#E8EDFF) > assets/readme/logo-dark.svg
 
 clean:
 	rm -rf bin $(HELPERS)

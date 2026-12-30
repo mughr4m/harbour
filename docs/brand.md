@@ -6,11 +6,12 @@ The logo files are in [`assets/brand/`](../assets/brand/).
 |---|---|
 | `iconmark.svg` | The icon, an anchor |
 | `wordmark.svg` | The name, with "Continuous Integration & Delivery" below it |
-| `brandmark.svg` | The icon and the name side by side |
+
+The icon and the name are used separately. Do not put them together as one logo.
 
 The files contain no colors. They are black until the page that shows them sets a color, so there is one file for every background. Do not save a colored copy.
 
-The README is the only exception, because GitHub cannot color a picture. `make readme-logo` creates its two copies in `assets/readme/`, one for the light theme and one for the dark theme. Change `brandmark.svg` and run the command again, and never edit the copies.
+The README is the only exception, because GitHub cannot color a picture. `make readme-logo` creates its two copies in `assets/readme/`, one for the light theme and one for the dark theme. Change `wordmark.svg` and run the command again, and never edit the copies.
 
 ## Colors
 
@@ -32,7 +33,7 @@ The color of each part depends on the background:
 
 ## Use on a web page
 
-Put the content of the file into the page, because a file in an `img` element cannot take a color from outside. The two parts of `brandmark.svg` already have the classes `iconmark` and `wordmark`. Add the class yourself when you use one of the other files.
+Put the content of the file into the page, because a file in an `img` element cannot take a color from outside. Add the class `iconmark` or `wordmark` to the `svg` element.
 
 ```css
 .on-blue  { background: #466EFF; --name: #E8EDFF; --icon: #1B0B4D; }
@@ -43,4 +44,4 @@ Put the content of the file into the page, because a file in an `img` element ca
 .iconmark { color: var(--icon); }
 ```
 
-Give the logo a text for screen readers. On the `svg` element, use `role="img"` with `aria-label="Harbour"` for the icon, and with `aria-label="Harbour, Continuous Integration &amp; Delivery"` for the other two files.
+Give the logo a text for screen readers. On the `svg` element, use `role="img"` with `aria-label="Harbour"` for the icon, and with `aria-label="Harbour, Continuous Integration &amp; Delivery"` for the name.
