@@ -154,7 +154,7 @@ Harbour will import GitHub Actions files as a draft recipe. It will not run them
 
 Each stage is a [milestone](https://github.com/mughr4m/harbour/milestones), and each planned feature is an issue. The checkboxes in an issue show what already works. There are no dates.
 
-Harbour is in stage 3. The open decisions of stages 1 and 2 are made when the code needs them. Until the engines are compared, Harbour uses Apple's container program.
+Harbour is in stage 3. The open decisions of stages 1 and 2 are made when the code needs them, and each one is recorded in [`docs/decisions`](docs/decisions). Until the engines are compared, Harbour uses Apple's container program.
 
 | Stage | Goal |
 |---|---|
