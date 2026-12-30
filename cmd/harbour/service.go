@@ -206,10 +206,12 @@ func statusCommand(args []string, stdout, stderr io.Writer) int {
 			Name    string `json:"name"`
 			Version string `json:"version_name,omitempty"`
 			Waiting bool   `json:"waiting"`
+			Why     string `json:"waiting_for,omitempty"`
+			Reason  string `json:"reason,omitempty"`
 		}
 		runs := make([]entry, len(active))
 		for i, o := range active {
-			runs[i] = entry{o.ID, o.Name, o.VersionName, o.Waiting}
+			runs[i] = entry{o.ID, o.Name, o.VersionName, o.Waiting, o.Why.For, o.Why.Text}
 		}
 		_ = json.NewEncoder(stdout).Encode(map[string]any{"version": 1, "service": status, "runs": runs})
 		return exitPassed
@@ -235,12 +237,35 @@ func statusCommand(args []string, stdout, stderr io.Writer) int {
 	} else if n > 0 {
 		fmt.Fprintf(stdout, "%s. To see the next times: harbour trigger\n", count(n, "trigger"))
 	}
-	if len(active) == 0 {
-		fmt.Fprintln(stdout, "No run is active.")
-	} else {
-		fmt.Fprintf(stdout, "Active: %s, %s\n", count(len(active), "run"), names(active))
-	}
+	printActive(stdout, active)
 	return exitPassed
+}
+
+// printActive lists the runs that have a machine, and then the queue in its order.
+func printActive(out io.Writer, active []*run.Overview) {
+	if len(active) == 0 {
+		fmt.Fprintln(out, "No run is active.")
+		return
+	}
+	for _, waiting := range []bool{false, true} {
+		title := "\nRunning:"
+		if waiting {
+			title = "\nWaiting, the next one first:"
+		}
+		for _, o := range active {
+			if o.Waiting != waiting {
+				continue
+			}
+			if title != "" {
+				fmt.Fprintln(out, title)
+				title = ""
+			}
+			fmt.Fprintf(out, "  %s  %s\n", o.ID, names([]*run.Overview{o}))
+			if o.Why.For != "" && o.Why.For != run.ForTurn { // Its place in the list says the same.
+				fmt.Fprintf(out, "    %s\n", o.Why.Text)
+			}
+		}
+	}
 }
 
 func serviceCommand(stderr io.Writer) int {

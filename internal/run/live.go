@@ -5,7 +5,6 @@ package run
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"syscall"
 	"time"
 )
@@ -105,81 +103,12 @@ func locked(folder string) bool {
 	return errors.Is(syscall.Flock(int(file.Fd()), syscall.LOCK_SH|syscall.LOCK_NB), syscall.EWOULDBLOCK)
 }
 
-const (
-	roomFile  = "room" // The memory that a run has taken, in bytes.
-	waitEvery = 500 * time.Millisecond
-)
-
-// wait holds a run back while the others leave too little memory for it. The
-// oldest waiting run goes first.
-func (r *runner) wait(ctx context.Context) error {
-	door, err := os.OpenFile(filepath.Join(r.Data, "room.lock"), os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return err
-	}
-	defer door.Close()
-	started := time.Now()
-	for said := false; ; said = true {
-		if err := syscall.Flock(int(door.Fd()), syscall.LOCK_EX); err != nil {
-			return err
-		}
-		taken, err := r.takeRoom()
-		_ = syscall.Flock(int(door.Fd()), syscall.LOCK_UN)
-		if said {
-			r.result.Waited = time.Since(started).Milliseconds()
-		}
-		if taken || err != nil {
-			return err
-		}
-		if !said {
-			r.log.say("", "Waiting for another run. All runs together may use %d MB of memory, which is half of this computer's.", r.most>>20)
-		}
-		select {
-		case <-ctx.Done():
-			r.result.Waited = time.Since(started).Milliseconds()
-			return ctx.Err()
-		case <-time.After(waitEvery):
-		}
-	}
-}
-
-// takeRoom is called by one process at a time.
-func (r *runner) takeRoom() (bool, error) {
-	runs := filepath.Dir(r.result.Folder)
-	entries, err := os.ReadDir(runs)
-	if err != nil {
-		return false, err
-	}
-	used := r.recipe.Limits.Memory
-	for _, entry := range entries {
-		folder := filepath.Join(runs, entry.Name())
-		if entry.Name() == r.result.ID || !locked(folder) {
-			continue
-		}
-		text, err := os.ReadFile(filepath.Join(folder, roomFile))
-		if err != nil {
-			if entry.Name() < r.result.ID {
-				return false, nil // It waits too, and it was first.
-			}
-			continue
-		}
-		memory, err := strconv.ParseInt(string(text), 10, 64)
-		if err != nil {
-			return false, fmt.Errorf("the saved state of run %s is damaged: %w", entry.Name(), err)
-		}
-		used += memory
-	}
-	if used > r.most {
-		return false, nil
-	}
-	return true, WriteWhole(filepath.Join(r.result.Folder, roomFile), []byte(strconv.FormatInt(r.recipe.Limits.Memory, 10)))
-}
-
 // Overview is a run as another program sees it.
 type Overview struct {
 	Plan
 	State   Status
-	Waiting bool    // It runs, but it has no memory yet.
+	Waiting bool    // It runs, but it has no machine yet.
+	Why     Wait    // Only while it waits. It can be empty for a moment.
 	Result  *Result // Only when the run has ended.
 	Folder  string
 }
@@ -254,7 +183,9 @@ func look(folder string) *Overview {
 		o.State = Interrupted
 	default:
 		_, err := os.Stat(filepath.Join(folder, roomFile))
-		o.Waiting = errors.Is(err, fs.ErrNotExist)
+		if o.Waiting = errors.Is(err, fs.ErrNotExist); o.Waiting {
+			_ = readJSON(filepath.Join(folder, waitFile), &o.Why)
+		}
 	}
 	return o
 }

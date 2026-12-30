@@ -82,14 +82,26 @@ The panel fits a window of 80 columns, works without a mouse, and shows a sign o
 
 The service starts runs on a [schedule](#on-a-schedule). It also cleans up after a crash. If the process of a run ends early, the service notices it within seconds, removes the virtual machine and saves a result with the status `interrupted`. That result shows which steps had passed. `harbour run` and the panel work without the service, and then the next run does this cleanup.
 
-- `harbour status` shows whether the service is running and which runs are active.
-- `harbour stop` also ends all runs. Each has one minute to finish, or the time that you set with `--wait`, such as `--wait 10m`. After that it is stopped, its virtual machine is removed, and its result says `interrupted`. A run that is still waiting for memory ends at once.
+- `harbour status` shows whether the service is running, which runs are active and why others wait.
+- `harbour stop` also ends all runs. Each has one minute to finish, or the time that you set with `--wait`, such as `--wait 10m`. After that it is stopped, its virtual machine is removed, and its result says `interrupted`. A run that is still waiting ends at once.
 - macOS starts the service again if it fails. After 5 starts within 10 minutes it stays stopped until the next sign-in or `harbour start`, and `harbour status` shows the reason.
 - The service uses a copy of the program. After an update, `harbour start` replaces the copy.
 
 The service opens no network port and no socket, and it keeps no virtual machine running while it is idle. It should then use less than 20 MB of memory and almost no processor time. On a MacBook Air with an M2 it used 6 MB.
 
 Any program that runs under your account can start and stop Harbour and change its triggers, including an AI agent.
+
+## When runs have to wait
+
+Several runs can go on at the same time. A run that does not fit beside the others waits, and `harbour status` and the panel show the reason:
+
+- All runs together use at most half of the computer's memory.
+- Each run needs free disk space for its own `disk` limit, and 2 GB must be left over. Space that other runs may still fill does not count as free.
+- While macOS reports that memory is critically low, no further run starts beside an active one.
+
+The run that was started first goes first, even if a later one would fit now. If the disk is too full for a run while no other run is active, Harbour refuses it with exit code 3.
+
+When less than 1 GB is left during a run, for example because another program filled the disk, Harbour ends the run with the status `error`. This leaves enough space to save its result.
 
 ## On a schedule
 
@@ -103,7 +115,7 @@ The times are `every 6h` (with `m`, `h` or `d`), or the five fields of cron: min
 
 - Each run tests the files that are in the folder at that moment, including uncommitted changes. It has the same limits and sites as a run that you start yourself.
 - Harbour does not wake the Mac. If times pass while it sleeps or is off, one run makes up for all of them afterwards. With `--missed skip` they are left out.
-- A run that does not fit beside the others waits for memory. If the last run of the same trigger is still active, the new one is skipped. A trigger starts at most 4 runs in an hour, or the number after `--most`.
+- A run that does not fit beside the others [waits](#when-runs-have-to-wait). If the last run of the same trigger is still active, the new one is skipped. A trigger starts at most 4 runs in an hour, or the number after `--most`.
 - `harbour trigger` lists the triggers with their next time and last result. `harbour trigger test` shows more of the next times, and `harbour trigger log` shows every start and every skipped time with the reason.
 - `harbour trigger pause` stops all automatic starts until `harbour trigger resume`. Runs that you start yourself still work.
 - When clocks change, a time that does not exist runs right after the change, and a time that occurs twice runs once.

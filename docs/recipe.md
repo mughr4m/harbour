@@ -55,7 +55,7 @@ steps:
 |---|---|---|
 | `cpus` | `4` | Processors. The default is lower on a computer that has fewer |
 | `memory` | `4GB` | Memory. Harbour refuses more than half of the computer's memory. All runs together use at most that half, and a run that does not fit waits |
-| `disk` | `10GB` | How much the disk of the virtual machine may grow |
+| `disk` | `10GB` | How much the disk of the virtual machine may grow. Harbour starts a run only if this much is free, with 2 GB left over |
 | `time` | `30m` | Time for all steps together, after the machine has started |
 
 Sizes are whole numbers with `MB` or `GB`. Harbour looks at the disk once a second, so a run can go past that limit for a moment.

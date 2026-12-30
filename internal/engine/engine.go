@@ -19,6 +19,8 @@ type Engine interface {
 	Prepare(ctx context.Context) error
 	// Capacity returns what this computer has.
 	Capacity(ctx context.Context) (Capacity, error)
+	// Room returns what is free now. It is called often, so it must be quick.
+	Room(ctx context.Context) (Room, error)
 	// Image makes an image available and returns its checksum. It calls
 	// download before it uses the internet.
 	Image(ctx context.Context, name string, download func()) (checksum string, err error)
@@ -33,6 +35,12 @@ type Engine interface {
 type Capacity struct {
 	CPUs   int
 	Memory int64
+}
+
+// Room is what this computer has left.
+type Room struct {
+	Disk      int64 // Free bytes where the machines and the results are.
+	LowMemory bool  // The system itself says that it is short of memory.
 }
 
 // Spec describes a machine.

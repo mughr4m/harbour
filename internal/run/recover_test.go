@@ -83,7 +83,7 @@ func TestRecoverSavesAResult(t *testing.T) {
 	for _, entry := range entries {
 		left = append(left, entry.Name())
 	}
-	if want := []string{logFile, resultFile, roomFile, planFile}; !slices.Equal(left, slices.Sorted(slices.Values(want))) {
+	if want := []string{logFile, resultFile, roomFile, diskFile, planFile}; !slices.Equal(left, slices.Sorted(slices.Values(want))) {
 		t.Errorf("left in the folder: %v", left)
 	}
 	before, _ := os.ReadFile(filepath.Join(folder, resultFile))

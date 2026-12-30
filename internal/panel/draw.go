@@ -405,7 +405,11 @@ func (m *model) outcome(o *run.Overview) string {
 	result := o.Result
 	switch {
 	case o.Waiting:
-		return paint(m.theme.notice, "Waiting for memory.") + " It starts when another run ends."
+		first, rest, _ := strings.Cut(clean(o.Why.Text), ". ")
+		if rest == "" {
+			return paint(m.theme.notice, "Waiting.") + " It starts when it fits beside the other runs."
+		}
+		return paint(m.theme.notice, first+".") + " " + rest
 	case o.State == run.Running:
 		text := paint(m.theme.busy, "Running")
 		if l := m.logs[o.ID]; l != nil {

@@ -33,12 +33,21 @@ type fake struct {
 	met       chan struct{} // Closed when two steps have the script "meet".
 	meeting   int
 	proxies   map[string]string // Of each script.
+	room      engine.Room       // The disk is large without a value.
 	unpacked  []int64           // The size of each copy of the project.
 }
 
 func (f *fake) Prepare(context.Context) error { return nil }
 func (f *fake) Capacity(context.Context) (engine.Capacity, error) {
 	return engine.Capacity{CPUs: 8, Memory: 16 << 30}, nil
+}
+func (f *fake) Room(context.Context) (engine.Room, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.room.Disk == 0 {
+		return engine.Room{Disk: 1 << 40, LowMemory: f.room.LowMemory}, nil
+	}
+	return f.room, nil
 }
 func (f *fake) Image(context.Context, string, func()) (string, error) { return "sha256:test", nil }
 func (f *fake) Clean(context.Context, func(string) bool) (int, error) { return 0, nil }

@@ -91,7 +91,7 @@ func recoverRun(folder string, plan *Plan) error {
 	}
 	for _, entry := range entries {
 		switch entry.Name() {
-		case planFile, roomFile, logFile:
+		case planFile, roomFile, diskFile, waitFile, logFile:
 			continue
 		}
 		if err := os.RemoveAll(filepath.Join(folder, entry.Name())); err != nil {

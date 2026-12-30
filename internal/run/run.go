@@ -245,6 +245,18 @@ func (r *runner) finish(ctx context.Context) error {
 	if err := r.wait(ctx); err != nil {
 		return err
 	}
+	ctx, end := context.WithCancelCause(ctx)
+	defer end(nil)
+	go r.watchRoom(ctx, end)
+	err := r.work(ctx)
+	var outcome *stopped
+	if err != nil && !errors.As(err, &outcome) {
+		return cause(ctx, err)
+	}
+	return err
+}
+
+func (r *runner) work(ctx context.Context) error {
 	archive, err := r.copy(ctx)
 	if err != nil {
 		return err
@@ -483,13 +495,14 @@ func (r *runner) inMachine(ctx context.Context, archive io.Reader) (err error) {
 	defer cancelTimed()
 	limited, exceed := context.WithCancelCause(timed)
 	defer exceed(nil)
-	go watchDisk(limited, machine, limits.Disk, exceed)
+	go r.watchDisk(limited, machine, exceed)
 
 	return r.steps(limited, machine)
 }
 
 // watchDisk ends the run when the machine's disk grows past its limit.
-func watchDisk(ctx context.Context, machine engine.Machine, limit int64, exceed context.CancelCauseFunc) {
+func (r *runner) watchDisk(ctx context.Context, machine engine.Machine, exceed context.CancelCauseFunc) {
+	limit, noted := r.recipe.Limits.Disk, int64(0)
 	ticker := time.NewTicker(diskEvery)
 	defer ticker.Stop()
 	for {
@@ -497,9 +510,18 @@ func watchDisk(ctx context.Context, machine engine.Machine, limit int64, exceed 
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if used, err := machine.Disk(); err == nil && used > limit {
+			used, err := machine.Disk()
+			if err != nil {
+				continue
+			}
+			if used > limit {
 				exceed(stop(Exceeded, "the run used more than its disk limit of %d MB", limit>>20))
 				return
+			}
+			// Space that is used is no longer free, so it must not count twice. If
+			// this fails, others wait longer than they have to.
+			if used >= noted+diskNote && r.promise(limit-used) == nil {
+				noted = used
 			}
 		}
 	}
