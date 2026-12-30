@@ -184,6 +184,27 @@ func TestStartAndStop(t *testing.T) {
 	}
 }
 
+// A service holds its lock before it has saved its state. An older state must
+// not count as the state of the new service.
+func TestUpdateForgetsTheOldState(t *testing.T) {
+	a, l := testAgent(t)
+	if _, _, err := a.Start(t.Context(), program(t, "first")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.end() })
+	a.control = func(ctx context.Context, args ...string) (string, error) {
+		if args[0] == "bootstrap" {
+			if _, err := os.Stat(filepath.Join(folder(a.Data), stateFile)); err == nil {
+				t.Error("the old state is still there when the new service starts")
+			}
+		}
+		return l.control(ctx, args...)
+	}
+	if _, already, err := a.Start(t.Context(), program(t, "second")); err != nil || already {
+		t.Errorf("%v %v", already, err)
+	}
+}
+
 func TestStartThatFailsLeavesNothing(t *testing.T) {
 	for name, test := range map[string]struct {
 		change func(*launchd)
