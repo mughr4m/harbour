@@ -161,6 +161,8 @@ func mistakes() map[string]mistake {
 		"tool and env":     {"repeated-key", "version: 1\ntools: {node: [\"22\"]}\nenv: {node: [a]}\n" + step},
 		"21 versions":      {"too-many-versions", head + "env: {A: [a, b, c], B: [a, b, c, d, e, f, g]}\n" + step},
 		"a million":        {"too-many-versions", head + "env: {X1: [a,b,c,d,e,f,g,h,i,j], X2: [a,b,c,d,e,f,g,h,i,j], X3: [a,b,c,d,e,f,g,h,i,j], X4: [a,b,c,d,e,f,g,h,i,j], X5: [a,b,c,d,e,f,g,h,i,j], X6: [a,b,c,d,e,f,g,h,i,j]}\n" + step},
+		"fail fast alone":  {"wrong-fail-fast", head + "fail_fast: true\n" + step},
+		"fail fast value":  {"wrong-type", head + "env: {A: [b, c]}\nfail_fast: 3\n" + step},
 		"exclude alone":    {"wrong-exclude", head + "exclude: [{A: b}]\n" + step},
 		"exclude all":      {"wrong-exclude", head + "env: {A: [b, c]}\nexclude: [{A: b}, {A: c}]\n" + step},
 		"exclude nothing":  {"wrong-exclude", head + "env: {A: [b, c]}\nexclude: [{}]\n" + step},

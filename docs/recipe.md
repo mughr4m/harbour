@@ -212,9 +212,13 @@ Several lists are combined. This recipe has three versions: `python 3.12, DATABA
 - An entry of `exclude` leaves out every version that has all of its values. A recipe can have 20 versions.
 - Each version has its own machine, log, result and kept files. All of them test the same copy of the project, even if you change a file in the meantime.
 - They start in the order of the recipe, so put the version that is most likely to fail first. The `limits` apply to each version. As many run at the same time as fit into half of the computer's memory, and the others wait.
-- The run passes only if every version passes. A failed version does not stop the others.
+- The run passes only if every version passes. A failed version does not stop the others. With `fail_fast: true`, no waiting version starts after a failure, and those that already run may finish.
 
-`harbour run --only 3.13` runs the versions with that value, and `--only "python 3.13, DATABASE=sqlite"` runs exactly one. The result then says which versions were not run. `harbour files --to folder` gives each version a folder of its own.
+`harbour run --only 3.13` runs the versions with that value, and `--only "python 3.13, DATABASE=sqlite"` runs exactly one. The result then says which versions were not run.
+
+`harbour run --failed` runs only the versions that did not pass in the last run of the project. This helps during a fix. The result lists the others with the run in which they passed, and says whether the files are still the same. Such a run covers only a part of the versions, so run all of them at the end.
+
+`harbour files --to folder` gives each version a folder of its own.
 
 ## Network
 

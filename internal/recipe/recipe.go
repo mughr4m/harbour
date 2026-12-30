@@ -38,6 +38,7 @@ type Recipe struct {
 	// Versions are the combinations to run the steps with. Each one has its own
 	// image. A recipe without lists has none, and an image instead.
 	Versions []Version `json:"versions,omitempty"`
+	FailFast bool      `json:"fail_fast,omitempty"` // After a failure, no waiting version starts.
 }
 
 // Limits are the most that one run may use.

@@ -35,6 +35,7 @@ var onlyReader = map[string]string{
 	"different-networks": "compares steps",
 	"same-report":        "compares steps",
 	"too-many-versions":  "multiplies lists",
+	"wrong-fail-fast":    "looks for a list in other places",
 	"wrong-exclude":      "compares keys and values with the lists",
 	"unknown-part":       "compares names",
 	"unused-part":        "compares names",
@@ -189,6 +190,7 @@ func places() map[string]place {
 	}
 	add("parts", "version: 1\n"+image+"parts: %s\nsteps: [{use: node}]\n", false)
 	add("exclude", "version: 1\ntools: {python: [\"3.12\", \"3.13\"]}\nenv: {DATABASE: [postgres, sqlite]}\nexclude: %s\n"+step, false)
+	add("fail_fast", "version: 1\ntools: {python: [\"3.12\", \"3.13\"]}\nfail_fast: %s\n"+step, false)
 	keyed("limits.", limitKeys, "version: 1\n"+image+"limits: {%s}\n"+step, false)
 	keyed("tools.", slices.Collect(maps.Keys(toolImages)), "version: 1\ntools: {%s}\n"+step, false)
 	add("env.A", "version: 1\n"+image+"env: {A: %s}\n"+step, false)

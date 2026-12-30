@@ -43,7 +43,7 @@ The project needs a `harbour.yml` file, which is described [below](#recipe-examp
 4. It reads the test reports that the recipe names, and lists the failed tests with their messages.
 5. It saves the log, the result and the files that the recipe keeps, and removes the machine.
 
-A recipe can list several versions of a tool. Harbour then does this once for each version, and `harbour run --only 3.13` tests one of them.
+A recipe can list several versions of a tool. Harbour then does this once for each version, and `harbour run --only 3.13` tests one of them. `harbour run --failed` repeats those that did not pass.
 
 In a terminal, `harbour run` shows all of this live. When a program reads the output, or with `--plain`, it prints lines.
 

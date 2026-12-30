@@ -440,6 +440,9 @@ func (m *model) outcome(o *run.Overview) string {
 		if result.Canceled != nil && result.Canceled.Reason != "" {
 			return paint(m.theme.notice, "Stopped:") + " " + clean(result.Canceled.Reason)
 		}
+		if result.Halted() {
+			return paint(m.theme.notice, "Not started,") + " because another version did not pass"
+		}
 		return paint(m.theme.notice, "Stopped") + " before its end"
 	case o.State == run.Exceeded:
 		return paint(m.theme.notice, "Over the limit:") + " " + clean(result.Reason)

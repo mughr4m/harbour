@@ -154,3 +154,101 @@ func TestPruneKeepsSetsWhole(t *testing.T) {
 		t.Errorf("%v %v", sets, err)
 	}
 }
+
+func TestFailFast(t *testing.T) {
+	// Each version needs all of the memory, so they run one after another.
+	const head = "env: {V: [a, b, c]}\nlimits: {memory: 8GB}\n"
+	for text, want := range map[string]struct {
+		statuses []Status
+		reason   string
+	}{
+		"fail_fast: true\nsteps: [{run: fail}]":      {[]Status{Failed, Canceled, Canceled}, "1 of 3 versions did not pass: V=a. 2 did not start"},
+		"fail_fast: true\nsteps: [{run: fail on b}]": {[]Status{Passed, Failed, Canceled}, "1 of 3 versions did not pass: V=b. 1 did not start"},
+		"fail_fast: true\nsteps: [{run: a}]":         {[]Status{Passed, Passed, Passed}, ""},
+		"steps: [{run: fail}]":                       {[]Status{Failed, Failed, Failed}, "3 of 3 versions did not pass: V=a; V=b; V=c"},
+	} {
+		t.Run(text, func(t *testing.T) {
+			t.Parallel()
+			data, f := t.TempDir(), &fake{}
+			result := Run(t.Context(), Options{Folder: project(t, head+text), Data: data, Engine: f})
+			if result.Reason != want.reason {
+				t.Errorf("%s: %s", result.Status, result.Reason)
+			}
+			machines := 0
+			for i, one := range result.Versions {
+				if one.Status != want.statuses[i] {
+					t.Errorf("%s: %s %s", one.VersionName, one.Status, one.Reason)
+				}
+				if one.Status != Canceled {
+					machines++
+				} else if !strings.Contains(one.Reason, "did not pass, and the recipe starts no other version") {
+					t.Errorf("%s: %s", one.VersionName, one.Reason)
+				}
+			}
+			if len(f.started) != machines {
+				t.Errorf("%d machines started, want %d", len(f.started), machines)
+			}
+			if saved, err := Find(data, ""); err != nil || saved.Reason != want.reason {
+				t.Errorf("%+v %v", saved, err)
+			}
+		})
+	}
+}
+
+// Versions that already run may finish.
+func TestFailFastLeavesRunningVersions(t *testing.T) {
+	result := Run(t.Context(), Options{Folder: project(t, "env: {V: [b, c]}\nfail_fast: true\nsteps: [{run: slow}, {run: fail on b}, {run: slow}]"), Data: t.TempDir(), Engine: &fake{}})
+	if result.Reason != "1 of 2 versions did not pass: V=b" || result.Versions[1].Status != Passed {
+		t.Errorf("%s, and the other: %+v", result.Reason, result.Versions[1])
+	}
+}
+
+func TestOnlyFailedVersions(t *testing.T) {
+	folder, data := project(t, abc+"steps: [{run: fail on b}]"), t.TempDir()
+	start := func(failed bool, folder string) *Result {
+		time.Sleep(1100 * time.Millisecond) // The numbers sort by second.
+		return Run(t.Context(), Options{Folder: folder, Failed: failed, Data: data, Engine: &fake{}})
+	}
+	if result := start(true, folder); result.Status != Invalid || !strings.Contains(result.Reason, "no saved run of several versions") {
+		t.Errorf("%s: %s", result.Status, result.Reason)
+	}
+	first := start(false, folder)
+	saved, err := os.ReadFile(filepath.Join(first.Versions[0].Folder, resultFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if other := start(false, project(t, abc+"steps: [{run: a}]")); other.Status != Passed {
+		t.Fatal(other.Reason)
+	}
+
+	again := start(true, folder)
+	if again.Status != Failed || len(again.Versions) != 1 || again.Versions[0].VersionName != "V=b" || !slices.Equal(again.NotRun, []string{"V=a", "V=c"}) {
+		t.Fatalf("%+v", again)
+	}
+	want := []Earlier{{"V=a", first.Versions[0].ID, first.Source.Checksum}, {"V=c", first.Versions[2].ID, first.Source.Checksum}}
+	if !slices.Equal(again.Earlier, want) || again.Source.Checksum != first.Source.Checksum {
+		t.Errorf("%+v, want %+v", again.Earlier, want)
+	}
+	if found, err := Find(data, ""); err != nil || !slices.Equal(found.Earlier, want) {
+		t.Errorf("saved: %+v %v", found, err)
+	}
+	if now, err := os.ReadFile(filepath.Join(first.Versions[0].Folder, resultFile)); err != nil || string(now) != string(saved) {
+		t.Errorf("the earlier result changed: %v", err)
+	}
+
+	// A fix. The passes stay known over several runs, with their own files.
+	text, _ := os.ReadFile(filepath.Join(folder, "harbour.yml"))
+	if err := os.WriteFile(filepath.Join(folder, "harbour.yml"), []byte(strings.Replace(string(text), "fail on b", "a", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fixed := start(true, folder)
+	if fixed.Status != Passed || len(fixed.Versions) != 1 || !slices.Equal(fixed.Earlier, want) || fixed.Source.Checksum == want[0].Checksum {
+		t.Errorf("%s %+v", fixed.Status, fixed.Earlier)
+	}
+	if result := start(true, folder); result.Status != Invalid || !strings.Contains(result.Reason, "no version of the recipe failed in the run "+fixed.ID) {
+		t.Errorf("%s: %s", result.Status, result.Reason)
+	}
+	if result := start(true, project(t, "steps: [{run: a}]")); result.Status != Invalid || !strings.Contains(result.Reason, "has no versions") {
+		t.Errorf("%s: %s", result.Status, result.Reason)
+	}
+}

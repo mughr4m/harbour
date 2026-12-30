@@ -105,7 +105,7 @@ func (p *printer) result(result *run.Result) {
 // for each one.
 func (p *printer) versions(result *run.Result) {
 	for _, one := range result.Versions {
-		if one.Status != run.Passed {
+		if one.Status != run.Passed && !one.Halted() {
 			fmt.Fprintf(p.out, "\n%s\n", p.paint("1", "● "+one.VersionName))
 			p.one(one)
 		}
@@ -113,6 +113,10 @@ func (p *printer) versions(result *run.Result) {
 	fmt.Fprintln(p.out)
 	kept := 0
 	for _, one := range result.Versions {
+		if one.Halted() {
+			fmt.Fprintln(p.out, p.paint("2", "- "+one.VersionName+" (not started)"))
+			continue
+		}
 		line := one.VersionName + " " + seconds(one.Milliseconds)
 		if one.Tests != nil {
 			line += fmt.Sprintf(", %s, %d failed", phrase.Count(one.Tests.Passed+one.Tests.Failed+one.Tests.Skipped, "test"), one.Tests.Failed)
@@ -126,7 +130,14 @@ func (p *printer) versions(result *run.Result) {
 		kept += len(one.Left())
 	}
 	for _, name := range result.NotRun {
-		fmt.Fprintln(p.out, p.paint("2", "- "+name+" (not run)"))
+		why := "not run"
+		if at := slices.IndexFunc(result.Earlier, func(e run.Earlier) bool { return e.VersionName == name }); at >= 0 {
+			why = "passed before with other files, in " + result.Earlier[at].Run
+			if result.Source != nil && result.Source.Checksum == result.Earlier[at].Checksum {
+				why = "passed before with the same files, in " + result.Earlier[at].Run
+			}
+		}
+		fmt.Fprintln(p.out, p.paint("2", "- "+name+" ("+why+")"))
 	}
 	fmt.Fprintln(p.out)
 	if kept > 0 {

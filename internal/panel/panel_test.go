@@ -816,6 +816,16 @@ func TestPanelOpensWithAllVersions(t *testing.T) {
 	has(t, m, "The run is not finished.", "Stop the Run")
 }
 
+func TestVersionThatDidNotStart(t *testing.T) {
+	data := t.TempDir()
+	set(t, data, 1, []string{"b"}, map[string]*run.Result{"b": {Status: run.Canceled, Reason: "x"}})
+	m := newModel(Options{Data: data})
+	m.width, m.height = 110, 34
+	refresh(t, m)
+	press(m, "enter")
+	has(t, m, "Not started, because another", "version did not pass")
+}
+
 func TestShortNamesKeepTheVersion(t *testing.T) {
 	o := &run.Overview{Plan: run.Plan{Member: run.Member{VersionName: "python 3.13"}}}
 	if got := shorten("a very long project name", o, 24); got != "a very lon…: python 3.13" {

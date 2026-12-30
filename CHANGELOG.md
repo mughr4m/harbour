@@ -16,6 +16,8 @@ This file lists the changes that users will notice. The format follows [Keep a C
 - Kept files expire 30 days after the start of their run. `harbour files --pin` protects a file and its run, `--unpin` ends this, and `--delete` removes files at once
 - Steps that do not depend on each other can run at the same time. A step names the steps it waits for with `needs`
 - A recipe can list several versions of a tool, several images or several values of a variable. Harbour runs all steps once for each combination, in separate machines, and `exclude` leaves combinations out. `harbour run --only` runs one version
+- `fail_fast: true` in a recipe with several versions starts no other version after one has failed
+- `harbour run --failed` runs only the versions that did not pass the last time, and names the runs in which the others passed
 - Steps that a recipe needs more than once can be in a file of the project, called a part. A step uses it with `use` and gives it checked inputs with `with`. The recipe must allow every site that the part reaches. `harbour.yml` and its parts cannot be links out of the project
 - A part can also come from a public Git repository, at one exact commit. It is downloaded once and saved, so later runs work without a network. `harbour parts` downloads the parts of a recipe and shows their inputs, sites and commands
 - `harbour run` shows the run in a live panel, and `harbour` opens the panel for all runs. The panel looks like the setup utility of a BIOS. Its menus show the steps, output, failed tests and kept files, and single keys stop a run or start it again. A run goes on when the panel is closed. `--plain` prints lines instead
