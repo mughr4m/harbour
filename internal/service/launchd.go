@@ -181,8 +181,12 @@ func (a *Agent) add(ctx context.Context, copied string, code []byte) error {
 	if err := os.Chmod(copied, 0o700); err != nil {
 		return err
 	}
-	if err := remove(filepath.Join(folder(a.Data), startsFile)); err != nil {
-		return err
+	// The state of an earlier service would look like the state of the new one,
+	// until the new one has saved its own.
+	for _, name := range []string{startsFile, stateFile} {
+		if err := remove(filepath.Join(folder(a.Data), name)); err != nil {
+			return err
+		}
 	}
 	if err := run.WriteWhole(a.plist(), a.definition()); err != nil {
 		return err
