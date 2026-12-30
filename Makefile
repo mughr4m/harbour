@@ -35,8 +35,8 @@ check: helpers
 	$(call logo,#E8EDFF) | cmp - assets/readme/logo-dark.svg
 
 # GitHub cannot color a picture in the README, so it needs a copy of the name
-# for each of its themes.
-logo = sed -e 's/fill="currentColor"/fill="$(1)"/' assets/brand/wordmark.svg
+# for each of its themes. The anchor in it is blue in both.
+logo = sed -e 's/class="anchor"/fill="\#466EFF"/' -e 's/fill="currentColor"/fill="$(1)"/' assets/brand/wordmark.svg
 
 readme-logo:
 	mkdir -p assets/readme
