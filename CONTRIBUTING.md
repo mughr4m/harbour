@@ -25,7 +25,7 @@ Invitations are the maintainer's decision and usually follow helpful issues or d
 
 Pull requests are squashed into one commit, and the branch is deleted after the merge. Nobody pushes to `main` directly.
 
-`make check`, `make lint` and `make test` run the same code checks as GitHub. `make lint` downloads [Staticcheck](https://staticcheck.dev/) the first time. `make test-vm` starts real virtual machines, so it needs a Mac. Run it after a change to the engine, the gate, the helper or the steps. `make test-service` sets up real background services on a Mac for about a minute and removes them. Run it after a change to the service.
+`make check`, `make lint` and `make test` run the same code checks as GitHub. `make lint` downloads [Staticcheck](https://staticcheck.dev/) the first time. `make test-vm` starts real virtual machines, so it needs a Mac. Run it after a change to the engine, the gate, the helper or the steps. `make test-service` sets up real background services on a Mac for about a minute and removes them. Run it after a change to the service. `make test-parts` runs the [maintained parts](docs/parts.md) in virtual machines and downloads about 1 GB. Run it after a change to a part.
 
 Start each new source file with these two lines, written as comments:
 

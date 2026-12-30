@@ -51,7 +51,7 @@ In a terminal, `harbour run` shows all of this live. When a program reads the ou
 
 A step can hand [small values](docs/recipe.md#outputs), such as a version number, to later steps.
 
-A recipe can take steps from [parts](docs/recipe.md#parts), which are files in the project or in a public Git repository. `harbour run` downloads such a part once. `harbour parts` does this without a run, and shows what each part needs.
+A recipe can take steps from [parts](docs/recipe.md#parts), which are files in the project or in a public Git repository. `harbour run` downloads such a part once. `harbour parts` does this without a run, and shows what each part needs. This repository has [maintained parts](docs/parts.md) for Node.js, Python, Go and browser tests.
 
 `harbour check` reads a recipe without running it. `harbour show` prints a finished run again, and `harbour files` lists or copies its files. They [expire after 30 days](docs/recipe.md#kept-files), unless they are pinned. `harbour wait` waits for a run and ends with its exit code, and `harbour cancel` stops a run and removes its virtual machine. [States of a run](docs/runs.md) describes both and lists what can become of a run. These commands have a `--json` option for scripts, with a [JSON Schema](docs/runs.md#json-output), and `harbour help` lists the exit codes.
 

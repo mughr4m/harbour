@@ -1,0 +1,7 @@
+{
+  "name": "example",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": { "test": "node --test", "broken": "node -e 'process.exit(3)'" },
+  "dependencies": { "ms": "2.1.3" }
+}

@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: 2026 Ahmed Mughram
+# SPDX-License-Identifier: GPL-3.0-only
+# yaml-language-server: $schema=../docs/part.schema.json
+version: 1
+name: Browser tests with Playwright
+inputs:
+  BROWSER: {about: The browser to install, options: [chromium, firefox, webkit, all], default: chromium}
+steps:
+  - name: Packages
+    network: [registry.npmjs.org]
+    run: npm ci --no-audit --no-fund
+  - name: Libraries
+    root: true
+    network: [deb.debian.org]
+    run: |
+      if [ "$BROWSER" = all ]; then set --; else set -- "$BROWSER"; fi
+      npx playwright install-deps "$@"
+  - name: Browsers
+    network: [cdn.playwright.dev, playwright.download.prss.microsoft.com, storage.googleapis.com]
+    run: |
+      if [ "$BROWSER" = all ]; then set --; else set -- "$BROWSER"; fi
+      npx playwright install "$@"
+  - name: Test
+    env: {PLAYWRIGHT_JUNIT_OUTPUT_NAME: harbour-playwright.xml}
+    run: npx playwright test --reporter=list,junit
+    reports: [harbour-playwright.xml]
