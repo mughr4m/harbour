@@ -7,6 +7,7 @@
 package recipe
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -59,7 +60,8 @@ type Step struct {
 	Env     map[string]string `json:"env"`
 	Root    bool              `json:"root"`
 	Time    time.Duration     `json:"time_ns,omitempty"`
-	Needs   []string          `json:"needs"` // The steps above it that must pass first.
+	Needs   []string          `json:"needs"`          // The steps above it that must pass first.
+	Part    string            `json:"part,omitempty"` // The file of the part that it comes from.
 
 	// Keep and Reports are patterns, relative to the project's root folder.
 	Keep    []string `json:"keep,omitempty"`
@@ -105,6 +107,7 @@ func (r *Recipe) Checksum() string {
 
 // Problem is one mistake in a recipe.
 type Problem struct {
+	File    string `json:"file,omitempty"` // The file of a part. Empty for the recipe.
 	Code    string `json:"code"`
 	Line    int    `json:"line"`
 	Column  int    `json:"column"`
@@ -113,7 +116,7 @@ type Problem struct {
 }
 
 func (p Problem) String() string {
-	text := fmt.Sprintf("%s:%d:%d: %s [%s]", FileName, p.Line, p.Column, p.Message, p.Code)
+	text := fmt.Sprintf("%s:%d:%d: %s [%s]", cmp.Or(p.File, FileName), p.Line, p.Column, p.Message, p.Code)
 	if p.Fix != "" {
 		text += "\n    " + p.Fix
 	}

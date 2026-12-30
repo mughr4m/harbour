@@ -288,6 +288,15 @@ func checkCommand(args []string, stdout, stderr io.Writer) int {
 				fmt.Fprintf(stdout, "  %s, with %s\n", version.Name, version.Image)
 			}
 		}
+		shared := 0
+		for _, step := range read.Steps {
+			if step.Part != "" {
+				shared++
+			}
+		}
+		if shared > 0 {
+			fmt.Fprintf(stdout, "%s from shared parts. To see them: harbour check --plan\n", count(shared, "step"))
+		}
 		if read.Schedule != "" {
 			fmt.Fprintf(stdout, "It suggests the schedule %q, which starts nothing by itself. To accept it: harbour trigger add\n", read.Schedule)
 		}

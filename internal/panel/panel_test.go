@@ -355,7 +355,7 @@ func TestLines(t *testing.T) {
 		"   ab ......................... [WAITING]": {name: "ab", state: run.Running, waiting: true, done: 0.5},
 		"   ab    Lint failed .......... [FAILED]":  {name: "ab", state: run.Failed, done: -1, note: "Lint failed"},
 		"   ab    Something much longer… [FAILED]":  {name: "ab", state: run.Failed, done: -1, note: "Something much longer than this"},
-		"   abcd… ...................... [NOT RUN]": {name: "abcdefg", state: run.Skipped, done: -1},
+		"   ab…fg ...................... [NOT RUN]": {name: "abcdefg", state: run.Skipped, done: -1},
 		"   世界 ....................... [PENDING]":   {name: "世界", done: -1},
 	} {
 		got := ansi.Strip(m.line(e, 5, 42))
@@ -817,6 +817,21 @@ func TestLongVersionsInASmallWindow(t *testing.T) {
 			return strings.Contains(line, "shop: debian") && strings.Contains(line, end)
 		}) {
 			t.Errorf("%q is missing:\n%s", end, screen(m))
+		}
+	}
+}
+
+// The steps of a part start with the same words, so the end must stay visible.
+func TestLongStepNames(t *testing.T) {
+	o := &run.Overview{Plan: run.Plan{ID: "1", Project: "/p", Name: "x", Steps: []string{"packages/server: Install", "packages/server: Unit tests"}}, State: run.Running}
+	m := newModel(Options{Data: t.TempDir()})
+	m.width, m.height, m.now, m.menu = 80, 24, time.Now(), menuSteps
+	m.runs, m.home, m.chosen = []*run.Overview{o}, []*run.Overview{o}, "1"
+	m.logs["1"] = newLog(o)
+	has(t, m, "Install .", "tests .")
+	for width := range 30 {
+		if got := middle("世界packages/server: Install", width); ansi.StringWidth(got) > width {
+			t.Errorf("%q is wider than %d", got, width)
 		}
 	}
 }

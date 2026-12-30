@@ -224,7 +224,7 @@ const (
 )
 
 func (m *model) line(e entry, names, width int) string {
-	name := ansi.Truncate(e.name, names, "…")
+	name := middle(e.name, names)
 	end := " "
 	if e.timed {
 		end = fmt.Sprintf(" %*s ", timeWidth, e.time)
@@ -379,11 +379,17 @@ func shorten(name string, o *run.Overview, width int) string {
 	}
 	version := clean(o.VersionName)
 	name = ansi.Truncate(name, max(width-ansi.StringWidth(version)-2, 6), "…") + ": "
-	room, long := width-ansi.StringWidth(name), ansi.StringWidth(version)
-	if long > room && room > 4 {
-		version = ansi.Truncate(version, room/2, "") + "…" + ansi.TruncateLeft(version, long-(room-room/2-1), "")
+	return ansi.Truncate(name+middle(version, width-ansi.StringWidth(name)), width, "…")
+}
+
+// middle shortens a text and keeps both ends, because similar names often
+// differ only at the end.
+func middle(text string, width int) string {
+	long := ansi.StringWidth(text)
+	if long <= width || width <= 4 {
+		return ansi.Truncate(text, width, "…")
 	}
-	return ansi.Truncate(name+version, width, "…")
+	return ansi.Truncate(text, width/2, "") + "…" + ansi.TruncateLeft(text, long-(width-width/2-1), "")
 }
 
 func testName(test junit.Test) string {

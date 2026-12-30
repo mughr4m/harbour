@@ -383,3 +383,38 @@ steps:
 		}
 	}
 }
+
+func TestVMParts(t *testing.T) {
+	t.Parallel()
+	result, out := inVM(t, t.Context(), `
+parts: {greet: greet.yml}
+steps:
+  - {run: mkdir sub && echo here > sub/file.txt}
+  - name: First
+    use: greet
+    dir: sub
+    network: [example.com, example.org]
+    with: {TEXT: "$(id); 'x' \"y\""}
+  - name: Second
+    use: greet
+    dir: sub
+    network: [example.com]
+`, map[string]string{"greet.yml": `version: 1
+inputs: {TEXT: {default: usual}}
+steps:
+  - name: Reach
+    network: [example.com]
+    run: |
+      wget -q -O /dev/null http://example.com && echo "reached the site"
+      wget -q -T 5 -O /dev/null http://example.org && echo "reached the other site" || echo "blocked the other site"
+  - name: Say
+    run: |
+      echo "said $TEXT in $(cat file.txt)"
+      wget -q -T 5 -O /dev/null http://example.com && echo "still open" || echo "closed again"
+`})
+	want(t, result, out, Passed, "stdout|said $(id); 'x' \"y\" in here", "stdout|said usual in here", "stdout|reached the site", "stdout|blocked the other site", "stdout|closed again")
+	if strings.Contains(out, "reached the other site") || strings.Contains(out, "still open") || len(result.Steps) != 5 || result.Steps[2].Name != "First: Say" ||
+		len(result.Steps[1].Blocked) != 1 || !strings.HasPrefix(result.Steps[1].Blocked[0].Site, "example.org") {
+		t.Errorf("%+v\n%s", result.Steps, out)
+	}
+}
