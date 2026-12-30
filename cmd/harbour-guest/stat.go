@@ -4,9 +4,31 @@
 package main
 
 import (
+	"os"
 	"slices"
+	"strconv"
 	"strings"
 )
+
+// killed returns how many programs the kernel has ended because the memory of
+// the machine was full.
+func killed() int {
+	text, err := os.ReadFile("/proc/vmstat")
+	if err != nil {
+		return 0
+	}
+	return killedIn(string(text))
+}
+
+func killedIn(vmstat string) int {
+	for line := range strings.Lines(vmstat) {
+		if number, ok := strings.CutPrefix(line, "oom_kill "); ok {
+			count, _ := strconv.Atoi(strings.TrimSpace(number))
+			return count
+		}
+	}
+	return 0
+}
 
 // inactive reports whether a line from /proc/<pid>/stat belongs to a finished
 // process or a kernel thread. The process name is in parentheses and may itself

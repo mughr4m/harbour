@@ -84,7 +84,7 @@ Exit codes:
   1  a step failed
   2  the command or the recipe has a mistake
   3  the recipe asks for more than this computer allows, or the disk is too full
-  4  the run went over its time or disk limit
+  4  the run went over its time, memory or disk limit
   5  Harbour or the virtual machine had a problem
   130  the run or the command was stopped, or the panel was closed before the run ended
 `

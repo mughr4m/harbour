@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -35,6 +36,7 @@ type fake struct {
 	proxies   map[string]string // Of each script.
 	room      engine.Room       // The disk is large without a value.
 	unpacked  []int64           // The size of each copy of the project.
+	killed    int               // Programs that a full memory ended.
 }
 
 func (f *fake) Prepare(context.Context) error { return nil }
@@ -83,7 +85,9 @@ func (f *fake) Exec(ctx context.Context, c engine.Command) (int, error) {
 	f.mu.Unlock()
 	switch c.Args[1] {
 	case "relay":
-		_, _ = c.Stdout.Write([]byte("ready\n"))
+		f.mu.Lock()
+		_, _ = fmt.Fprintln(c.Stdout, "ready", f.killed)
+		f.mu.Unlock()
 		<-ctx.Done()
 		return 0, ctx.Err()
 	case "unpack":
@@ -94,6 +98,11 @@ func (f *fake) Exec(ctx context.Context, c engine.Command) (int, error) {
 		return 0, err
 	case "collect":
 		return 0, f.send(c.Stdout)
+	case "killed":
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		_, _ = fmt.Fprintln(c.Stdout, f.killed)
+		return 0, nil
 	case "step":
 		script := c.Args[3]
 		f.mu.Lock()
@@ -133,6 +142,20 @@ func (f *fake) Exec(ctx context.Context, c engine.Command) (int, error) {
 			f.mu.Unlock()
 			<-ctx.Done()
 			return 0, ctx.Err()
+		case "eat", "eat a child":
+			f.mu.Lock()
+			f.killed++
+			f.mu.Unlock()
+			if script == "eat a child" {
+				return 1, nil
+			}
+			return 137, nil
+		case "kill":
+			return 137, nil
+		case "eat and pass":
+			f.mu.Lock()
+			f.killed++
+			f.mu.Unlock()
 		case "crash":
 			return 0, errors.New("the virtual machine stopped")
 		default:
@@ -163,6 +186,10 @@ func TestOutcomes(t *testing.T) {
 		"run limit":     {"limits: {time: 1s}\nsteps: [{run: wait}, {run: b}]", Exceeded, []Status{Exceeded, Skipped}, "limit of 1s"},
 		"step limit":    {"steps: [{name: Slow, run: wait, time: 1s}]", Exceeded, []Status{Exceeded}, `"Slow" took longer`},
 		"disk limit":    {"steps: [{run: fill}]", Exceeded, []Status{Exceeded}, "disk limit"},
+		"memory":        {"limits: {memory: 1GB}\nsteps: [{name: Eat, run: eat}, {run: b}]", Exceeded, []Status{Exceeded, Skipped}, "the memory was full, so \"Eat\" was ended. The limit of the run is 1024 MB"},
+		"child memory":  {"steps: [{name: Eat, run: eat a child}]", Failed, []Status{Failed}, "ended with exit code 1"},
+		"killed":        {"steps: [{run: kill}]", Failed, []Status{Failed}, "ended with exit code 137"},
+		"killed later":  {"steps: [{run: eat and pass}, {run: kill}]", Failed, []Status{Passed, Failed}, "ended with exit code 137"},
 		"late failure":  {"steps: [{name: A, run: fail}, {name: B, run: slow, needs: []}, {run: c}]", Failed, []Status{Failed, Passed, Skipped}, "\"A\" ended with exit code 7"},
 		"two failures":  {"steps: [{name: A, run: fail}, {name: B, run: wait, time: 1s, needs: []}, {run: c, needs: []}]", Failed, []Status{Failed, Exceeded, Passed}, "exit code 7; \"B\" took longer"},
 		"limit for all": {"limits: {time: 1s}\nsteps: [{run: wait}, {run: wait, needs: []}]", Exceeded, []Status{Exceeded, Exceeded}, "the run took longer than its limit of 1s"},

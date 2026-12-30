@@ -188,6 +188,7 @@ func TestVMLimitsAndCancel(t *testing.T) {
 	}{
 		"time":   {"limits: {time: 3s, memory: 512MB}\nsteps: [{run: sleep 60}]", Exceeded},
 		"disk":   {"limits: {disk: 300MB, memory: 512MB}\nsteps: [{run: dd if=/dev/zero of=big bs=1M count=3000 conv=fsync}]", Exceeded},
+		"memory": {"limits: {memory: 512MB}\nsteps: [{run: 'x=a; while true; do x=$x$x; done'}]", Exceeded},
 		"cancel": {"limits: {memory: 512MB}\nsteps: [{run: sleep 60}]", Canceled},
 	} {
 		t.Run(name, func(t *testing.T) {

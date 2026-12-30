@@ -38,7 +38,7 @@ const (
 	Failed   Status = "failed"   // A step ended with an error.
 	Invalid  Status = "invalid"  // The recipe has mistakes.
 	Refused  Status = "refused"  // The recipe asks for more than allowed.
-	Exceeded Status = "exceeded" // The run went over its time or disk limit.
+	Exceeded Status = "exceeded" // The run went over its time, memory or disk limit.
 	Canceled Status = "canceled" // Someone stopped the run.
 	Broken   Status = "error"    // Harbour or the engine had a problem.
 	Skipped  Status = "skipped"  // An earlier step ended the run.
