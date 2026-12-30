@@ -432,6 +432,9 @@ func (m *model) outcome(o *run.Overview) string {
 	case result == nil:
 		return paint(m.theme.notice, "Lost.") + " Harbour ended before the run did."
 	case o.State == run.Passed:
+		if result.Partial {
+			return paint(m.theme.good, "Passed") + ", only for " + clean(result.Step)
+		}
 		if result.Tests != nil {
 			return paint(m.theme.good, "Passed") + " with " + phrase.Count(result.Tests.Passed, "test")
 		}
@@ -623,7 +626,7 @@ func (m *model) aboutStep(o *run.Overview, l *log) (a help) {
 	case "":
 		var names []string
 		for _, at := range waits(o, m.shown(l)) {
-			if l.rows[at].state != run.Passed {
+			if state := l.rows[at].state; state != run.Passed && state != run.Skipped {
 				names = append(names, l.rows[at].name)
 			}
 		}
@@ -635,7 +638,11 @@ func (m *model) aboutStep(o *run.Overview, l *log) (a help) {
 			a.say("Waits for " + strings.Join(names, ", ") + ".")
 		}
 	case run.Skipped:
-		a.say("Not run, because the run ended before it.")
+		if r.result != nil && r.result.Reason != "" {
+			a.say("Left out: " + clean(r.result.Reason) + ".")
+		} else {
+			a.say("Not run, because the run ended before it.")
+		}
 	case run.Running:
 		if o.Waiting {
 			a.say(m.outcome(o))

@@ -108,6 +108,8 @@
         },
         "source": { "description": "The copy of the project that was tested.", "allOf": [{"$ref": "#/definitions/source"}] },
         "started": { "description": "When the run started.", "type": "string", "format": "date-time" },
+        "partial": { "description": "Whether only one step was chosen, with those that it needs. Such a run is no full pass.", "type": "boolean" },
+        "only_step": { "description": "The step that was chosen.", "type": "string" },
         "trigger": { "description": "The number of the trigger that started the run. It is missing if a person started it.", "type": "integer", "minimum": 0 },
         "waited_milliseconds": { "description": "How long the run waited for other runs.", "type": "integer", "minimum": 0 },
         "milliseconds": { "description": "How long the run took, without the time that it waited.", "type": "integer", "minimum": 0 },
@@ -177,9 +179,12 @@
       "properties": {
         "name": { "description": "The name of the step.", "type": "string" },
         "status": {
-          "description": "The state of the step. A step after a failed one is skipped.",
+          "description": "The state of the step. A step is skipped after a failed one, or for the given reason.",
           "enum": ["passed", "failed", "exceeded", "error", "canceled", "interrupted", "skipped"]
         },
+        "reason": { "description": "Why the run left the step out. It is missing if the run ended before the step.", "type": "string" },
+        "passed_in": { "description": "The number of the run in which the step passed with the same files.", "type": "string" },
+        "inputs_checksum": { "description": "The checksum of what decides about a step with a condition about files.", "type": "string" },
         "exit_code": { "description": "The exit code of the command.", "type": "integer" },
         "began_milliseconds": { "description": "When the step started, counted from the start of the run without its waiting time.", "type": "integer", "minimum": 0 },
         "milliseconds": { "description": "How long the step took.", "type": "integer", "minimum": 0 },
@@ -364,6 +369,16 @@
         "root": { "description": "Whether it runs as the administrator of the virtual machine.", "type": "boolean" },
         "time_ns": { "description": "Its own time limit in nanoseconds.", "type": "integer", "minimum": 0 },
         "needs": { "description": "The steps that must pass first.", "type": ["array", "null"], "items": {"type": "string"} },
+        "named_needs": { "description": "Whether the recipe itself lists these steps.", "type": "boolean" },
+        "if": {
+          "description": "When the step runs.",
+          "type": "object",
+          "required": [],
+          "properties": {
+            "changed": { "description": "Patterns of files, of which one has changed.", "type": "array", "items": {"type": "string"} },
+            "branch": { "description": "Patterns of branches.", "type": "array", "items": {"type": "string"} }
+          }
+        },
         "part": { "description": "The file of the part that it comes from.", "type": "string" },
         "keep": { "description": "The files to keep.", "type": "array", "items": {"type": "string"} },
         "reports": { "description": "The test reports to read.", "type": "array", "items": {"type": "string"} }

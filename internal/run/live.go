@@ -56,6 +56,7 @@ type Plan struct {
 	Recipe     string      `json:"recipe_checksum,omitempty"`
 	MoreImages []UsedImage `json:"more_images,omitempty"`
 	Trigger    int         `json:"trigger,omitempty"`
+	Step       string      `json:"only_step,omitempty"`
 
 	Input source.Input `json:"input,omitzero"` // What the owner chose to test.
 }
@@ -73,7 +74,7 @@ func (r *runner) announce() error {
 		Member: r.result.Member, ID: r.result.ID, Project: r.result.Project, Name: r.recipe.Name, Image: r.recipe.Image, MoreImages: r.result.MoreImages,
 		Started: r.result.Started, Process: os.Getpid(),
 		CPUs: r.recipe.Limits.CPUs, Memory: r.recipe.Limits.Memory, Share: r.most,
-		Recipe: r.result.Recipe, Trigger: r.result.Trigger, Input: r.Input,
+		Recipe: r.result.Recipe, Trigger: r.result.Trigger, Step: r.Step, Input: r.Input,
 	}
 	if plan.Name == "" {
 		plan.Name = filepath.Base(plan.Project)

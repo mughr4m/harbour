@@ -45,6 +45,8 @@ The project needs a `harbour.yml` file, which is described [below](#recipe-examp
 
 A recipe can name [several tools](docs/recipe.md#several-tools), such as Python and Node.js, and several versions of each. Harbour then does all of this once for each combination of versions, and `harbour run --only 3.13` tests one of them. `harbour run --failed` repeats those that did not pass.
 
+A step can depend on [a condition](docs/recipe.md#steps-with-a-condition), so that slow tests run only after a change of their files. `harbour run --step Test` runs one step and those that it needs.
+
 In a terminal, `harbour run` shows all of this live. When a program reads the output, or with `--plain`, it prints lines.
 
 A recipe can take steps from [parts](docs/recipe.md#parts), which are files in the project or in a public Git repository. `harbour run` downloads such a part once. `harbour parts` does this without a run, and shows what each part needs.

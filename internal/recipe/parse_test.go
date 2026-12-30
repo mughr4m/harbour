@@ -164,6 +164,9 @@ func mistakes() map[string]mistake {
 		"a million":        {"too-many-versions", head + "env: {X1: [a,b,c,d,e,f,g,h,i,j], X2: [a,b,c,d,e,f,g,h,i,j], X3: [a,b,c,d,e,f,g,h,i,j], X4: [a,b,c,d,e,f,g,h,i,j], X5: [a,b,c,d,e,f,g,h,i,j], X6: [a,b,c,d,e,f,g,h,i,j]}\n" + step},
 		"fail fast alone":  {"wrong-fail-fast", head + "fail_fast: true\n" + step},
 		"fail fast value":  {"wrong-type", head + "env: {A: [b, c]}\nfail_fast: 3\n" + step},
+		"empty if":         {"wrong-type", head + "steps: [{run: ls, if: {}}]\n"},
+		"if outside":       {"wrong-file", head + "steps: [{run: ls, if: {changed: [../a]}}]\n"},
+		"if on a part":     {"use-and-more", head + "parts: {a: a.yml}\nsteps: [{use: a, if: {branch: [main]}}]\n"},
 		"exclude alone":    {"wrong-exclude", head + "exclude: [{A: b}]\n" + step},
 		"exclude all":      {"wrong-exclude", head + "env: {A: [b, c]}\nexclude: [{A: b}, {A: c}]\n" + step},
 		"exclude nothing":  {"wrong-exclude", head + "env: {A: [b, c]}\nexclude: [{}]\n" + step},
@@ -395,5 +398,28 @@ func TestVersionsOfTwoTools(t *testing.T) {
 	}
 	if first := read.For(read.Versions[0]); first.MoreImages[1] != "docker.io/library/node:22-trixie" {
 		t.Errorf("the versions share a list: %+v", first)
+	}
+}
+
+func TestConditions(t *testing.T) {
+	read, err := Parse([]byte("version: 1\nimage: debian:13\nsteps:\n  - {run: a, dir: web, if: {changed: [./src/, '*.json'], branch: [main, 'release/*']}}\n  - {run: b}\n  - {run: c, needs: [Step 1]}\n"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := read.Steps[0].If; !slices.Equal(got.Changed, []string{"src", "*.json"}) || !slices.Equal(got.Branch, []string{"main", "release/*"}) {
+		t.Errorf("%+v", got)
+	}
+	if read.Steps[1].Named || read.Steps[1].If != nil || !read.Steps[2].Named {
+		t.Errorf("%+v", read.Steps)
+	}
+	part := files{"p.yml": "version: 1\nsteps: [{run: a, if: {changed: [src], branch: [main]}}]"}
+	read, err = Parse([]byte("version: 1\nimage: debian:13\nparts: {p: p.yml}\nsteps: [{name: One, use: p, dir: one}, {name: Two, use: p, dir: two}]\n"), part)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"one/src", "two/src"} {
+		if got := read.Steps[i].If; got.Changed[0] != want || got.Branch[0] != "main" {
+			t.Errorf("the files of a part are in the folder of its step: %+v", got)
+		}
 	}
 }

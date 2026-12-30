@@ -43,7 +43,7 @@ const (
 	Exceeded Status = "exceeded" // The run went over its time, memory or disk limit.
 	Canceled Status = "canceled" // Someone stopped the run.
 	Broken   Status = "error"    // Harbour or the engine had a problem.
-	Skipped  Status = "skipped"  // An earlier step ended the run.
+	Skipped  Status = "skipped"  // The step did not run. A reason says why, unless an earlier step ended the run.
 )
 
 // Result describes a finished run.
@@ -61,6 +61,8 @@ type Result struct {
 	MoreImages    []UsedImage     `json:"more_images,omitempty"` // Of the other tools in the machine.
 	Source        *source.Copy    `json:"source,omitempty"`
 	Started       time.Time       `json:"started"`
+	Partial       bool            `json:"partial,omitempty"`             // Only one step was chosen, with those that it needs.
+	Step          string          `json:"only_step,omitempty"`           // That step.
 	Trigger       int             `json:"trigger,omitempty"`             // The one that started it. A person started the others.
 	Waited        int64           `json:"waited_milliseconds,omitempty"` // For other runs to end.
 	Milliseconds  int64           `json:"milliseconds"`                  // Without the time it waited.
@@ -78,6 +80,9 @@ type Result struct {
 type StepResult struct {
 	Name         string         `json:"name"`
 	Status       Status         `json:"status"`
+	Reason       string         `json:"reason,omitempty"`          // Why the run left the step out.
+	Since        string         `json:"passed_in,omitempty"`       // The run in which it passed with the same files.
+	Inputs       string         `json:"inputs_checksum,omitempty"` // Of what decides about a step with a condition about files.
 	ExitCode     int            `json:"exit_code"`
 	Began        int64          `json:"began_milliseconds"` // After the start of the run, without its wait.
 	Milliseconds int64          `json:"milliseconds"`
@@ -95,6 +100,8 @@ type Options struct {
 	Input   source.Input // What to copy. The zero value is the folder with its uncommitted changes.
 	Only    string       // The name or value of the versions to run. Empty for all.
 	Failed  bool         // Only the versions that did not pass the last time.
+	Step    string       // The name of the only step to run, with those that it needs. Empty for all.
+	All     bool         // Also the steps whose condition is not true.
 	Trigger int          // The number of the trigger that starts it, if there is one.
 	Data    string       // Harbour's own folder.
 	Engine  engine.Engine
@@ -178,7 +185,7 @@ func newRunner(options Options) *runner {
 	began := time.Now()
 	return &runner{
 		Options: options, log: newJournal(options.Emit), common: &common{}, began: began,
-		result: &Result{ID: options.ID, Started: began.UTC(), Trigger: options.Trigger},
+		result: &Result{ID: options.ID, Started: began.UTC(), Trigger: options.Trigger, Partial: options.Step != "", Step: options.Step},
 	}
 }
 
@@ -297,6 +304,10 @@ func (r *runner) work(ctx context.Context) error {
 	if err := r.images(ctx); err != nil {
 		return err
 	}
+	// Without a step to run, there is no need for a machine.
+	if any, err := r.choose(); err != nil || !any {
+		return err
+	}
 	return r.inMachine(ctx, archive)
 }
 
@@ -334,7 +345,21 @@ func (r *runner) load(ctx context.Context) error {
 		return err
 	}
 	r.use(found)
-	return nil
+	if r.Step == "" {
+		return nil
+	}
+	return HasStep(found, r.Step)
+}
+
+// HasStep checks the name of a step that a person chose.
+func HasStep(from *recipe.Recipe, name string) error {
+	names := make([]string, len(from.Steps))
+	for i, step := range from.Steps {
+		if names[i] = step.Name; step.Name == name {
+			return nil
+		}
+	}
+	return stop(Invalid, "the recipe has no step %q. It has: %s", name, strings.Join(names, "; "))
 }
 
 func (r *runner) use(recipe *recipe.Recipe) {

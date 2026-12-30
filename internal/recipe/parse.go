@@ -36,11 +36,12 @@ const (
 var (
 	recipeKeys = []string{"version", "name", "image", "tools", "limits", "history", "env", "network", "exclude", "fail_fast", "schedule", "parts", "steps"}
 	limitKeys  = []string{"cpus", "memory", "disk", "time"}
-	stepKeys   = []string{"name", "run", "dir", "network", "env", "root", "time", "keep", "reports", "needs"}
+	stepKeys   = []string{"name", "run", "dir", "network", "env", "root", "time", "keep", "reports", "needs", "if"}
+	ifKeys     = []string{"changed", "branch"}
 
 	// Reserved keys have a planned meaning. Naming them in an error is more
 	// helpful than calling them unknown, and it keeps them free.
-	reservedKeys = []string{"arch", "background", "cache", "defaults", "groups", "if", "inputs",
+	reservedKeys = []string{"arch", "background", "cache", "defaults", "groups", "inputs",
 		"matrix", "outputs", "retry", "secrets", "services", "shell", "versions"}
 
 	// Each tool has an official image that contains it.
@@ -548,6 +549,9 @@ func (p *parser) step(item *yaml.Node, fields map[string]*yaml.Node, name string
 	if n := fields["reports"]; n != nil {
 		step.Reports = p.files(n, step.Dir)
 	}
+	if n := fields["if"]; n != nil {
+		step.If = p.condition(n)
+	}
 	return step
 }
 
@@ -567,7 +571,7 @@ func (p *parser) needs(steps []Step, entries []entry) (ok bool) {
 		}
 		for at := e.from; at < e.to; at++ {
 			if len(steps[at].Needs) == 0 {
-				steps[at].Needs = slices.Clone(waits)
+				steps[at].Needs, steps[at].Named = slices.Clone(waits), e.keys["needs"] != nil
 			}
 		}
 		if len(p.problems) == maxProblems {
@@ -684,6 +688,23 @@ func sameFile(a, b []string) string {
 		}
 	}
 	return ""
+}
+
+// condition reads "if". Its files count from the root folder of the project,
+// because a step can depend on files outside its own folder.
+func (p *parser) condition(node *yaml.Node) *Condition {
+	fields := p.fields(node, "\"if\"", ifKeys)
+	if node.Kind == yaml.MappingNode && len(node.Content) == 0 {
+		p.add(node, "wrong-type", "\"if\" is empty", "Example: changed: [src, tests]")
+	}
+	condition := &Condition{}
+	if n := fields["changed"]; n != nil {
+		condition.Changed = p.files(n, ".")
+	}
+	if n := fields["branch"]; n != nil {
+		condition.Branch = p.files(n, ".")
+	}
+	return condition
 }
 
 func (p *parser) yes(node *yaml.Node, what string) bool {

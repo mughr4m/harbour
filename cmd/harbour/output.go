@@ -69,7 +69,9 @@ func (p *printer) event(event run.Event) {
 		p.running[event.VersionName]++
 		fmt.Fprintf(p.out, "\n%s\n", p.paint("1", "● "+joined(event.VersionName, text)))
 	case run.End:
-		p.running[event.VersionName]--
+		if event.Result == nil || event.Result.Status != run.Skipped {
+			p.running[event.VersionName]--
+		}
 		if event.Result != nil {
 			step := *event.Result
 			step.Name = joined(event.VersionName, step.Name)
@@ -201,6 +203,9 @@ func (p *printer) outcome(result *run.Result) {
 		if len(result.NotRun) > 0 {
 			word = fmt.Sprintf("Passed for %d of %d versions", len(result.Versions), len(result.Versions)+len(result.NotRun))
 		}
+		if result.Partial {
+			word += ", only for the step " + result.Step + " and those that it needs,"
+		}
 		fmt.Fprintln(p.out, p.paint("1;32", word)+" in "+total)
 	} else {
 		word := map[run.Status]string{
@@ -216,7 +221,11 @@ func (p *printer) stepLine(step *run.StepResult) string {
 	case run.Passed:
 		return p.paint("32", "✓ "+step.Name+" "+seconds(step.Milliseconds))
 	case run.Skipped:
-		return p.paint("2", "- "+step.Name+" (not run)")
+		why := "not run"
+		if step.Reason != "" {
+			why = "left out: " + logsafe.Plain(logsafe.Clean(step.Reason))
+		}
+		return p.paint("2", "- "+step.Name+" ("+why+")")
 	}
 	return p.paint("31", "✗ "+step.Name+" "+seconds(step.Milliseconds))
 }

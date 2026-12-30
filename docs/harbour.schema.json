@@ -201,7 +201,7 @@
         "allOf": [{ "$ref": "#/definitions/step" }],
         "if": { "required": ["use"] },
         "then": {
-          "properties": { "run": false, "env": false, "time": false, "keep": false, "reports": false }
+          "properties": { "run": false, "env": false, "time": false, "keep": false, "reports": false, "if": false }
         },
         "else": { "required": ["run"], "properties": { "with": false } }
       },
@@ -270,6 +270,25 @@
           "description": "Test reports in the JUnit XML format. Harbour lists the failed tests from them.",
           "allOf": [{ "$ref": "#/definitions/files" }],
           "examples": [["junit.xml"]]
+        },
+        "if": {
+          "description": "When the step runs. All keys must be true. harbour run --all runs the step in any case.",
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "changed": {
+              "description": "Files and folders, from the root folder of the project. The step runs if one of them has changed since a run in which it passed.",
+              "allOf": [{ "$ref": "#/definitions/files" }],
+              "examples": [["src", "tests", "package-lock.json"]]
+            },
+            "branch": {
+              "description": "Names of branches. The step runs only on these.",
+              "allOf": [{ "$ref": "#/definitions/files" }],
+              "examples": [["main", "release/*"]]
+            }
+          },
+          "examples": [{ "changed": ["src", "tests"] }]
         },
         "time": {
           "description": "The most time this step may take, from 1s to 24h. Without it, only the limit of the run counts.",

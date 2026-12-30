@@ -23,6 +23,8 @@ A run with a result:
 | `canceled` | STOPPED | 130 | Someone stopped the run |
 | `interrupted` | LOST | 130 | The run was cut off by a crash, a restart, a loss of power or `harbour stop` |
 
+A step can also be `skipped`. It did not run, because an earlier step ended the run, its [condition](recipe.md#steps-with-a-condition) was not true, or `--step` chose another one. In the last two cases, the step has a `reason`.
+
 Only `failed` means that the project did not pass its own checks. A result has a `reason` for every state except `passed`.
 
 A run of several versions has one state for each version. Its own state is `passed` only if all versions passed.

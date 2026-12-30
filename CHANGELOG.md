@@ -15,6 +15,8 @@ This file lists the changes that users will notice. The format follows [Keep a C
 - A step can keep files, which `harbour files` lists and copies. It can also name test reports, and Harbour then lists the failed tests
 - Kept files expire 30 days after the start of their run. `harbour files --pin` protects a file and its run, `--unpin` ends this, and `--delete` removes files at once
 - Steps that do not depend on each other can run at the same time. A step names the steps it waits for with `needs`
+- A step with `if` runs only after a change of its files, or on some branches. The result shows a step that was left out, with the reason. `harbour run --all` runs every step
+- `harbour run --step` runs one step and those that it needs, and marks the result as partial
 - A recipe can name several tools, such as Python and Node.js. Harbour puts them into one machine, from the official image of each tool
 - A recipe can list several versions of a tool, several images or several values of a variable. Harbour runs all steps once for each combination, in separate machines, and `exclude` leaves combinations out. `harbour run --only` runs one version
 - `fail_fast: true` in a recipe with several versions starts no other version after one has failed

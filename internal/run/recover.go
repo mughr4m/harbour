@@ -104,7 +104,7 @@ func recoverRun(folder string, plan *Plan) error {
 func rebuild(folder string, plan *Plan) *Result {
 	result := &Result{
 		Member: plan.Member, ID: plan.ID, Status: Interrupted, Reason: errLost.Error(), Project: plan.Project,
-		Recipe: plan.Recipe, Image: plan.Image, MoreImages: plan.MoreImages, Started: plan.Started, Trigger: plan.Trigger,
+		Recipe: plan.Recipe, Image: plan.Image, MoreImages: plan.MoreImages, Partial: plan.Step != "", Step: plan.Step, Started: plan.Started, Trigger: plan.Trigger,
 	}
 	if request := requested(folder); request != nil {
 		// It was asked to end, and then its process did not get to the result.

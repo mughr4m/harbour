@@ -66,12 +66,20 @@ type Step struct {
 	Env     map[string]string `json:"env"`
 	Root    bool              `json:"root"`
 	Time    time.Duration     `json:"time_ns,omitempty"`
-	Needs   []string          `json:"needs"`          // The steps above it that must pass first.
+	Needs   []string          `json:"needs"`                 // The steps above it that must pass first.
+	Named   bool              `json:"named_needs,omitempty"` // The recipe itself lists what the step needs.
+	If      *Condition        `json:"if,omitempty"`
 	Part    string            `json:"part,omitempty"` // The file of the part that it comes from.
 
 	// Keep and Reports are patterns, relative to the project's root folder.
 	Keep    []string `json:"keep,omitempty"`
 	Reports []string `json:"reports,omitempty"`
+}
+
+// Condition says when a step runs. All parts of it must be true.
+type Condition struct {
+	Changed []string `json:"changed,omitempty"` // Patterns of files. One of them has changed since the step passed.
+	Branch  []string `json:"branch,omitempty"`  // Patterns of names.
 }
 
 // Site is an internet address that a step may reach. A host that starts with
