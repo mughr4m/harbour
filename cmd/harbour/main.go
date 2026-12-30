@@ -34,6 +34,8 @@ Usage:
   harbour run [--json] [--plain] [--only version] [folder]
                                            Run the recipe of a project
   harbour run --failed [folder]            Run only the versions that did not pass last time
+  harbour run --step <name> [folder]       Run one step and those that it needs
+  harbour run --all [folder]               Run also the steps without changes
   harbour run --staged or --commit <name>  Run only the staged changes, or a commit
   harbour check [--json] [--plan] [folder] Check the recipe without running it
   harbour parts [--json] [folder]          Show the parts of a recipe and what they need
@@ -69,6 +71,10 @@ commit, a branch or a tag. The recipe then comes from there as well.
 A recipe can list several versions of a tool, and then runs once for each. With
 --only, it runs just for the versions with that name or value, such as 3.13. With
 --failed, it runs those again that did not pass in the last run of the project.
+
+A step with "if" runs only after a change of its files, or on some branches. With
+--all, every step runs. With --step, only one step and those that it needs run,
+and the result is marked as partial.
 
 A recipe can use steps from other files, which are called parts. harbour parts
 downloads those of Git repositories, and so does harbour run. Later runs use the
@@ -124,7 +130,7 @@ func main() { os.Exit(command(os.Args[1:], os.Stdout, os.Stderr)) }
 func command(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		if interactive(stdout) {
-			return openPanel("", "", false, source.Input{}, stdout, stderr)
+			return openPanel("", choice{}, source.Input{}, stdout, stderr)
 		}
 		fmt.Fprint(stderr, usage)
 		return exitMistake
@@ -193,6 +199,8 @@ func runCommand(args []string, stdout, stderr io.Writer) int {
 	background := flags.String("background", "", "") // Used by the panel.
 	only := flags.String("only", "", "")
 	failed := flags.Bool("failed", false, "")
+	step := flags.String("step", "", "")
+	all := flags.Bool("all", false, "")
 	staged := flags.Bool("staged", false, "")
 	commit := flags.String("commit", "", "")
 	trigger := flags.Int("trigger", 0, "") // Used by the background service.
@@ -217,8 +225,11 @@ func runCommand(args []string, stdout, stderr io.Writer) int {
 				if _, err = run.Pick(read, *only); err == nil && *failed {
 					err = canRepeat(root, read)
 				}
+				if err == nil && *step != "" {
+					err = run.HasStep(read, *step)
+				}
 				if err == nil {
-					return openPanel(root, *only, *failed, input, stdout, stderr)
+					return openPanel(root, choice{*only, *step, *failed, *all}, input, stdout, stderr)
 				}
 			case errors.Is(err, source.ErrInput):
 				fmt.Fprintln(stderr, "harbour:", err)
@@ -248,7 +259,7 @@ func runCommand(args []string, stdout, stderr io.Writer) int {
 	if *background != "" {
 		emit = nil
 	}
-	result := run.Run(ctx, run.Options{ID: *background, Folder: project, Input: input, Only: *only, Failed: *failed, Trigger: *trigger, Data: data, Engine: apple, Emit: emit})
+	result := run.Run(ctx, run.Options{ID: *background, Folder: project, Input: input, Only: *only, Failed: *failed, Step: *step, All: *all, Trigger: *trigger, Data: data, Engine: apple, Emit: emit})
 	if *background == "" || result.Folder == "" && len(result.Versions) == 0 {
 		show.result(result)
 	}

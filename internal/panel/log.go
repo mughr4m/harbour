@@ -56,7 +56,7 @@ func newLog(o *run.Overview) *log {
 			l.rows[i+1].finish(&step)
 		}
 	}
-	if len(o.Result.Steps) == 0 || o.Result.Steps[0].Status == run.Skipped {
+	if len(o.Result.Steps) == 0 || !slices.ContainsFunc(o.Result.Steps, func(step run.StepResult) bool { return step.Status != run.Skipped || step.Reason != "" }) {
 		l.rows[0].state = o.Result.Status
 	}
 	return l

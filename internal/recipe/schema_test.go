@@ -225,6 +225,7 @@ func places() map[string]place {
 		}
 		add("used."+key, "version: 1\n"+image+"parts: {node: a.yml}\nsteps: [{name: Install, use: node}, {"+with+"}]\n", false)
 	}
+	keyed("steps.if.", ifKeys, "version: 1\n"+image+"steps: [{run: ls, if: {%s}}]\n", false)
 	add("steps.env.A", "version: 1\n"+image+"steps: [{run: ls, env: {A: %s}}]\n", false)
 	add("with.A", "version: 1\n"+image+"parts: {node: a.yml}\nsteps: [{use: node, with: {A: %s}}]\n", false)
 
@@ -273,7 +274,7 @@ func values() []string {
 		"https://example.com/a/b", "http://example.com/a", "https://me:x@example.com/a", "https://example.com", "https://example.com/a/../b", "https://Example.com/a", "https://example.com/" + strings.Repeat("a", 300),
 		oneCommit, `"` + oneCommit + `"`, oneCommit[:12], strings.Repeat("a", 40), strings.Repeat("A", 40), "main",
 		"debian:13", "ghcr.io/a/b:1", "localhost/x", "10.0.0.1/x", "192.168.1.1:5000/x", "--privileged", "[debian:12, debian:13]", "[debian:13, localhost/x]", "Debian", "a@sha256:" + strings.Repeat("0", 64),
-		"text", "number", "bool", "file", "{git: a}", "{default: a}", "{about: a, type: number, default: 1}", "{options: [a, b]}", "{type: number, default: b}", "{python: \"3.13\", node: \"22\"}",
+		"text", "number", "bool", "file", "{git: a}", "{default: a}", "{about: a, type: number, default: 1}", "{options: [a, b]}", "{type: number, default: b}", "{python: \"3.13\", node: \"22\"}", "{changed: [src]}", "{changed: [src], branch: [main]}", "{branch: []}", "{other: [a]}",
 	}
 	// The longest list of each kind, and one more.
 	all = append(all, many("{python: \"3.12\"}", maxProduct), many("{python: \"3.12\"}", maxProduct+1))
@@ -405,6 +406,7 @@ func TestSchemaFields(t *testing.T) {
 		"tools.":         {at("properties", "tools", "properties"), slices.Collect(maps.Keys(toolImages))},
 		"parts.node.":    {origin, originKeys},
 		"steps.":         {at("definitions", "step", "properties"), append(slices.Clone(stepKeys), "use", "with")},
+		"steps.if.":      {at("definitions", "step", "properties", "if", "properties"), ifKeys},
 		"part ":          {at("definitions", "part", "properties"), partKeys},
 		"part inputs.A.": {at("definitions", "part", "properties", "inputs", "additionalProperties", "properties"), inputKeys},
 	} {

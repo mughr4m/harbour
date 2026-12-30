@@ -50,6 +50,7 @@ The editor downloads the schema from GitHub. Harbour itself does not use it and 
 | `run` | yes | The command, which may have several lines. It stops at the first error, and a pipe fails if any part of it fails |
 | `name` | no | A name, which must be different for each step |
 | `needs` | no | The steps that must pass before this one starts. See [Steps at the same time](#steps-at-the-same-time) |
+| `if` | no | When the step runs: after a change of its files (`changed`), or on some branches (`branch`). See [Steps with a condition](#steps-with-a-condition) |
 | `dir` | no | A folder inside the project in which the command starts |
 | `network` | no | The sites that this step may reach. It replaces the recipe's list, and `[]` closes the network |
 | `env` | no | More variables for this step |
@@ -97,6 +98,44 @@ Lint and Test start together after Install. Build has no `needs`, so it waits fo
 - The steps share one machine with its memory and the project folder. Two steps that write the same files, such as two builds, need an order.
 - Steps that can overlap must name the same sites, because one step could use the connections of another. `harbour check` refuses a recipe in which they differ.
 - Such steps also need test reports with different names. If two of them keep the same file, the version of the step that ends last is saved.
+
+## Steps with a condition
+
+A step with `if` runs only when its condition is true. This saves the time of slow tests after a change that cannot affect them.
+
+```yaml
+steps:
+  - name: Test
+    if:
+      changed: [src, tests, pyproject.toml]
+    run: pytest
+  - name: Links
+    if:
+      changed: [docs, "*.md"]
+      branch: [main, release/*]
+    run: ./check-links.sh
+```
+
+- `changed` lists files, folders and patterns, from the root folder of the project. A folder stands for everything in it. Harbour leaves the step out if a saved run shows that it passed with exactly the same files. The recipe and the checksums of the images must be the same as well. Git is not needed for this.
+- List everything that the step depends on, such as the lock file of the packages. Harbour cannot see a missing entry. If no file matches an entry, the step always runs, and the log says why.
+- `branch` lists the names of branches, with `*` for a part of a name. Files that belong to no branch, such as those of a tag, do not match.
+- With both keys, both must be true.
+- The result shows the step as `skipped`, never as `passed`, with the reason and the run in which it passed. If every step is left out, no virtual machine starts, and the run passes.
+- The kept files and test results of a step that was left out stay with the run in which it passed.
+- `harbour run --all` runs every step. A run by a [schedule](#suggested-schedule) does not look at `changed`, because it also finds changes outside the project.
+- For a part, the paths of its steps start in the `dir` of the step that uses it. A step with `use` cannot have `if`.
+
+Other steps react to a step that did not pass in this way:
+
+| The earlier step | A step that names it in `needs` | A step that only comes after it |
+|---|---|---|
+| was left out by its condition | Harbour runs the earlier step as well, because its results may be needed | runs |
+| failed, or went over a limit | does not run | does not run |
+| was canceled | does not run | does not run |
+
+### Only one step
+
+`harbour run --step Test` runs one step and all steps that must pass before it. Their conditions do not count. The result is marked as partial, in the terminal and with `partial` in the JSON output. It never counts as a full pass.
 
 ## Parts
 

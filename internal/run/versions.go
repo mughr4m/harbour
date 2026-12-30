@@ -189,7 +189,7 @@ func lastSet(data, project string) (*Result, error) {
 			if err := readJSON(filepath.Join(folder, resultFile), result); err != nil {
 				continue // It was cut off, and a run recovers it first.
 			}
-			if result.Project != project || result.Set == "" {
+			if result.Project != project || result.Set == "" || result.Partial {
 				break
 			}
 			results = append(results, result)
@@ -237,7 +237,7 @@ func join(results []*Result) *Result {
 	first := results[0]
 	whole := &Result{
 		ID: first.Set, Status: Passed, Project: first.Project, Source: first.Source,
-		Started: first.Started, Trigger: first.Trigger, Waited: first.Waited, Versions: results,
+		Started: first.Started, Trigger: first.Trigger, Partial: first.Partial, Step: first.Step, Waited: first.Waited, Versions: results,
 	}
 	whole.Earlier = first.Earlier
 	var ended time.Time

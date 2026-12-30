@@ -27,19 +27,16 @@ import (
 // killedCode is the exit code of a program that the kernel ended.
 const killedCode = 128 + 9
 
-// steps starts each step as soon as the steps that it needs have passed. After
+// steps starts each step as soon as the steps that it needs have passed. A step
+// that the run leaves out holds nobody up. After
 // a failure no other step starts, and those that go on may finish, so that one
 // run finds more than one mistake.
 func (r *runner) steps(ctx context.Context, machine engine.Machine) error {
-	r.result.Steps = make([]StepResult, len(r.recipe.Steps))
-	for i, step := range r.recipe.Steps {
-		r.result.Steps[i] = StepResult{Name: step.Name, Status: Skipped}
-	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	order := r.recipe.Order()
 	together := recipe.Together(order)
-	passed := func(at int) bool { return r.result.Steps[at].Status == Passed }
+	passed := func(at int) bool { return r.result.Steps[at].Status == Passed || r.leftOut(at) }
 
 	type end struct {
 		at, door int
@@ -57,7 +54,7 @@ func (r *runner) steps(ctx context.Context, machine engine.Machine) error {
 			if len(problems) > 0 || door < 0 {
 				break
 			}
-			if started[i] || slices.ContainsFunc(waits, func(at int) bool { return !passed(at) }) {
+			if started[i] || r.leftOut(i) || slices.ContainsFunc(waits, func(at int) bool { return !passed(at) }) {
 				continue
 			}
 			if running == 0 && !first {
@@ -134,7 +131,7 @@ func (p place) marks() []string {
 // one runs a step and notes its result.
 func (r *runner) one(ctx context.Context, machine engine.Machine, at place) (result StepResult, err error) {
 	started := time.Now()
-	result = StepResult{Name: r.recipe.Steps[at.at].Name, Status: Passed}
+	result = StepResult{Name: r.recipe.Steps[at.at].Name, Status: Passed, Inputs: r.result.Steps[at.at].Inputs}
 	result.Began = started.Sub(r.result.Started).Milliseconds() - r.result.Waited
 	err = r.step(ctx, machine, at, &result)
 	result.Milliseconds = time.Since(started).Milliseconds()

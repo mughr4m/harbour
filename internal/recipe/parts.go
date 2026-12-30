@@ -419,6 +419,9 @@ func (p *parser) use(item *yaml.Node, fields map[string]*yaml.Node, name string,
 		step.Name = name + ": " + step.Name
 		step.Dir = path.Join(dir, step.Dir)
 		step.Keep, step.Reports = below(dir, step.Keep), below(dir, step.Reports)
+		if step.If != nil {
+			step.If = &Condition{Changed: below(dir, step.If.Changed), Branch: step.If.Branch}
+		}
 		own := step.Env
 		step.Env = make(map[string]string, len(env)+len(values)+len(own))
 		maps.Copy(step.Env, env)
