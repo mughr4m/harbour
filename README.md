@@ -1,11 +1,18 @@
-<h1>
+<h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/readme/logo-dark.svg">
     <img src="assets/readme/logo-light.svg" alt="Harbour, Continuous Integration &amp; Delivery" width="300">
   </picture>
 </h1>
 
-Harbour is a CI/CD server that runs on your own computer. People and AI agents will be able to send it code at any time. It will test that code in throwaway virtual machines and deploy only the versions that pass your rules.
+<p align="center">A CI/CD server for your own computer. Each run gets its own throwaway virtual machine.</p>
+
+<p align="center">
+  <a href="https://github.com/mughr4m/harbour/actions/workflows/checks.yml"><img src="https://img.shields.io/github/actions/workflow/status/mughr4m/harbour/checks.yml?branch=main&amp;label=checks" alt="Status of the checks on main"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--only-466EFF" alt="License: GPL-3.0-only"></a>
+  <a href="go.mod"><img src="https://img.shields.io/github/go-mod/go-version/mughr4m/harbour?label=go&amp;color=466EFF" alt="Go version from go.mod"></a>
+  <a href="#try-it"><img src="https://img.shields.io/badge/macOS-26%2B%20on%20Apple%20silicon-466EFF" alt="Runs on macOS 26 or later with Apple silicon"></a>
+</p>
 
 > [!NOTE]
 > Harbour is at an early stage. You can run a project and follow it in the live panel, and there is no release yet. The plans below may change.
@@ -13,6 +20,8 @@ Harbour is a CI/CD server that runs on your own computer. People and AI agents w
 ## What it is for
 
 CI/CD tools test code whenever it changes and publish the versions that pass. Most hosted services see code only after it has been pushed, and a script written for one project rarely works for the next. Harbour is being built to test code before it is committed, on hardware you already own, with one small file per project that lists the steps.
+
+People and AI agents will be able to send it code at any time, and it will deploy only the versions that pass your rules.
 
 ## Try it
 
