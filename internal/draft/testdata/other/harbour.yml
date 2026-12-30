@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/mughr4m/harbour/main/docs/harbour.schema.json
+# Drafted by harbour init. Read the commands and the sites before the first run.
+#
+# Not covered:
+# - No command that tests the project was found. The step in the draft only lists the files.
+version: 1
+image: docker.io/library/debian:13
+steps:
+  - name: Look around
+    run: |-
+      ls -la
+      echo "Replace this step with the command that tests the project."

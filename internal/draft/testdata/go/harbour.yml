@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/mughr4m/harbour/main/docs/harbour.schema.json
+# Drafted by harbour init. Read the commands and the sites before the first run.
+version: 1
+tools:
+  go: "1.27" # From go.mod
+steps:
+  - name: Modules # From go.sum
+    network: [proxy.golang.org, sum.golang.org]
+    run: go mod download
+  - name: Vet # From go.mod
+    needs: [Modules]
+    run: go vet ./...
+  - name: Test # From example_test.go
+    needs: [Modules]
+    run: go test ./...

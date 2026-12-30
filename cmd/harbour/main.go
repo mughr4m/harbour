@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -37,6 +38,8 @@ Usage:
   harbour run --step <name> [folder]       Run one step and those that it needs
   harbour run --all [folder]               Run also the steps without changes
   harbour run --staged or --commit <name>  Run only the staged changes, or a commit
+  harbour init [--print] [--replace] [folder]
+                                           Draft a recipe from the files of a project
   harbour check [--json] [--plan] [folder] Check the recipe without running it
   harbour parts [--json] [folder]          Show the parts of a recipe and what they need
   harbour show [--json] [--log] [run]      Show a finished run, or its whole log
@@ -63,6 +66,10 @@ The recipe is the file harbour.yml in the project's root folder. A run is named
 by its number, or by the start of it. Without one, the latest run is used.
 harbour cancel needs the number if more than one run is active, or --all. The
 number of a version, such as 20261230-101500-a1b2c3-02, stops only this version.
+
+harbour init reads files such as package.json and go.mod, and writes harbour.yml
+in the folder. It starts nothing from the project and needs no network. With
+--print, it only shows the draft. With --replace, it replaces a recipe.
 
 A run tests the files of the project as they are, with uncommitted changes. With
 --staged it leaves out changes that are not staged, and with --commit it tests a
@@ -138,6 +145,8 @@ func command(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "run":
 		return runCommand(args[1:], stdout, stderr)
+	case "init":
+		return initCommand(args[1:], stdout, stderr)
 	case "check":
 		return checkCommand(args[1:], stdout, stderr)
 	case "parts":
@@ -213,6 +222,13 @@ func runCommand(args []string, stdout, stderr io.Writer) int {
 		return exitMistake
 	}
 	input := source.Input{Staged: *staged, Commit: *commit}
+	if *background == "" && !*asJSON && !*plain && input == (source.Input{}) && interactive(stdout) {
+		if _, err := source.FindRoot(project, recipe.FileName); errors.Is(err, fs.ErrNotExist) {
+			if code, ok := offer(project, os.Stdin, stdout, stderr); !ok {
+				return code
+			}
+		}
+	}
 	if *background == "" && !*asJSON && !*plain && interactive(stdout) {
 		// A mistake is easier to read as plain lines.
 		if root, err := source.FindRoot(project, recipe.FileName); err == nil {

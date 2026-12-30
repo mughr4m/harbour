@@ -16,6 +16,23 @@ steps:
 
 `harbour check` lists every mistake in a recipe, with its line and a suggested fix. An unknown key is a mistake.
 
+## Drafting a recipe
+
+`harbour init` reads the files of a project and writes a first `harbour.yml`. It knows Go, Python and Node.js, and writes a starter recipe for everything else. `harbour run` in a project without a recipe shows the same draft, and writes and runs it only after a yes.
+
+| File | What the draft takes from it |
+| --- | --- |
+| `go.mod`, `go.sum`, `vendor/modules.txt` | The Go version, the download of modules, `go vet` and `go test` |
+| `package.json`, `.nvmrc`, `.node-version` | The Node.js version and the script `test` |
+| `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock` | The installation with npm, pnpm or Yarn 1, in the form that refuses a changed lockfile |
+| `pyproject.toml`, `.python-version`, `setup.py` | The Python version and the installation of the project |
+| `uv.lock`, `poetry.lock`, `requirements.txt`, `requirements-dev.txt` | The installation with uv, Poetry or pip |
+| `.tool-versions` | The versions of Node.js and Python |
+
+A comment behind each version and step names the file that caused it. The comments at the top list what the draft does not cover, for example a Makefile, a database or a second project in a subfolder. If the tests need another command first, such as `make generate`, add it as a step. Read the commands and the sites before the first run.
+
+`harbour init --print` shows the draft without writing it. An existing recipe is replaced only with `--replace`. The command needs no network and starts nothing from the project. It does not follow links, and it reads no file larger than 8 MB.
+
 ## Editor support
 
 Two JSON Schema files describe this format: [harbour.schema.json](harbour.schema.json) for recipes and [part.schema.json](part.schema.json) for [parts](#parts). An editor with support for YAML schemas, such as Visual Studio Code with the YAML extension from Red Hat, uses them to complete keys, show their meaning and mark mistakes while you type. The first line of the file names the schema:

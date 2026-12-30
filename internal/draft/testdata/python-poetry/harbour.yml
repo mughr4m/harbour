@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/mughr4m/harbour/main/docs/harbour.schema.json
+# Drafted by harbour init. Read the commands and the sites before the first run.
+version: 1
+tools:
+  python: "3.13" # From pyproject.toml
+steps:
+  - name: Install # From poetry.lock
+    network: [pypi.org, files.pythonhosted.org]
+    run: |-
+      pip install --quiet --disable-pip-version-check poetry
+      poetry install --no-interaction
+  - name: Test # From tests/test_example.py
+    run: poetry run python -m pytest --junitxml=junit.xml
+    reports: [junit.xml]

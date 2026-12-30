@@ -1,0 +1,7 @@
+{
+  "name": "example",
+  "private": true,
+  "engines": {"node": "22.x"},
+  "scripts": {"test": "node example.js"},
+  "dependencies": {"is-odd": "3.0.1"}
+}

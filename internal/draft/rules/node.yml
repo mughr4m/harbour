@@ -1,0 +1,69 @@
+# SPDX-FileCopyrightText: 2026 Ahmed Mughram
+# SPDX-License-Identifier: GPL-3.0-only
+name: Node.js
+tool: node
+files: [package.json]
+default: "24"
+versions:
+  - {file: [.nvmrc, .node-version], match: '^\s*v?(?P<version>[0-9]+(\.[0-9]+){0,2})\s*$'}
+  - {file: [.tool-versions], match: '(?m)^nodejs\s+(?P<version>[0-9]+(\.[0-9]+){0,2})\s*$'}
+  - {file: [package.json], key: engines.node, match: '^\s*[\^~=v]*\s*(?P<version>[0-9]+)(\.[0-9x*]+)*\s*$'}
+  - {file: [package.json], key: engines.node, match: '^\s*>=\s*v?(?P<version>[0-9]+)(\.[0-9]+)*\s*$', least: true}
+steps:
+  - none: The lockfile belongs to a package manager that harbour init does not know, so no packages are installed.
+    choices:
+      - when: [{file: [package-lock.json, npm-shrinkwrap.json]}]
+        name: Install
+        network: [registry.npmjs.org]
+        run: npm ci --no-audit --no-fund
+        values: {test: npm test, extra: " --"}
+      # The programs go to the home folder of the step's user, which is in its PATH.
+      - when:
+          - {file: [pnpm-lock.yaml]}
+          - {file: [package.json], key: packageManager, match: '^pnpm@(?P<manager>[0-9]+\.[0-9]+\.[0-9]+)(\+.*)?$'}
+        name: Install
+        network: [registry.npmjs.org]
+        run: |
+          npm install --global --no-audit --no-fund --prefix "$HOME/.local" pnpm@{{manager}}
+          pnpm install --frozen-lockfile
+        values: {test: pnpm test, extra: ""}
+      - when: [{file: [pnpm-lock.yaml], match: '^lockfileVersion: .?9'}]
+        name: Install
+        network: [registry.npmjs.org]
+        run: |
+          npm install --global --no-audit --no-fund --prefix "$HOME/.local" pnpm@10
+          pnpm install --frozen-lockfile
+        values: {test: pnpm test, extra: ""}
+      - when: [{file: [yarn.lock], match: '(?m)^# yarn lockfile v1$'}]
+        name: Install
+        network: [registry.npmjs.org, registry.yarnpkg.com]
+        run: |
+          npm install --global --no-audit --no-fund --prefix "$HOME/.local" yarn@1.22.22
+          yarn install --frozen-lockfile --non-interactive
+        values: {test: yarn test, extra: ""}
+      - when: [{file: [pnpm-lock.yaml, yarn.lock, bun.lock, bun.lockb], not: true}]
+        name: Install
+        network: [registry.npmjs.org]
+        run: npm install --no-audit --no-fund
+        note: The project has no lockfile, so each run can install other versions of the packages.
+        values: {test: npm test, extra: " --"}
+  - none: package.json has no script "test".
+    choices:
+      - when: [{file: [package.json], key: scripts.test, match: 'no test specified'}]
+        note: The script "test" in package.json is only the example of npm.
+      - when: [{file: [package.json], key: scripts.test, match: '^\s*node --test\s*$'}]
+        name: Test
+        run: "{{test}}{{extra}} --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=junit.xml"
+        reports: [junit.xml]
+      - when: [{file: [package.json], key: scripts.test, match: '^\s*vitest( run)?\s*$'}]
+        name: Test
+        run: "{{test}}{{extra}} --reporter=default --reporter=junit --outputFile.junit=junit.xml"
+        reports: [junit.xml]
+      - when: [{file: [package.json], key: scripts.test, match: '\S'}]
+        name: Test
+        run: "{{test}}"
+left:
+  - file: [playwright.config.js, playwright.config.ts, playwright.config.mjs]
+    about: Browser tests with Playwright need browsers. The maintained part parts/browsers.yml installs them.
+  - file: ["*/**/package.json"]
+    about: Another Node.js package, which may need steps with its own "dir".
