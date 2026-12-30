@@ -58,6 +58,7 @@ type Result struct {
 	Recipe        string          `json:"recipe_checksum,omitempty"`
 	Image         string          `json:"image,omitempty"`
 	ImageChecksum string          `json:"image_checksum,omitempty"`
+	MoreImages    []UsedImage     `json:"more_images,omitempty"` // Of the other tools in the machine.
 	Source        *source.Copy    `json:"source,omitempty"`
 	Started       time.Time       `json:"started"`
 	Trigger       int             `json:"trigger,omitempty"`             // The one that started it. A person started the others.
@@ -138,9 +139,11 @@ type runner struct {
 	result *Result
 	recipe *recipe.Recipe
 	common *common
-	began  time.Time // Unlike the time in the result, it is safe against changes of the clock.
-	helper string    // The folder of the helper program.
-	doors  int       // The most steps that run at the same time.
+	began  time.Time         // Unlike the time in the result, it is safe against changes of the clock.
+	helper string            // The folder of the helper program.
+	doors  int               // The most steps that run at the same time.
+	tools  []string          // The files with the other tools.
+	env    map[string]string // The variables that these tools need.
 
 	collecting sync.Mutex // Guards what the steps hand over, which is the next group and parts of the result.
 
@@ -291,19 +294,10 @@ func (r *runner) work(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := r.download(ctx); err != nil {
+	if err := r.images(ctx); err != nil {
 		return err
 	}
 	return r.inMachine(ctx, archive)
-}
-
-func (r *runner) download(ctx context.Context) (err error) {
-	r.common.images.Lock()
-	defer r.common.images.Unlock()
-	r.result.ImageChecksum, err = r.Engine.Image(ctx, r.recipe.Image, func() {
-		r.log.say("", "Downloading %s. This happens once.", r.recipe.Image)
-	})
-	return err
 }
 
 // load finds and reads the recipe.
@@ -345,6 +339,10 @@ func (r *runner) load(ctx context.Context) error {
 
 func (r *runner) use(recipe *recipe.Recipe) {
 	r.recipe, r.result.Recipe, r.result.Image = recipe, recipe.Checksum(), recipe.Image
+	r.result.MoreImages = nil
+	for _, name := range recipe.MoreImages {
+		r.result.MoreImages = append(r.result.MoreImages, UsedImage{Image: name})
+	}
 }
 
 // Load reads the recipe in a project's root folder, with the parts that it uses.
@@ -580,6 +578,9 @@ func (r *runner) inMachine(ctx context.Context, archive io.Reader) (err error) {
 			}
 		}
 	}()
+	if err := r.addTools(setup, machine); err != nil {
+		return err
+	}
 	if err := r.inside(setup, machine, nil, "user", fmt.Sprint(stepUser), home); err != nil {
 		return err
 	}
@@ -630,14 +631,14 @@ func (r *runner) inside(ctx context.Context, machine engine.Machine, in io.Reade
 }
 
 func (r *runner) insideAs(ctx context.Context, machine engine.Machine, user int, in io.Reader, args ...string) error {
+	return r.command(ctx, machine, engine.Command{Args: args, User: user, Stdin: in, Stdout: io.Discard})
+}
+
+// command runs one of the helper's own commands.
+func (r *runner) command(ctx context.Context, machine engine.Machine, command engine.Command) error {
 	var problems strings.Builder
-	code, err := machine.Exec(ctx, engine.Command{
-		Args:   append([]string{engine.HelperPath}, args...),
-		User:   user,
-		Stdin:  in,
-		Stdout: io.Discard,
-		Stderr: &problems,
-	})
+	command.Args, command.Stderr = append([]string{engine.HelperPath}, command.Args...), &problems
+	code, err := machine.Exec(ctx, command)
 	if err != nil {
 		return cause(ctx, err)
 	}

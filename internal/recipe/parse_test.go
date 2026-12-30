@@ -128,7 +128,8 @@ func mistakes() map[string]mistake {
 		"local image":      {"wrong-image", "version: 1\nimage: 192.168.1.1:5000/x\n" + step},
 		"own image":        {"wrong-image", "version: 1\nimage: localhost/x\n" + step},
 		"unquoted version": {"unquoted-number", "version: 1\ntools: {python: 3.10}\n" + step},
-		"two tools":        {"several-tools", "version: 1\ntools: {python: \"3.13\", node: \"22\"}\n" + step},
+		"two systems":      {"different-systems", "version: 1\ntools: {python: \"3.13-bookworm\", node: \"22-trixie\"}\n" + step},
+		"alpine tool":      {"different-systems", "version: 1\ntools: {python: \"3.13\", node: [\"22\", \"22-alpine\"]}\n" + step},
 		"both":             {"image-and-tools", head + "tools: {node: \"22\"}\n" + step},
 		"planned":          {"planned-key", head + "matrix: {}\n" + step},
 		"same name":        {"repeated-name", head + "steps: [{run: ls, name: A}, {run: ls, name: A}]\n"},
@@ -354,5 +355,45 @@ func TestSchedule(t *testing.T) {
 		if (err == nil) != (want != "") || err == nil && r.Schedule != want {
 			t.Errorf("%s: %+v %v", text, r, err)
 		}
+	}
+}
+
+func TestSeveralTools(t *testing.T) {
+	const python, node, ruby = "docker.io/library/python:", "docker.io/library/node:", "docker.io/library/ruby:"
+	for tools, want := range map[string][]string{
+		`{python: "3.13"}`:                                  {python + "3.13"},
+		`{python: "3.13", node: "22"}`:                      {python + "3.13-trixie", node + "22-trixie"},
+		`{node: "22-slim", python: "3.13"}`:                 {node + "22-trixie-slim", python + "3.13-trixie"},
+		`{ruby: "3.4", python: "3.8-bookworm", node: "18"}`: {ruby + "3.4-bookworm", python + "3.8-bookworm", node + "18-bookworm"},
+		`{node: slim, ruby: "3.4-slim"}`:                    {node + "trixie-slim", ruby + "3.4-slim-trixie"},
+		`{node: 22-bookworm-slim, go: "1.27"}`:              {node + "22-bookworm-slim", "docker.io/library/golang:1.27-bookworm"},
+		`{python: latest, node: trixie}`:                    {python + "trixie", node + "trixie"},
+	} {
+		read, err := Parse([]byte("version: 1\ntools: "+tools+"\nsteps: [{run: ls}]\n"), nil)
+		if err != nil {
+			t.Errorf("%s: %v", tools, err)
+			continue
+		}
+		if got := append([]string{read.Image}, read.MoreImages...); !slices.Equal(got, want) {
+			t.Errorf("%s: %v", tools, got)
+		}
+	}
+}
+
+func TestVersionsOfTwoTools(t *testing.T) {
+	read, err := Parse([]byte("version: 1\ntools:\n  python: [\"3.12\", \"3.13\"]\n  go: \"1.27\"\n  node: [\"22\", \"24\"]\nsteps: [{run: ls}]\n"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if read.Image != "" || read.MoreImages != nil || len(read.Versions) != 4 {
+		t.Fatalf("%+v", read)
+	}
+	one := read.For(read.Versions[1])
+	if read.Versions[1].Name != "python 3.12, node 24" || one.Image != "docker.io/library/python:3.12-trixie" ||
+		!slices.Equal(one.MoreImages, []string{"docker.io/library/golang:1.27-trixie", "docker.io/library/node:24-trixie"}) {
+		t.Errorf("%+v", one)
+	}
+	if first := read.For(read.Versions[0]); first.MoreImages[1] != "docker.io/library/node:22-trixie" {
+		t.Errorf("the versions share a list: %+v", first)
 	}
 }

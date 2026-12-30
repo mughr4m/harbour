@@ -93,6 +93,19 @@
         "recipe_checksum": { "description": "The checksum of the recipe with its parts.", "type": "string" },
         "image": { "description": "The image of the virtual machine.", "type": "string" },
         "image_checksum": { "description": "The checksum of that image.", "type": "string" },
+        "more_images": {
+          "description": "The images of the other tools. Only their tools are in the machine.",
+          "type": "array",
+          "items": {
+            "description": "One image.",
+            "type": "object",
+            "required": ["image"],
+            "properties": {
+              "image": { "description": "The name of the image.", "type": "string" },
+              "checksum": { "description": "The checksum of the image.", "type": "string" }
+            }
+          }
+        },
         "source": { "description": "The copy of the project that was tested.", "allOf": [{"$ref": "#/definitions/source"}] },
         "started": { "description": "When the run started.", "type": "string", "format": "date-time" },
         "trigger": { "description": "The number of the trigger that started the run. It is missing if a person started it.", "type": "integer", "minimum": 0 },
@@ -293,6 +306,7 @@
         "version": { "description": "The version of the recipe format.", "const": 1 },
         "name": { "description": "The name of the project.", "type": "string" },
         "image": { "description": "The image. It is missing if the recipe has several versions.", "type": "string" },
+        "more_images": { "description": "The images of the other tools.", "type": "array", "items": {"type": "string"} },
         "limits": {
           "description": "The most that one run may use.",
           "type": "object",
@@ -318,6 +332,7 @@
             "properties": {
               "name": { "description": "The name.", "type": "string" },
               "image": { "description": "The image.", "type": "string" },
+              "more_images": { "description": "The images of the other tools.", "type": "array", "items": {"type": "string"} },
               "env": { "description": "The variables of this combination.", "type": "object", "additionalProperties": {"type": "string"} }
             }
           }

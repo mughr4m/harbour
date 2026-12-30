@@ -163,34 +163,53 @@ func (a *Apple) Room(context.Context) (Room, error) {
 	return room, nil
 }
 
-func (a *Apple) Image(ctx context.Context, name string, download func()) (string, error) {
-	if checksum, err := a.checksum(ctx, name); err == nil {
-		return checksum, nil
+func (a *Apple) Image(ctx context.Context, name string, download func()) (Image, error) {
+	if image, err := a.inspect(ctx, name); err == nil {
+		return image, nil
 	} else if ctx.Err() != nil {
-		return "", ctx.Err()
+		return Image{}, ctx.Err()
 	}
 	download()
 	if _, err := a.run(ctx, "image", "pull", "--progress", "none", "--platform", "linux/arm64", name); err != nil {
-		return "", fmt.Errorf("the image %s could not be downloaded: %w", name, err)
+		return Image{}, fmt.Errorf("the image %s could not be downloaded: %w", name, err)
 	}
-	return a.checksum(ctx, name)
+	return a.inspect(ctx, name)
 }
 
-func (a *Apple) checksum(ctx context.Context, name string) (string, error) {
+func (a *Apple) inspect(ctx context.Context, name string) (Image, error) {
 	out, err := a.run(ctx, "image", "inspect", name)
 	if err != nil {
-		return "", err
+		return Image{}, err
 	}
+	return readImage(name, out)
+}
+
+func readImage(name string, text []byte) (Image, error) {
 	var images []struct {
 		Configuration struct{ Descriptor struct{ Digest string } }
+		Variants      []struct {
+			Config struct {
+				Architecture string
+				Config       struct{ Env []string }
+			}
+		}
 	}
-	if err := json.Unmarshal(out, &images); err != nil {
-		return "", err
+	if err := json.Unmarshal(text, &images); err != nil {
+		return Image{}, err
 	}
 	if len(images) == 0 || images[0].Configuration.Descriptor.Digest == "" {
-		return "", fmt.Errorf("the image %s has no checksum", name)
+		return Image{}, fmt.Errorf("the image %s has no checksum", name)
 	}
-	return images[0].Configuration.Descriptor.Digest, nil
+	image := Image{Checksum: images[0].Configuration.Descriptor.Digest, Env: map[string]string{}}
+	for _, variant := range images[0].Variants {
+		if variant.Config.Architecture == "arm64" {
+			for _, variable := range variant.Config.Config.Env {
+				name, value, _ := strings.Cut(variable, "=")
+				image.Env[name] = value
+			}
+		}
+	}
+	return image, nil
 }
 
 func (a *Apple) Start(ctx context.Context, spec Spec) (Machine, error) {

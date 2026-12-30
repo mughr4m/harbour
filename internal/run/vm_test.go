@@ -33,7 +33,10 @@ func inVM(t *testing.T, ctx context.Context, recipe string, files map[string]str
 	}
 	t.Cleanup(func() { os.RemoveAll(data) })
 	folder := t.TempDir()
-	files["harbour.yml"] = "version: 1\nimage: " + testImage + "\n" + recipe
+	if !strings.Contains(recipe, "tools:") {
+		recipe = "image: " + testImage + "\n" + recipe
+	}
+	files["harbour.yml"] = "version: 1\n" + recipe
 	if strings.Contains(recipe, "history: true") {
 		script := "git init -q && git commit -q --allow-empty -m first && git tag v1 && echo old > a.txt && git add . && git commit -q -m second"
 		command := exec.Command("sh", "-c", script)
@@ -708,5 +711,28 @@ func TestVMCancelAtAnyStage(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(filepath.Join(data, "*.sock")); len(left) != 0 {
 		t.Errorf("channels were left behind: %v", left)
+	}
+}
+
+// The images are small, and all of them have the same version of Debian.
+func TestVMSeveralTools(t *testing.T) {
+	t.Parallel()
+	result, out := inVM(t, t.Context(), `
+tools:
+  python: ["3.12-slim", "3.13-slim"]
+  node: ["22-slim", "24-slim"]
+limits: {memory: 1GB}
+env: {LANG: mine}
+steps:
+  - run: |
+      echo "LANG is $LANG"
+      python3 -c 'import ssl, sqlite3, ctypes, lzma; print("python works")'
+      node -e 'require("crypto"); console.log("node works")'
+      npm --version >/dev/null && pip --version >/dev/null
+      echo "found $(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])') $(node -p 'process.versions.node.split(".")[0]')"
+`, map[string]string{})
+	want(t, result, out, Passed, "stdout|found 3.12 22", "stdout|found 3.12 24", "stdout|found 3.13 22", "stdout|found 3.13 24", "stdout|python works", "stdout|node works", "stdout|LANG is mine")
+	if len(result.Versions) != 4 {
+		t.Errorf("%d results", len(result.Versions))
 	}
 }

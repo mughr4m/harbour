@@ -67,3 +67,14 @@ func marked(environment string, marks []string) bool {
 	}
 	return false
 }
+
+// lastValues reads the variables of a process. The last one of a name counts.
+func lastValues(environment string) map[string]string {
+	values := map[string]string{}
+	for variable := range strings.SplitSeq(environment, "\x00") {
+		if name, value, found := strings.Cut(variable, "="); found && name != "" {
+			values[name] = value
+		}
+	}
+	return values
+}

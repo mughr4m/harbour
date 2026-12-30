@@ -37,6 +37,8 @@ type fake struct {
 	room      engine.Room       // The disk is large without a value.
 	unpacked  []int64           // The size of each copy of the project.
 	killed    int               // Programs that a full memory ended.
+	added     []string          // What "add" received.
+	env       map[string]string // Of the last step.
 	cut       chan struct{}     // Closed when the relay of the running step dies.
 }
 
@@ -52,7 +54,13 @@ func (f *fake) Room(context.Context) (engine.Room, error) {
 	}
 	return f.room, nil
 }
-func (f *fake) Image(context.Context, string, func()) (string, error) { return "sha256:test", nil }
+func (f *fake) Image(_ context.Context, name string, _ func()) (engine.Image, error) {
+	image := engine.Image{Checksum: "sha256:test", Env: map[string]string{"PATH": "/usr/local/bin:/bin", "LANG": "C"}}
+	if strings.Contains(name, "golang") {
+		image = engine.Image{Checksum: "sha256:go", Env: map[string]string{"PATH": "/go/bin:/usr/local/bin:/bin", "LANG": "D", "GOPATH": "/go"}}
+	}
+	return image, nil
+}
 func (f *fake) Clean(context.Context, func(string) bool) (int, error) { return 0, nil }
 func (f *fake) Start(_ context.Context, spec engine.Spec) (engine.Machine, error) {
 	f.mu.Lock()
@@ -105,6 +113,15 @@ func (f *fake) Exec(ctx context.Context, c engine.Command) (int, error) {
 		defer f.mu.Unlock()
 		f.unpacked = append(f.unpacked, size)
 		return 0, err
+	case "pack":
+		_, err := c.Stdout.Write([]byte("a tool"))
+		return 0, err
+	case "add":
+		text, err := io.ReadAll(c.Stdin)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.added = append(f.added, string(text))
+		return 0, err
 	case "collect":
 		return 0, f.send(c.Stdout)
 	case "killed":
@@ -115,6 +132,7 @@ func (f *fake) Exec(ctx context.Context, c engine.Command) (int, error) {
 	case "step":
 		script := c.Args[3]
 		f.mu.Lock()
+		f.env = c.Env
 		if f.proxies == nil {
 			f.proxies, f.met = map[string]string{}, make(chan struct{})
 		}

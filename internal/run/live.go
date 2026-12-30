@@ -53,8 +53,9 @@ type Plan struct {
 	Memory int64   `json:"memory_bytes,omitempty"`
 	Share  int64   `json:"share_bytes,omitempty"` // The memory for all runs together.
 
-	Recipe  string `json:"recipe_checksum,omitempty"`
-	Trigger int    `json:"trigger,omitempty"`
+	Recipe     string      `json:"recipe_checksum,omitempty"`
+	MoreImages []UsedImage `json:"more_images,omitempty"`
+	Trigger    int         `json:"trigger,omitempty"`
 
 	Input source.Input `json:"input,omitzero"` // What the owner chose to test.
 }
@@ -69,7 +70,7 @@ const (
 // has a result, and the lock disappears with the process.
 func (r *runner) announce() error {
 	plan := Plan{
-		Member: r.result.Member, ID: r.result.ID, Project: r.result.Project, Name: r.recipe.Name, Image: r.recipe.Image,
+		Member: r.result.Member, ID: r.result.ID, Project: r.result.Project, Name: r.recipe.Name, Image: r.recipe.Image, MoreImages: r.result.MoreImages,
 		Started: r.result.Started, Process: os.Getpid(),
 		CPUs: r.recipe.Limits.CPUs, Memory: r.recipe.Limits.Memory, Share: r.most,
 		Recipe: r.result.Recipe, Trigger: r.result.Trigger, Input: r.Input,
@@ -190,7 +191,7 @@ func look(folder string) *Overview {
 		result.describe()
 		o.Result, o.State = result, result.Status
 		if !planned {
-			o.Plan = Plan{Member: result.Member, ID: result.ID, Project: result.Project, Name: filepath.Base(result.Project), Image: result.Image, Started: result.Started}
+			o.Plan = Plan{Member: result.Member, ID: result.ID, Project: result.Project, Name: filepath.Base(result.Project), Image: result.Image, MoreImages: result.MoreImages, Started: result.Started}
 			for _, step := range result.Steps {
 				o.Steps = append(o.Steps, step.Name)
 			}

@@ -20,10 +20,11 @@ const (
 
 // Version is one combination of the values that a recipe lists.
 type Version struct {
-	Name   string            `json:"name"`
-	Image  string            `json:"image"`
-	Env    map[string]string `json:"env,omitempty"`
-	values []string
+	Name       string            `json:"name"`
+	Image      string            `json:"image"`
+	MoreImages []string          `json:"more_images,omitempty"`
+	Env        map[string]string `json:"env,omitempty"`
+	values     []string
 }
 
 // Has reports whether a text is the name of the version or one of its values.
@@ -33,7 +34,7 @@ func (v *Version) Has(text string) bool { return v.Name == text || slices.Contai
 // sets itself keeps the value of the step.
 func (r *Recipe) For(v Version) *Recipe {
 	one := *r
-	one.Image, one.Versions, one.Steps = v.Image, nil, slices.Clone(r.Steps)
+	one.Image, one.MoreImages, one.Versions, one.Steps = v.Image, v.MoreImages, nil, slices.Clone(r.Steps)
 	for i := range one.Steps {
 		env := make(map[string]string, len(v.Env)+len(one.Steps[i].Env))
 		maps.Copy(env, v.Env)
@@ -49,7 +50,8 @@ type axis struct {
 	key    string
 	node   *yaml.Node
 	values []string
-	images []string // For each value, if it chooses the image.
+	images []string // For each value, if it chooses an image.
+	place  int      // Of that image in the list of all images.
 }
 
 func (a *axis) name(at int) string {
@@ -85,8 +87,16 @@ func (p *parser) list(key string, node *yaml.Node) *axis {
 	return a
 }
 
+// split separates the image of the machine from those of the other tools.
+func split(images []string) (first string, others []string) {
+	if len(images) < 2 {
+		return strings.Join(images, ""), nil
+	}
+	return images[0], images[1:]
+}
+
 // versions combines the lists. The first list changes slowest.
-func (p *parser) versions(image string, axes []*axis, exclude *yaml.Node) []Version {
+func (p *parser) versions(images []string, axes []*axis, exclude *yaml.Node) []Version {
 	if exclude != nil && len(axes) == 0 {
 		p.add(exclude, "wrong-exclude", "\"exclude\" needs a list of values in \"tools\", \"image\" or \"env\"", "Example: python: [\"3.12\", \"3.13\"]")
 	}
@@ -116,19 +126,20 @@ func (p *parser) versions(image string, axes []*axis, exclude *yaml.Node) []Vers
 		}) {
 			continue
 		}
-		version := Version{Image: image, Env: map[string]string{}}
+		version, used := Version{Env: map[string]string{}}, slices.Clone(images)
 		names := make([]string, len(axes))
 		for i, a := range axes {
 			names[i] = a.name(places[i])
 			value := a.values[places[i]]
 			version.values = append(version.values, value)
 			if a.images != nil {
-				version.Image = a.images[places[i]]
+				used[a.place] = a.images[places[i]]
 			} else {
 				version.Env[a.key] = value
 			}
 		}
 		version.Name = strings.Join(names, ", ")
+		version.Image, version.MoreImages = split(used)
 		versions = append(versions, version)
 	}
 	switch {
