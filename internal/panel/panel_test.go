@@ -823,7 +823,7 @@ func TestVersionThatDidNotStart(t *testing.T) {
 	m.width, m.height = 110, 34
 	refresh(t, m)
 	press(m, "enter")
-	has(t, m, "Not started, because another version did not pass")
+	has(t, m, "Not started, because another", "version did not pass")
 }
 
 func TestShortNamesKeepTheVersion(t *testing.T) {
