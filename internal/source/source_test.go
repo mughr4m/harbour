@@ -40,8 +40,18 @@ func run(t *testing.T, folder string, args ...string) {
 
 func write(t *testing.T, folder string) (*Copy, map[string]string) {
 	t.Helper()
+	return choose(t, folder, Input{})
+}
+
+// choose copies the chosen state of a project.
+func choose(t *testing.T, folder string, input Input) (*Copy, map[string]string) {
+	t.Helper()
 	var out bytes.Buffer
-	result, err := Write(t.Context(), folder, &out, false)
+	tree, err := Open(t.Context(), folder, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := tree.Write(t.Context(), &out, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,11 +167,14 @@ func TestHostileRepository(t *testing.T) {
 	if err := os.Chmod(filepath.Join(folder, ".git/hooks/post-index-change"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, setting := range []string{"core.fsmonitor", "filter.evil.clean", "filter.evil.smudge", "filter.evil.process", "diff.evil.textconv", "core.pager", "pager.ls-files", "core.sshCommand", "alias.ls-files"} {
+	for _, setting := range []string{"core.fsmonitor", "filter.evil.clean", "filter.evil.smudge", "filter.evil.process", "diff.evil.textconv", "core.pager", "pager.ls-files", "core.sshCommand", "alias.ls-files", "alias.ls-tree", "alias.cat-file", "gpg.program"} {
 		run(t, folder, "config", setting, script)
 	}
-	if _, files := write(t, folder); files["a.txt"] != "changed" {
-		t.Error("the change was not copied")
+	run(t, folder, "config", "log.showSignature", "true")
+	for input, want := range map[Input]string{{}: "changed", {Staged: true}: "a", {Commit: "main"}: "a", {Commit: "HEAD"}: "a"} {
+		if _, files := choose(t, folder, input); files["a.txt"] != want {
+			t.Errorf("%+v: the file has %q", input, files["a.txt"])
+		}
 	}
 	if _, err := os.Stat(mark); err == nil {
 		t.Fatal("the repository started a program on the host")

@@ -32,6 +32,7 @@ Usage:
   harbour                                  Open the live panel with all runs
   harbour run [--json] [--plain] [--only version] [folder]
                                            Run the recipe of a project
+  harbour run --staged or --commit <name>  Run only the staged changes, or a commit
   harbour check [--json] [--plan] [folder] Check the recipe without running it
   harbour parts [--json] [folder]          Show the parts of a recipe and what they need
   harbour show [--json] [--log] [run]      Show a finished run, or its whole log
@@ -58,6 +59,10 @@ The recipe is the file harbour.yml in the project's root folder. A run is named
 by its number, or by the start of it. Without one, the latest run is used.
 harbour cancel needs the number if more than one run is active, or --all. The
 number of a version, such as 20261230-101500-a1b2c3-02, stops only this version.
+
+A run tests the files of the project as they are, with uncommitted changes. With
+--staged it leaves out changes that are not staged, and with --commit it tests a
+commit, a branch or a tag. The recipe then comes from there as well.
 
 A recipe can list several versions of a tool, and then runs once for each. With
 --only, it runs just for the versions with that name or value, such as 3.13.
@@ -116,7 +121,7 @@ func main() { os.Exit(command(os.Args[1:], os.Stdout, os.Stderr)) }
 func command(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		if interactive(stdout) {
-			return openPanel("", "", stdout, stderr)
+			return openPanel("", "", source.Input{}, stdout, stderr)
 		}
 		fmt.Fprint(stderr, usage)
 		return exitMistake
@@ -184,23 +189,29 @@ func runCommand(args []string, stdout, stderr io.Writer) int {
 	plain := flags.Bool("plain", false, "")
 	background := flags.String("background", "", "") // Used by the panel.
 	only := flags.String("only", "", "")
+	staged := flags.Bool("staged", false, "")
+	commit := flags.String("commit", "", "")
 	trigger := flags.Int("trigger", 0, "") // Used by the background service.
 	project, code, ok := argument(flags, args, stdout, stderr)
 	if !ok {
 		return code
 	}
+	input := source.Input{Staged: *staged, Commit: *commit}
 	if *background == "" && !*asJSON && !*plain && interactive(stdout) {
 		// A mistake is easier to read as plain lines.
 		if root, err := source.FindRoot(project, recipe.FileName); err == nil {
-			read, err := prepare(root, stdout)
+			read, err := prepare(root, input, stdout)
 			var problems recipe.Problems
 			switch {
 			case errors.Is(err, context.Canceled):
 				return exitCanceled
 			case err == nil:
 				if _, err = run.Pick(read, *only); err == nil {
-					return openPanel(root, *only, stdout, stderr)
+					return openPanel(root, *only, input, stdout, stderr)
 				}
+			case errors.Is(err, source.ErrInput):
+				fmt.Fprintln(stderr, "harbour:", err)
+				return exitMistake
 			case !errors.As(err, &problems):
 				return problem(stderr, err)
 			}
@@ -226,7 +237,7 @@ func runCommand(args []string, stdout, stderr io.Writer) int {
 	if *background != "" {
 		emit = nil
 	}
-	result := run.Run(ctx, run.Options{ID: *background, Folder: project, Only: *only, Trigger: *trigger, Data: data, Engine: apple, Emit: emit})
+	result := run.Run(ctx, run.Options{ID: *background, Folder: project, Input: input, Only: *only, Trigger: *trigger, Data: data, Engine: apple, Emit: emit})
 	if *background == "" || result.Folder == "" && len(result.Versions) == 0 {
 		show.result(result)
 	}
@@ -234,14 +245,14 @@ func runCommand(args []string, stdout, stderr io.Writer) int {
 }
 
 // prepare reads a recipe, and downloads its missing parts before the panel opens.
-func prepare(project string, stdout io.Writer) (*recipe.Recipe, error) {
+func prepare(project string, input source.Input, stdout io.Writer) (*recipe.Recipe, error) {
 	data, err := dataFolder()
 	if err != nil {
 		return nil, err
 	}
 	ctx, release := stoppable()
 	defer release()
-	return run.Prepare(ctx, project, data, sayTo(stdout))
+	return run.Prepare(ctx, project, data, input, sayTo(stdout))
 }
 
 func sayTo(out io.Writer) func(string, ...any) {

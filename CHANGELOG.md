@@ -7,6 +7,8 @@ This file lists the changes that users will notice. The format follows [Keep a C
 ### Added
 
 - `harbour run` tests a project, with its uncommitted changes, in a new virtual machine on a Mac with Apple silicon. The machine has no network, except for the sites that a step names, and is removed after the run
+- `harbour run --staged` tests only the staged changes, and `harbour run --commit` tests a commit, a branch or a tag, with the recipe from the same place
+- The log warns about file names that differ only in letter case, and about files that a sparse checkout leaves out
 - A step can keep files, which `harbour files` lists and copies. It can also name test reports, and Harbour then lists the failed tests
 - Kept files expire 30 days after the start of their run. `harbour files --pin` protects a file and its run, `--unpin` ends this, and `--delete` removes files at once
 - Steps that do not depend on each other can run at the same time. A step names the steps it waits for with `needs`

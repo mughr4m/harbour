@@ -21,6 +21,7 @@ import (
 
 	"github.com/mughr4m/harbour/internal/junit"
 	"github.com/mughr4m/harbour/internal/run"
+	"github.com/mughr4m/harbour/internal/source"
 )
 
 const hostile = "a\x1b[2J\x1b]0;title\a\u202e\tb\r\n\x07世界🙂e\u0301 \x1b[31mred"
@@ -501,7 +502,7 @@ func TestKeys(t *testing.T) {
 		t.Error("the keys do not leave")
 	}
 	var folder string
-	m.Launch = func(name, _ string) (*Launched, error) {
+	m.Launch = func(name, _ string, _ source.Input) (*Launched, error) {
 		folder = name
 		return &Launched{ID: "20260101-000099-abcdef"}, nil
 	}
@@ -758,18 +759,21 @@ func TestVersionsInThePanel(t *testing.T) {
 		t.Errorf("run %d of %d, but the first version ran twice", number, total)
 	}
 	var folder, only string
-	m.Launch = func(name, version string) (*Launched, error) {
-		folder, only = name, version
+	var input source.Input
+	m.Launch = func(name, version string, of source.Input) (*Launched, error) {
+		folder, only, input = name, version, of
 		return nil, errors.New("not now")
 	}
 	press(m, "o")()
 	if folder != "/p/shop" || only != "python 3.12" {
 		t.Errorf("%q %q", folder, only)
 	}
+	m.current().Input = source.Input{Commit: "v1.0"}
 	press(m, "r")()
-	if only != "" {
-		t.Errorf("run again must take all versions, not %q", only)
+	if only != "" || input.Commit != "v1.0" {
+		t.Errorf("run again must take all versions of the same commit, not %q and %+v", only, input)
 	}
+	m.current().Input = source.Input{}
 	press(m, "down", "6")
 	has(t, m, "Run All Versions Again", "Run Only This Version")
 	press(m, "s")

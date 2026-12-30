@@ -31,8 +31,17 @@ func ask(t *testing.T, folder string, args ...string) string {
 // unpacked copies a project with its history into a new folder.
 func unpacked(t *testing.T, folder string) (*Copy, string) {
 	t.Helper()
+	return unpackedInput(t, folder, Input{})
+}
+
+func unpackedInput(t *testing.T, folder string, input Input) (*Copy, string) {
+	t.Helper()
 	var out bytes.Buffer
-	result, err := Write(t.Context(), folder, &out, true)
+	tree, err := Open(t.Context(), folder, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := tree.Write(t.Context(), &out, true)
 	if err != nil {
 		t.Fatal(err)
 	}

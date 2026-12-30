@@ -36,8 +36,12 @@ type Copy struct {
 	Checksum string   `json:"checksum"`
 	Commit   string   `json:"commit,omitempty"`
 	Branch   string   `json:"branch,omitempty"`
+	Tag      string   `json:"tag,omitempty"`    // The one that was chosen.
+	Staged   bool     `json:"staged,omitempty"` // Only the staged changes were copied.
 	Secrets  []string `json:"left_out_secrets,omitempty"`
 	Folders  []string `json:"left_out_folders,omitempty"`
+	Alike    []string `json:"same_except_case,omitempty"` // Names that this computer may store as one file.
+	Sparse   int      `json:"not_checked_out,omitempty"`  // Files that a sparse checkout leaves out.
 
 	// These describe the Git history, if it was copied.
 	Commits    int      `json:"history_commits,omitempty"`
@@ -66,7 +70,7 @@ func FindRoot(start, file string) (string, error) {
 // Write copies the project into a tar stream. Files that Git ignores and files
 // that look like secrets are left out. The Git history is added on request.
 func Write(ctx context.Context, folder string, out io.Writer, history bool) (*Copy, error) {
-	names, inGit, err := list(ctx, folder)
+	names, sparse, inGit, err := list(ctx, folder)
 	if err != nil {
 		return nil, err
 	}
@@ -76,13 +80,14 @@ func Write(ctx context.Context, folder string, out io.Writer, history bool) (*Co
 	}
 	defer root.Close()
 
-	result := &Copy{}
+	result := &Copy{Sparse: sparse}
 	if inGit {
 		result.Commit = git1(ctx, folder, "rev-parse", "--verify", "--quiet", "HEAD")
 		result.Branch = git1(ctx, folder, "symbolic-ref", "--quiet", "--short", "HEAD")
 	}
 	archive := tar.NewWriter(out)
 	sum := sha256.New()
+	var copied []string
 	for _, name := range names {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -101,6 +106,7 @@ func Write(ctx context.Context, folder string, out io.Writer, history bool) (*Co
 		switch {
 		case info.Mode().IsRegular():
 			err = result.file(root, name, archive, sum)
+			copied = append(copied, name)
 		case info.Mode()&fs.ModeSymlink != 0:
 			err = result.link(root, name, archive, sum)
 		case info.IsDir():
@@ -112,11 +118,12 @@ func Write(ctx context.Context, folder string, out io.Writer, history bool) (*Co
 			return nil, err
 		}
 		if result.Files > maxFiles || result.Bytes > maxBytes {
-			return nil, fmt.Errorf("the project is larger than %d files or %d GB. Add large folders to .gitignore", maxFiles, maxBytes>>30)
+			return nil, tooLarge()
 		}
 	}
+	result.Alike = alike(copied)
 	if history {
-		if err := result.history(ctx, folder, archive); err != nil {
+		if err := result.history(ctx, folder, archive, false); err != nil {
 			return nil, err
 		}
 	}
@@ -141,15 +148,10 @@ func (c *Copy) file(root *os.Root, name string, archive *tar.Writer, sum io.Writ
 	if info.Mode()&0o100 != 0 {
 		mode = 0o755
 	}
-	header := &tar.Header{Typeflag: tar.TypeReg, Name: name, Mode: mode, Size: info.Size(), ModTime: info.ModTime(), Format: tar.FormatPAX}
-	if err := archive.WriteHeader(header); err != nil {
-		return err
-	}
-	content := sha256.New()
-	if _, err := io.CopyN(io.MultiWriter(archive, content), file, info.Size()); err != nil {
+	header := &tar.Header{Name: name, Mode: mode, Size: info.Size(), ModTime: info.ModTime()}
+	if err := addFile(header, file, archive, sum); err != nil {
 		return fmt.Errorf("%s changed while it was read: %w", name, err)
 	}
-	fmt.Fprintf(sum, "file\x00%s\x00%o\x00%x\n", name, mode, content.Sum(nil))
 	c.Files++
 	c.Bytes += info.Size()
 	return nil
@@ -160,28 +162,32 @@ func (c *Copy) link(root *os.Root, name string, archive *tar.Writer, sum io.Writ
 	if err != nil {
 		return err
 	}
-	if path.IsAbs(target) || !filepath.IsLocal(filepath.Join(path.Dir(name), target)) {
-		return fmt.Errorf("the link %s points outside the project, to %s. Remove it or replace it with the file", name, target)
-	}
-	fmt.Fprintf(sum, "link\x00%s\x00%s\n", name, target)
 	c.Files++
-	return archive.WriteHeader(&tar.Header{Typeflag: tar.TypeSymlink, Name: name, Linkname: target, Mode: 0o777, Format: tar.FormatPAX})
+	return addLink(name, target, archive, sum)
 }
 
-// list names the files to copy, relative to the folder, with forward slashes.
-func list(ctx context.Context, folder string) (names []string, inGit bool, err error) {
+// list names the files to copy, relative to the folder, with forward slashes. It
+// counts the files that a sparse checkout leaves out.
+func list(ctx context.Context, folder string) (names []string, sparse int, inGit bool, err error) {
 	if hasGit(folder) {
-		out, err := git(ctx, folder, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+		out, err := git(ctx, folder, "ls-files", "-z", "-t", "--cached", "--others", "--exclude-standard")
 		if err != nil {
-			return nil, true, fmt.Errorf("git cannot list the files of the project: %w", err)
+			return nil, 0, true, fmt.Errorf("git cannot list the files of the project: %w", err)
 		}
-		for name := range strings.SplitSeq(string(out), "\x00") {
-			if name != "" {
-				names = append(names, strings.TrimSuffix(name, "/"))
+		for line := range strings.SplitSeq(string(out), "\x00") {
+			state, name, _ := strings.Cut(line, " ")
+			if name == "" {
+				continue
+			}
+			names = append(names, strings.TrimSuffix(name, "/"))
+			if state == "S" {
+				if _, err := os.Lstat(filepath.Join(folder, name)); err != nil {
+					sparse++
+				}
 			}
 		}
 		slices.Sort(names)
-		return slices.Compact(names), true, nil // A file in a merge conflict is listed several times.
+		return slices.Compact(names), sparse, true, nil // A file in a merge conflict is listed several times.
 	}
 	err = filepath.WalkDir(folder, func(full string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -201,7 +207,7 @@ func list(ctx context.Context, folder string) (names []string, inGit bool, err e
 		return nil
 	})
 	slices.Sort(names)
-	return names, false, err
+	return names, 0, false, err
 }
 
 func hasGit(folder string) bool {
@@ -222,10 +228,14 @@ func hasGit(folder string) bool {
 // that compare file contents, such as "git status", are not used, because they
 // can start filters.
 func git(ctx context.Context, folder string, args ...string) ([]byte, error) {
+	return output(gitCommand(ctx, folder, args...))
+}
+
+func gitCommand(ctx context.Context, folder string, args ...string) *exec.Cmd {
 	safe := []string{"--no-pager", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", folder}
 	command := exec.CommandContext(ctx, "git", append(safe, args...)...)
 	command.Env = gitEnv()
-	return output(command)
+	return command
 }
 
 func gitEnv() []string {

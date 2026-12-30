@@ -40,7 +40,7 @@ func (r *runner) versions(ctx context.Context) *Result {
 	for i, version := range r.recipe.Versions {
 		all[i] = version.Name
 	}
-	shared := &common{}
+	shared := &common{tree: r.common.tree}
 	defer shared.close()
 	var showing sync.Mutex
 	var group sync.WaitGroup
@@ -106,6 +106,7 @@ func Pick(from *recipe.Recipe, only string) ([]recipe.Version, error) {
 type common struct {
 	images  sync.Mutex // One download at a time, because it is often the same image.
 	copying sync.Mutex
+	tree    *source.Tree // What is copied.
 	archive *os.File
 	source  *source.Copy
 	err     error
