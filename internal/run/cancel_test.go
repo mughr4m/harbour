@@ -147,6 +147,31 @@ func TestCancelAFrozenRun(t *testing.T) {
 	}
 }
 
+// Ctrl+C ends the context, and other programs then see the same request. What
+// the file says is checked when it is read, because others can write it.
+func TestStopWithoutAFile(t *testing.T) {
+	data, id := t.TempDir(), NewID(time.Now())
+	ctx, end := context.WithCancelCause(t.Context())
+	ended := make(chan *Result, 1)
+	folder := project(t, "steps: [{run: wait}]")
+	go func() { ended <- Run(ctx, Options{ID: id, Folder: folder, Data: data, Engine: &fake{}}) }()
+	begun(t, filepath.Join(data, "runs", id))
+	end(Request{By: ByKeyboard, Time: time.Now()}.Canceled())
+	result := <-ended
+	request := requested(filepath.Join(data, "runs", id))
+	if result.Status != Canceled || result.Canceled == nil || request == nil || request.By != ByKeyboard {
+		t.Errorf("%+v, the file has %+v", result, request)
+	}
+
+	forged := `{"by":"someone","reason":"a\u001b[31m\nPassed ` + strings.Repeat("x", 2*maxReason) + `"}`
+	if err := os.WriteFile(filepath.Join(folder, cancelFile), []byte(forged), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := requested(folder); got == nil || got.By != "" || len(got.Reason) > maxReason || strings.ContainsAny(got.Reason, "\x1b\n") {
+		t.Errorf("%+v", got)
+	}
+}
+
 // The versions share one copy of the project. A version that is stopped while it
 // takes the copy must not end the others.
 func TestStoppedVersionLeavesTheCopyToOthers(t *testing.T) {

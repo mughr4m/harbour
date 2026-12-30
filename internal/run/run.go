@@ -245,8 +245,9 @@ func (r *runner) start(ctx context.Context) error {
 // finish waits for its turn and runs the steps.
 func (r *runner) finish(ctx context.Context) error {
 	ctx, end := context.WithCancelCause(ctx)
-	defer end(nil)
-	go r.listen(ctx, end)
+	var listening sync.WaitGroup
+	listening.Go(func() { r.listen(ctx, end) })
+	defer func() { end(nil); listening.Wait() }()
 	err := r.wait(ctx)
 	if err == nil {
 		go r.watchRoom(ctx, end)

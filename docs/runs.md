@@ -46,7 +46,7 @@ harbour cancel --reason "wrong branch"
 - Without a number there must be only one active run. `--all` stops all of them, including those that wait.
 - The number of a version, such as `20261230-101500-a1b2c3-02`, stops only this version.
 - The result has the state `canceled`. It records the time, the reason and what asked for the end: the command, the panel, Ctrl+C or a closed terminal. If a run is stopped twice, the first request counts.
-- A process that does not answer within 45 seconds is ended by force. The versions of a run share one process, so this needs a cancel of all versions that are still active.
+- A process that does not answer within 65 seconds is ended by force. The versions of a run share one process, so this needs a cancel of all versions that are still active.
 
 The exit code of `harbour cancel` is 0 when the runs have ended, and 2 when no such run is active.
 

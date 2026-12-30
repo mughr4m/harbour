@@ -660,8 +660,11 @@ func TestVMCancelAtAnyStage(t *testing.T) {
 			for began := time.Now(); len(runs) == 0 && time.Since(began) < 30*time.Second; time.Sleep(50 * time.Millisecond) {
 				runs, _ = Match(data, id)
 			}
-			if i%2 == 1 { // The others are stopped while their machine is being created.
-				begun(t, filepath.Join(data, "runs", id))
+			for began := time.Now(); i%2 == 1 && time.Since(began) < time.Minute; time.Sleep(50 * time.Millisecond) {
+				// The others are stopped while their machine is being created.
+				if text, _ := os.ReadFile(filepath.Join(data, "runs", id, logFile)); strings.Contains(string(text), `"begin"`) {
+					break
+				}
 			}
 			time.Sleep(time.Duration(rand.IntN(2000)) * time.Millisecond)
 			if err := Cancel(t.Context(), data, runs, Request{By: ByCommand}); err != nil {
@@ -679,6 +682,16 @@ func TestVMCancelAtAnyStage(t *testing.T) {
 		})
 	}
 	group.Wait()
+	// A machine that was still being created would appear only after its removal.
+	for began := time.Now(); time.Since(began) < 4*time.Second; time.Sleep(250 * time.Millisecond) {
+		out, err := exec.Command("container", "list", "--all", "--format", "json").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(out), filepath.Base(data)) {
+			t.Fatalf("a machine appeared after the end of its run: %s", out)
+		}
+	}
 	if out, _ := exec.Command("pgrep", "-fl", "label harbour.home="+data+" ").Output(); len(out) != 0 {
 		t.Errorf("a process is left: %s", out)
 	}

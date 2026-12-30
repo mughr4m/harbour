@@ -62,16 +62,16 @@ func (o *Overview) Cancel(request Request) error {
 		return errors.New("the run has already ended")
 	}
 	request.Time = time.Now().UTC()
-	request.Reason = strings.Join(strings.Fields(logsafe.Plain(logsafe.Clean(request.Reason))), " ")
-	if len(request.Reason) > maxReason {
-		request.Reason = strings.ToValidUTF8(request.Reason[:maxReason], "") + " ..."
-	}
-	data, err := json.Marshal(request)
+	return ask(o.Folder, request)
+}
+
+func ask(folder string, request Request) error {
+	data, err := json.Marshal(request.plain())
 	if err != nil {
 		return err
 	}
 	// The file appears in one step, and a link never replaces an earlier one.
-	file, err := os.CreateTemp(o.Folder, ".new-*")
+	file, err := os.CreateTemp(folder, ".new-*")
 	if err != nil {
 		return err
 	}
@@ -83,10 +83,23 @@ func (o *Overview) Cancel(request Request) error {
 	if err != nil {
 		return err
 	}
-	if err := os.Link(file.Name(), filepath.Join(o.Folder, cancelFile)); err != nil && !errors.Is(err, fs.ErrExist) {
+	if err := os.Link(file.Name(), filepath.Join(folder, cancelFile)); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
 	return nil
+}
+
+// plain keeps only what is safe to show. Every program of the owner can write the
+// file of a request.
+func (r Request) plain() Request {
+	if !slices.Contains([]string{ByCommand, ByPanel, ByKeyboard, ByTerminal}, r.By) {
+		r.By = ""
+	}
+	r.Reason = strings.Join(strings.Fields(logsafe.Plain(logsafe.Clean(strings.ReplaceAll(r.Reason, "\n", " ")))), " ")
+	if len(r.Reason) > maxReason {
+		r.Reason = strings.ToValidUTF8(r.Reason[:maxReason-4], "") + " ..."
+	}
+	return r
 }
 
 func requested(folder string) *Request {
@@ -94,10 +107,12 @@ func requested(folder string) *Request {
 	if readJSON(filepath.Join(folder, cancelFile), request) != nil {
 		return nil
 	}
+	*request = request.plain()
 	return request
 }
 
-// listen ends the run when someone asks for it.
+// listen ends the run when someone asks for it. A run that is stopped in another
+// way, such as with Ctrl+C, leaves the same file, so that everyone sees it.
 func (r *runner) listen(ctx context.Context, end context.CancelCauseFunc) {
 	ticker := time.NewTicker(listenEvery)
 	defer ticker.Stop()
@@ -108,6 +123,10 @@ func (r *runner) listen(ctx context.Context, end context.CancelCauseFunc) {
 		}
 		select {
 		case <-ctx.Done():
+			var outcome *stopped
+			if errors.As(context.Cause(ctx), &outcome) && outcome.request != nil {
+				_ = ask(r.result.Folder, *outcome.request) // The result says it too.
+			}
 			return
 		case <-ticker.C:
 		}

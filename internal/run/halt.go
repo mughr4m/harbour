@@ -17,7 +17,7 @@ import (
 
 const (
 	haltEvery = 200 * time.Millisecond
-	endTime   = removeTime + 15*time.Second // For a run to remove its machine and save its result.
+	endTime   = removeTime + 35*time.Second // For a run to finish the start of its machine, remove it and save its result.
 )
 
 // Active lists the runs that go on, oldest first.
