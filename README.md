@@ -49,7 +49,7 @@ In a terminal, `harbour run` shows all of this live. When a program reads the ou
 
 A recipe can take steps from [parts](docs/recipe.md#parts), which are files in the project or in a public Git repository. `harbour run` downloads such a part once. `harbour parts` does this without a run, and shows what each part needs.
 
-`harbour check` reads a recipe without running it. `harbour show` prints a finished run again, and `harbour files` lists or copies its files. `harbour wait` waits for a run and ends with its exit code, and `harbour cancel` stops a run and removes its virtual machine. [States of a run](docs/runs.md) describes both and lists what can become of a run. These commands have a `--json` option for scripts, and `harbour help` lists the exit codes.
+`harbour check` reads a recipe without running it. `harbour show` prints a finished run again, and `harbour files` lists or copies its files. `harbour wait` waits for a run and ends with its exit code, and `harbour cancel` stops a run and removes its virtual machine. [States of a run](docs/runs.md) describes both and lists what can become of a run. These commands have a `--json` option for scripts, with a [JSON Schema](docs/runs.md#json-output), and `harbour help` lists the exit codes.
 
 ## Live panel
 

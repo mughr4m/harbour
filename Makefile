@@ -21,7 +21,7 @@ test: helpers
 # These tests start real virtual machines. They need a Mac and an internet
 # connection for the first download.
 test-vm: helpers
-	HARBOUR_VM_TESTS=1 go test -count=1 ./internal/run -run VM -v
+	HARBOUR_VM_TESTS=1 go test -count=1 -p 1 ./internal/run ./cmd/harbour -run VM -v
 
 # These tests set up real background services on this Mac, with names and folders
 # of their own, and remove them again.

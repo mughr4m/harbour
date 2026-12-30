@@ -283,6 +283,15 @@ func dataFolder() (string, error) {
 	return filepath.Join(base, "Harbour"), nil
 }
 
+type checkResult struct {
+	Version  int             `json:"version"`
+	Valid    bool            `json:"valid"`
+	Error    string          `json:"error,omitempty"`
+	Problems recipe.Problems `json:"problems,omitempty"`
+	Checksum string          `json:"checksum,omitempty"`
+	Plan     *recipe.Recipe  `json:"plan,omitempty"`
+}
+
 func checkCommand(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("check", flag.ContinueOnError)
 	asJSON := flags.Bool("json", false, "")
@@ -291,13 +300,7 @@ func checkCommand(args []string, stdout, stderr io.Writer) int {
 	if !ok {
 		return code
 	}
-	var checked struct {
-		Valid    bool            `json:"valid"`
-		Error    string          `json:"error,omitempty"`
-		Problems recipe.Problems `json:"problems,omitempty"`
-		Checksum string          `json:"checksum,omitempty"`
-		Plan     *recipe.Recipe  `json:"plan,omitempty"`
-	}
+	checked := checkResult{Version: 1}
 	project, err := source.FindRoot(start, recipe.FileName)
 	var read *recipe.Recipe
 	if err == nil {
