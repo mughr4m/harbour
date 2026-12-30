@@ -4,7 +4,6 @@
 package run
 
 import (
-	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -98,7 +97,7 @@ func recoverRun(folder string, plan *Plan) error {
 			return err
 		}
 	}
-	return saveResult(folder, rebuild(folder, plan))
+	return WriteJSON(filepath.Join(folder, resultFile), rebuild(folder, plan))
 }
 
 // rebuild works out from the plan and the log how far a run got.
@@ -159,12 +158,4 @@ func rebuild(folder string, plan *Plan) *Result {
 	}
 	result.Milliseconds = since(last)
 	return result
-}
-
-func saveResult(folder string, result *Result) error {
-	data, err := json.MarshalIndent(result, "", "  ")
-	if err != nil {
-		return err
-	}
-	return WriteWhole(filepath.Join(folder, resultFile), append(data, '\n'))
 }

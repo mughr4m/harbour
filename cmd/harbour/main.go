@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/mughr4m/harbour/internal/engine"
+	"github.com/mughr4m/harbour/internal/phrase"
 	"github.com/mughr4m/harbour/internal/recipe"
 	"github.com/mughr4m/harbour/internal/run"
 	"github.com/mughr4m/harbour/internal/source"
@@ -327,9 +328,9 @@ func checkCommand(args []string, stdout, stderr io.Writer) int {
 		_ = encoder.Encode(read)
 	default:
 		if len(read.Versions) == 0 {
-			fmt.Fprintf(stdout, "The recipe is valid. It has %s and uses %s.\n", count(len(read.Steps), "step"), read.Image)
+			fmt.Fprintf(stdout, "The recipe is valid. It has %s and uses %s.\n", phrase.Count(len(read.Steps), "step"), read.Image)
 		} else {
-			fmt.Fprintf(stdout, "The recipe is valid. It runs %s for each of %s:\n", count(len(read.Steps), "step"), count(len(read.Versions), "version"))
+			fmt.Fprintf(stdout, "The recipe is valid. It runs %s for each of %s:\n", phrase.Count(len(read.Steps), "step"), phrase.Count(len(read.Versions), "version"))
 			for _, version := range read.Versions {
 				fmt.Fprintf(stdout, "  %s, with %s\n", version.Name, version.Image)
 			}
@@ -341,7 +342,7 @@ func checkCommand(args []string, stdout, stderr io.Writer) int {
 			}
 		}
 		if shared > 0 {
-			fmt.Fprintf(stdout, "%s from shared parts. To see them: harbour check --plan\n", count(shared, "step"))
+			fmt.Fprintf(stdout, "%s from shared parts. To see them: harbour check --plan\n", phrase.Count(shared, "step"))
 		}
 		if read.Schedule != "" {
 			fmt.Fprintf(stdout, "It suggests the schedule %q, which starts nothing by itself. To accept it: harbour trigger add\n", read.Schedule)

@@ -166,13 +166,5 @@ func Change(data string, change func(*List) error) error {
 	if err := change(list); err != nil {
 		return err
 	}
-	return save(filepath.Join(data, listFile), list)
-}
-
-func save(name string, value any) error {
-	text, err := json.MarshalIndent(value, "", "  ")
-	if err != nil {
-		return err
-	}
-	return run.WriteWhole(name, append(text, '\n'))
+	return run.WriteJSON(filepath.Join(data, listFile), list)
 }

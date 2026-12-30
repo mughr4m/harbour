@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"syscall"
 	"time"
+
+	"github.com/mughr4m/harbour/internal/phrase"
 )
 
 const (
@@ -120,7 +122,7 @@ func (r *runner) takeRoom(ctx context.Context) (*Wait, error) {
 	}
 	limits := r.recipe.Limits
 	if before > 0 {
-		return &Wait{ForTurn, fmt.Sprintf("Waiting for its turn. %d %s started earlier.", before, plural(before, "waiting run was", "waiting runs were"))}, nil
+		return &Wait{ForTurn, fmt.Sprintf("Waiting for its turn. %d %s started earlier.", before, phrase.Plural(before, "waiting run was", "waiting runs were"))}, nil
 	}
 	if used+limits.Memory > r.most {
 		return &Wait{ForMemory, fmt.Sprintf("Waiting for memory. It needs %d MB, and other runs use %d of the %d MB for all runs, which is half of this computer's.", limits.Memory>>20, used>>20, r.most>>20)}, nil

@@ -16,6 +16,7 @@ import (
 
 	"github.com/mughr4m/harbour/internal/junit"
 	"github.com/mughr4m/harbour/internal/logsafe"
+	"github.com/mughr4m/harbour/internal/phrase"
 	"github.com/mughr4m/harbour/internal/run"
 )
 
@@ -135,7 +136,7 @@ func (m *model) count() (running, waiting int) {
 func (m *model) drawTitle(c *canvas) {
 	left, right := "", ""
 	if m.free > 0 && m.free < lowDisk {
-		left = " Disk almost full: " + size(m.free) + " left"
+		left = " Disk almost full: " + phrase.Size(m.free) + " left"
 	}
 	running, waiting := m.count()
 	if running+waiting > 0 {
@@ -431,7 +432,7 @@ func (m *model) outcome(o *run.Overview) string {
 		return paint(m.theme.notice, "Lost.") + " Harbour ended before the run did."
 	case o.State == run.Passed:
 		if result.Tests != nil {
-			return paint(m.theme.good, "Passed") + " with " + several(result.Tests.Passed, "test")
+			return paint(m.theme.good, "Passed") + " with " + phrase.Count(result.Tests.Passed, "test")
 		}
 		return paint(m.theme.good, "Passed")
 	case o.State == run.Canceled:
@@ -443,7 +444,7 @@ func (m *model) outcome(o *run.Overview) string {
 		return paint(m.theme.notice, "Over the limit:") + " " + clean(result.Reason)
 	case o.State == run.Failed:
 		if result.Tests != nil && result.Tests.Failed > 0 {
-			text := paint(m.theme.bad, several(result.Tests.Failed, "test")+" failed")
+			text := paint(m.theme.bad, phrase.Count(result.Tests.Failed, "test")+" failed")
 			if len(result.Tests.Failures) > 0 {
 				text += ": " + testName(result.Tests.Failures[0])
 			}
@@ -461,18 +462,11 @@ func (m *model) outcome(o *run.Overview) string {
 		case 1:
 			return paint(m.theme.bad, failed[0]+" failed") + fmt.Sprintf(" with exit code %d", code)
 		default:
-			return paint(m.theme.bad, several(len(failed), "step")+" failed") + ": " + strings.Join(failed, ", ")
+			return paint(m.theme.bad, phrase.Count(len(failed), "step")+" failed") + ": " + strings.Join(failed, ", ")
 		}
 		return paint(m.theme.bad, "Failed:") + " " + clean(result.Reason)
 	}
 	return paint(m.theme.bad, "Harbour had a problem:") + " " + clean(result.Reason)
-}
-
-func several(n int, word string) string {
-	if n == 1 {
-		return "1 " + word
-	}
-	return fmt.Sprintf("%d %ss", n, word)
 }
 
 // about is one part of the help: a text, a named value or a bar.
@@ -521,7 +515,7 @@ func (m *model) aboutRun(o *run.Overview) (a help) {
 		a.fact("Waited", short(time.Duration(o.Result.Waited)*time.Millisecond))
 	}
 	if o.Memory > 0 {
-		a.fact("Machine", several(o.CPUs, "CPU")+", "+size(o.Memory))
+		a.fact("Machine", phrase.Count(o.CPUs, "CPU")+", "+phrase.Size(o.Memory))
 	}
 	a.fact("Image", strings.TrimPrefix(strings.TrimPrefix(clean(o.Image), "docker.io/"), "library/"))
 	if o.Result != nil && o.Result.Source != nil && o.Result.Source.Commit != "" {
@@ -585,7 +579,7 @@ func (m *model) stepEntry(o *run.Overview, l *log, at int) entry {
 	r := l.rows[at]
 	e := entry{name: r.name, state: r.state, done: -1, timed: true}
 	if r.failed() {
-		e.note = paint(m.theme.bad, several(r.tests.Failed, "test")+" failed")
+		e.note = paint(m.theme.bad, phrase.Count(r.tests.Failed, "test")+" failed")
 	} else if r.result != nil && r.state == run.Failed {
 		e.note = paint(m.theme.bad, fmt.Sprintf("exit code %d", r.result.ExitCode))
 	}
@@ -678,8 +672,8 @@ func (m *model) aboutStep(o *run.Overview, l *log) (a help) {
 	}
 	if r.result != nil {
 		if r.result.Received > 0 || r.result.Sent > 0 {
-			a.fact("Received", size(r.result.Received))
-			a.fact("Sent", size(r.result.Sent))
+			a.fact("Received", phrase.Size(r.result.Received))
+			a.fact("Sent", phrase.Size(r.result.Sent))
 		}
 		for i, blocked := range r.result.Blocked {
 			a.fact(map[bool]string{true: "Blocked", false: " "}[i == 0], clean(blocked.Site))
@@ -791,16 +785,16 @@ func (m *model) drawText(c *canvas, a area) {
 			for _, file := range o.Result.Files {
 				all += file.Bytes
 				name := ansi.Truncate(clean(file.Path), width-14, "…")
-				lines = append(lines, "  "+name+" "+paint(m.theme.faint, strings.Repeat(".", max(width-14-ansi.StringWidth(name), 0)))+fmt.Sprintf(" %9s", size(file.Bytes)))
+				lines = append(lines, "  "+name+" "+paint(m.theme.faint, strings.Repeat(".", max(width-14-ansi.StringWidth(name), 0)))+fmt.Sprintf(" %9s", phrase.Size(file.Bytes)))
 			}
-			head = "   " + paint(m.theme.label, several(len(o.Result.Files), "file")+", "+size(all))
+			head = "   " + paint(m.theme.label, phrase.Count(len(o.Result.Files), "file")+", "+phrase.Size(all))
 		}
 	default:
 		head = m.line(m.stepEntry(o, l, m.shown(l)), min(ansi.StringWidth(r.name), a.width/3), a.width)
 		lines, m.most = m.output(l, r, width, height, m.scroll)
 		m.scroll = min(m.scroll, m.most)
 		if m.scroll > 0 {
-			info = several(m.scroll, "line") + " below"
+			info = phrase.Count(m.scroll, "line") + " below"
 		} else if o.State == run.Running && r.state == run.Running {
 			info = "live"
 		}
@@ -809,7 +803,7 @@ func (m *model) drawText(c *canvas, a area) {
 		m.most = max(len(lines)-height, 0)
 		m.scroll = min(m.scroll, m.most)
 		if m.scroll < m.most {
-			info = several(m.most-m.scroll, "line") + " below"
+			info = phrase.Count(m.most-m.scroll, "line") + " below"
 		}
 		lines = lines[m.scroll:]
 	}
@@ -1096,18 +1090,4 @@ func short(d time.Duration) string {
 		return fmt.Sprintf("%d:%02d", int(d.Minutes()), int(d.Seconds())%60)
 	}
 	return fmt.Sprintf("%d:%02d:%02d", int(d.Hours()), int(d.Minutes())%60, int(d.Seconds())%60)
-}
-
-func size(n int64) string {
-	switch {
-	case n >= 100<<30:
-		return fmt.Sprintf("%d GB", n>>30)
-	case n >= 1<<30:
-		return strings.Replace(fmt.Sprintf("%.1f GB", float64(n)/(1<<30)), ".0", "", 1)
-	case n >= 1<<20:
-		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
-	case n >= 1<<10:
-		return fmt.Sprintf("%.1f KB", float64(n)/(1<<10))
-	}
-	return fmt.Sprintf("%d B", n)
 }

@@ -212,6 +212,15 @@ func readJSON(name string, value any) error {
 	return json.Unmarshal(data, value)
 }
 
+// WriteJSON replaces a file with the JSON form of a value.
+func WriteJSON(name string, value any) error {
+	data, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return err
+	}
+	return WriteWhole(name, append(data, '\n'))
+}
+
 // WriteWhole replaces a file in one step, so that nobody reads half of it, also
 // after a loss of power.
 func WriteWhole(name string, data []byte) error {

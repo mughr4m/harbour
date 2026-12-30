@@ -18,6 +18,7 @@ import (
 
 	"github.com/mughr4m/harbour/internal/engine"
 	"github.com/mughr4m/harbour/internal/logsafe"
+	"github.com/mughr4m/harbour/internal/phrase"
 	"github.com/mughr4m/harbour/internal/run"
 	"github.com/mughr4m/harbour/internal/service"
 	"github.com/mughr4m/harbour/internal/trigger"
@@ -83,7 +84,7 @@ func startCommand(args []string, stdout, stderr io.Writer) int {
 		return problem(stderr, err)
 	}
 	if len(list.Triggers) > 0 {
-		fmt.Fprintf(stdout, "\nIt carries out %s. To see the next times: harbour trigger\n", count(len(list.Triggers), "trigger"))
+		fmt.Fprintf(stdout, "\nIt carries out %s. To see the next times: harbour trigger\n", phrase.Count(len(list.Triggers), "trigger"))
 		awaitAccess(ctx, stdout, found.Data, list.Triggers)
 	}
 	return exitPassed
@@ -126,7 +127,7 @@ func stopCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "The background service was not running.")
 	}
 	if len(active) > 0 {
-		fmt.Fprintf(stdout, "Ending %s: %s. Each has %s to finish. Ctrl+C lets them go on.\n", count(len(active), "run"), names(active), inWords(*wait))
+		fmt.Fprintf(stdout, "Ending %s: %s. Each has %s to finish. Ctrl+C lets them go on.\n", phrase.Count(len(active), "run"), names(active), inWords(*wait))
 		if err := run.Halt(ctx, found.Data, *wait); ctx.Err() != nil {
 			fmt.Fprintln(stderr, "harbour: this command was stopped. Runs that were not asked to end go on.")
 			return exitCanceled
@@ -149,14 +150,14 @@ func stopCommand(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintln(stdout, "No run and no virtual machine of Harbour is left.")
 	if list, err := trigger.Read(found.Data); err == nil && len(list.Triggers) > 0 {
-		fmt.Fprintf(stdout, "The list of triggers is kept (%s), and starts nothing until: harbour start\n", count(len(list.Triggers), "trigger"))
+		fmt.Fprintf(stdout, "The list of triggers is kept (%s), and starts nothing until: harbour start\n", phrase.Count(len(list.Triggers), "trigger"))
 	}
 	return exitPassed
 }
 
 func inWords(length time.Duration) string {
 	if length >= time.Minute && length%time.Minute == 0 {
-		return count(int(length/time.Minute), "minute")
+		return phrase.Count(int(length/time.Minute), "minute")
 	}
 	return length.String()
 }
@@ -234,9 +235,9 @@ func statusCommand(args []string, stdout, stderr io.Writer) int {
 	if list, err := trigger.Read(found.Data); err != nil {
 		return problem(stderr, err)
 	} else if n := len(list.Triggers); n > 0 && list.Paused {
-		fmt.Fprintf(stdout, "%s, paused. To go on: harbour trigger resume\n", count(n, "trigger"))
+		fmt.Fprintf(stdout, "%s, paused. To go on: harbour trigger resume\n", phrase.Count(n, "trigger"))
 	} else if n > 0 {
-		fmt.Fprintf(stdout, "%s. To see the next times: harbour trigger\n", count(n, "trigger"))
+		fmt.Fprintf(stdout, "%s. To see the next times: harbour trigger\n", phrase.Count(n, "trigger"))
 	}
 	printActive(stdout, active)
 	return exitPassed

@@ -180,7 +180,7 @@ func (r *runner) save() error {
 	if err != nil && r.result.Status == Passed {
 		r.result.Status, r.result.Reason = Broken, "the log could not be saved: "+err.Error()
 	}
-	if err := saveResult(r.result.Folder, r.result); err != nil {
+	if err := WriteJSON(filepath.Join(r.result.Folder, resultFile), r.result); err != nil {
 		return err
 	}
 	// What cannot be removed now is tried again by the next run.

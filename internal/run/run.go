@@ -24,6 +24,7 @@ import (
 	"github.com/mughr4m/harbour/internal/guest"
 	"github.com/mughr4m/harbour/internal/junit"
 	"github.com/mughr4m/harbour/internal/parts"
+	"github.com/mughr4m/harbour/internal/phrase"
 	"github.com/mughr4m/harbour/internal/recipe"
 	"github.com/mughr4m/harbour/internal/source"
 )
@@ -224,7 +225,7 @@ func (r *runner) start(ctx context.Context) error {
 	if removed, err := Clean(ctx, r.Data, r.Engine); err != nil {
 		return fmt.Errorf("machines of earlier runs could not be removed: %w", err)
 	} else if removed > 0 {
-		r.log.say("", "Removed %d virtual %s that an interrupted run left behind.", removed, plural(removed, "machine", "machines"))
+		r.log.say("", "Removed %d virtual %s that an interrupted run left behind.", removed, phrase.Plural(removed, "machine", "machines"))
 	}
 	helper, err := guest.Install(filepath.Join(r.Data, "helper"))
 	if err != nil {
@@ -295,7 +296,7 @@ func (r *runner) load(ctx context.Context) error {
 	var problems recipe.Problems
 	if errors.As(err, &problems) {
 		r.result.Problems = problems
-		return stop(Invalid, "the recipe has %d %s", len(problems), plural(len(problems), "mistake", "mistakes"))
+		return stop(Invalid, "the recipe has %d %s", len(problems), phrase.Plural(len(problems), "mistake", "mistakes"))
 	}
 	if err != nil {
 		return err
@@ -426,9 +427,9 @@ func (r *runner) copy(ctx context.Context) (io.Reader, error) {
 	}
 	r.result.Source = c.source
 	copied := r.result.Source
-	r.log.say("", "Copied %d %s, with uncommitted changes.", copied.Files, plural(copied.Files, "file", "files"))
+	r.log.say("", "Copied %d %s, with uncommitted changes.", copied.Files, phrase.Plural(copied.Files, "file", "files"))
 	if copied.Commits > 0 {
-		r.log.say("", "Copied the Git history with %d %s.", copied.Commits, plural(copied.Commits, "commit", "commits"))
+		r.log.say("", "Copied the Git history with %d %s.", copied.Commits, phrase.Plural(copied.Commits, "commit", "commits"))
 	}
 	if len(copied.OldSecrets) > 0 {
 		r.log.say("", "The Git history has files that look like secrets, and every step can read them: %s", some(copied.OldSecrets))
@@ -576,11 +577,4 @@ func some(names []string) string {
 		return strings.Join(names, ", ")
 	}
 	return fmt.Sprintf("%s and %d more", strings.Join(names[:most], ", "), len(names)-most)
-}
-
-func plural(n int, one, many string) string {
-	if n == 1 {
-		return one
-	}
-	return many
 }

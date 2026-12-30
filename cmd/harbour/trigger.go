@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/mughr4m/harbour/internal/logsafe"
+	"github.com/mughr4m/harbour/internal/phrase"
 	"github.com/mughr4m/harbour/internal/recipe"
 	"github.com/mughr4m/harbour/internal/run"
 	"github.com/mughr4m/harbour/internal/schedule"
@@ -208,7 +209,7 @@ func (a *addition) make(data string) (*trigger.Trigger, int, error) {
 
 func warnCrowded(out io.Writer, t *trigger.Trigger) {
 	if t.Crowded(time.Now()) {
-		fmt.Fprintf(out, "It has more than %s in an hour, and the others are skipped. To allow more, add it with --most.\n", count(t.Most, "time"))
+		fmt.Fprintf(out, "It has more than %s in an hour, and the others are skipped. To allow more, add it with --most.\n", phrase.Count(t.Most, "time"))
 	}
 }
 
@@ -433,7 +434,7 @@ func triggerLog(data string, chosen []*trigger.Trigger, only, asJSON bool, stdou
 		fmt.Fprintln(stdout, "No trigger has started or skipped anything yet.")
 	}
 	if hidden := len(entries) - logLines; hidden > 0 {
-		fmt.Fprintf(stdout, "%s before these are in: harbour trigger log --json\n", count(hidden, "line"))
+		fmt.Fprintf(stdout, "%s before these are in: harbour trigger log --json\n", phrase.Count(hidden, "line"))
 		entries = entries[hidden:]
 	}
 	for _, entry := range entries {
