@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -103,6 +104,27 @@ func client(proxy string) *http.Client {
 	}}
 }
 
+// settled returns the traffic once the sites add up to the total. The last bytes
+// of a connection can arrive after its answer.
+func settled(t *testing.T, g *Gate) (sent, received int64, reached []Traffic) {
+	t.Helper()
+	var missingSent, missingReceived int64
+	for range 500 {
+		sent, received = g.Traffic()
+		reached = g.Reached()
+		missingSent, missingReceived = sent, received
+		for _, traffic := range reached {
+			missingSent, missingReceived = missingSent-traffic.Sent, missingReceived-traffic.Received
+		}
+		if missingSent == 0 && missingReceived == 0 {
+			return sent, received, reached
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Errorf("the sites miss %d sent and %d received bytes", missingSent, missingReceived)
+	return sent, received, reached
+}
+
 func port(server *httptest.Server) int { return server.Listener.Addr().(*net.TCPAddr).Port }
 
 func TestAllowedSite(t *testing.T) {
@@ -115,6 +137,7 @@ func TestAllowedSite(t *testing.T) {
 			defer server.Close()
 			g := open(New([]recipe.Site{{Host: "site.test", Port: port(server)}}, nil))
 			c := client(machine(t, g))
+			c.Transport.(*http.Transport).DisableKeepAlives = true // Each request has its own connection.
 			var group sync.WaitGroup
 			for range 40 { // More than the gate keeps ready.
 				group.Go(func() {
@@ -132,10 +155,12 @@ func TestAllowedSite(t *testing.T) {
 				})
 			}
 			group.Wait()
-			if sent, received := g.Traffic(); sent < 4_000_000 || received == 0 {
+			sent, received, reached := settled(t, g)
+			if want := (Traffic{fmt.Sprintf("site.test:%d", port(server)), 40, sent, received}); !slices.Equal(reached, []Traffic{want}) {
+				t.Errorf("reached %+v, want %+v", reached, want)
+			}
+			if sent < 4_000_000 || received == 0 {
 				t.Errorf("counted %d and %d bytes", sent, received)
-			} else if want := (Traffic{fmt.Sprintf("site.test:%d", port(server)), 40, sent, received}); len(g.Reached()) != 1 || g.Reached()[0] != want {
-				t.Errorf("reached %+v, want %+v", g.Reached(), want)
 			}
 			if len(g.Blocked()) != 0 {
 				t.Errorf("blocked %v", g.Blocked())
@@ -390,8 +415,7 @@ func TestCountsBySite(t *testing.T) {
 	}
 	get("one.test", 5000)
 
-	reached := g.Reached()
-	sent, received := g.Traffic()
+	_, _, reached := settled(t, g)
 	if len(reached) != maxReached+1 {
 		t.Fatalf("%d sites", len(reached))
 	}
@@ -400,12 +424,6 @@ func TestCountsBySite(t *testing.T) {
 	}
 	if last := reached[maxReached]; last.Site != fmt.Sprintf("*.many.test:%d", port(server)) || last.Connections != 21 {
 		t.Errorf("the other sites: %+v", last)
-	}
-	for _, traffic := range reached {
-		sent, received = sent-traffic.Sent, received-traffic.Received
-	}
-	if sent != 0 || received != 0 {
-		t.Errorf("the sites miss %d sent and %d received bytes", sent, received)
 	}
 }
 
