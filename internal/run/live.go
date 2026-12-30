@@ -17,19 +17,21 @@ import (
 	"time"
 )
 
-// States of a run that has no result. An interrupted run can have one.
+// States of a run that has no result. An interrupted run can have one. All states
+// are described in docs/runs.md.
 const (
+	Waiting     Status = "waiting" // Overview.State has only Running for these three.
 	Running     Status = "running"
+	Stopping    Status = "stopping"
 	Interrupted Status = "interrupted" // It was cut off, and nobody asked for the end of this run.
 )
 
 // The reasons to end a run from outside. The context of the run ends with one of
 // them. A process that ended without a result also leaves an interrupted run.
 var (
-	canceled = &stopped{Canceled, "the run was stopped"}
+	canceled = &stopped{Canceled, "the run was stopped", nil}
 
-	ErrCanceled    error = canceled
-	ErrInterrupted error = &stopped{Interrupted, "the run was cut off, because Harbour or the computer was stopped"}
+	ErrInterrupted error = &stopped{Interrupted, "the run was cut off, because Harbour or the computer was stopped", nil}
 )
 
 // Plan describes a run from its start, so that other programs can show it.
@@ -109,12 +111,23 @@ type Overview struct {
 	State   Status
 	Waiting bool    // It runs, but it has no machine yet.
 	Why     Wait    // Only while it waits. It can be empty for a moment.
+	Ending  bool    // Someone asked it to end, and it removes its machine.
 	Result  *Result // Only when the run has ended.
 	Folder  string
 }
 
-// Stop asks the process of a run to end it.
-func (o *Overview) Stop() error { return o.signal(syscall.SIGINT) }
+// Now is the exact state of the run, for people and scripts.
+func (o *Overview) Now() Status {
+	switch {
+	case o.State != Running:
+		return o.State
+	case o.Ending:
+		return Stopping
+	case o.Waiting:
+		return Waiting
+	}
+	return Running
+}
 
 func (o *Overview) signal(signal syscall.Signal) error {
 	if o.Process <= 1 || !locked(o.Folder) {
@@ -186,6 +199,7 @@ func look(folder string) *Overview {
 		if o.Waiting = errors.Is(err, fs.ErrNotExist); o.Waiting {
 			_ = readJSON(filepath.Join(folder, waitFile), &o.Why)
 		}
+		o.Ending = requested(folder) != nil
 	}
 	return o
 }

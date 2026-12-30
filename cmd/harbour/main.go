@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/mughr4m/harbour/internal/engine"
 	"github.com/mughr4m/harbour/internal/recipe"
@@ -33,6 +34,9 @@ Usage:
   harbour check [--json] [--plan] [folder] Check the recipe without running it
   harbour parts [--json] [folder]          Show the parts of a recipe and what they need
   harbour show [--json] [--log] [run]      Show a finished run, or its whole log
+  harbour wait [--json] [run]              Wait for a run, show it and end with its exit code
+  harbour cancel [--json] [--reason text] [--all] [run]
+                                           Stop a run and remove its virtual machine
   harbour files [--json] [--to folder] [run]
                                            List or copy the files that a run kept
   harbour start                            Keep Harbour ready in the background
@@ -49,6 +53,8 @@ Usage:
 
 The recipe is the file harbour.yml in the project's root folder. A run is named
 by its number, or by the start of it. Without one, the latest run is used.
+harbour cancel needs the number if more than one run is active, or --all. The
+number of a version, such as 20261230-101500-a1b2c3-02, stops only this version.
 
 A recipe can list several versions of a tool, and then runs once for each. With
 --only, it runs just for the versions with that name or value, such as 3.13.
@@ -118,6 +124,10 @@ func command(args []string, stdout, stderr io.Writer) int {
 		return partsCommand(args[1:], stdout, stderr)
 	case "show":
 		return showCommand(args[1:], stdout, stderr)
+	case "wait":
+		return waitCommand(args[1:], stdout, stderr)
+	case "cancel":
+		return cancelCommand(args[1:], stdout, stderr)
 	case "files":
 		return filesCommand(args[1:], stdout, stderr)
 	case "start":
@@ -248,7 +258,11 @@ func stoppable() (ctx context.Context, release func()) {
 			if got == syscall.SIGTERM {
 				end(run.ErrInterrupted)
 			}
-			end(run.ErrCanceled)
+			by := run.ByKeyboard
+			if got == syscall.SIGHUP {
+				by = run.ByTerminal
+			}
+			end(run.Request{By: by, Time: time.Now().UTC()}.Canceled())
 		}
 	}()
 	return ctx, func() {

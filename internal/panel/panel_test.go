@@ -352,7 +352,7 @@ func TestLines(t *testing.T) {
 		"   ab    ███████████░░░░░░░░░░░ [RUNNING]": {name: "ab", state: run.Running, done: 0.5},
 		"   ab    ██████████████████████ [RUNNING]": {name: "ab", state: run.Running, done: 9},
 		"   ab ......................... [RUNNING]": {name: "ab", state: run.Running, done: -1},
-		"   ab ......................... [WAITING]": {name: "ab", state: run.Running, waiting: true, done: 0.5},
+		"   ab ......................... [WAITING]": {name: "ab", state: run.Waiting, done: 0.5},
 		"   ab    Lint failed .......... [FAILED]":  {name: "ab", state: run.Failed, done: -1, note: "Lint failed"},
 		"   ab    Something much longer… [FAILED]":  {name: "ab", state: run.Failed, done: -1, note: "Something much longer than this"},
 		"   ab…fg ...................... [NOT RUN]": {name: "abcdefg", state: run.Skipped, done: -1},

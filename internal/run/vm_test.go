@@ -627,3 +627,75 @@ func TestVMFullDisk(t *testing.T) {
 		}
 	}
 }
+
+// When Cancel returns, the machine is gone, at whatever stage the run was.
+func TestVMCancelAtAnyStage(t *testing.T) {
+	if os.Getenv("HARBOUR_VM_TESTS") == "" {
+		t.Skip("set HARBOUR_VM_TESTS=1 to start real virtual machines")
+	}
+	data, err := os.MkdirTemp("", "hb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(data) })
+	apple, err := engine.NewApple(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := apple.Prepare(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	folder := t.TempDir()
+	recipe := "version: 1\nimage: " + testImage + "\nlimits: {memory: 512MB, cpus: 1}\nsteps: [{run: sleep 1}, {run: sleep 40}]"
+	if err := os.WriteFile(filepath.Join(folder, "harbour.yml"), []byte(recipe), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var group sync.WaitGroup
+	for i := range 8 {
+		id := NewID(time.Now().Add(time.Duration(i) * time.Second))
+		command := inProcess(t, data, id, folder, "HARBOUR_TEST_VM=1")
+		group.Go(func() { _ = command.Wait() })
+		group.Go(func() {
+			var runs []*Overview
+			for began := time.Now(); len(runs) == 0 && time.Since(began) < 30*time.Second; time.Sleep(50 * time.Millisecond) {
+				runs, _ = Match(data, id)
+			}
+			for began := time.Now(); i%2 == 1 && time.Since(began) < time.Minute; time.Sleep(50 * time.Millisecond) {
+				// The others are stopped while their machine is being created.
+				if text, _ := os.ReadFile(filepath.Join(data, "runs", id, logFile)); strings.Contains(string(text), `"begin"`) {
+					break
+				}
+			}
+			time.Sleep(time.Duration(rand.IntN(2000)) * time.Millisecond)
+			if err := Cancel(t.Context(), data, runs, Request{By: ByCommand}); err != nil {
+				t.Error(err)
+			}
+			if exists, err := apple.Exists(t.Context(), id); err != nil || exists {
+				t.Errorf("the machine of %s is still there: %v", id, err)
+			}
+			result, err := Find(data, id)
+			if err != nil || result.Status != Canceled {
+				t.Errorf("%+v %v", result, err)
+				return
+			}
+			fmt.Fprintf(t.Output(), "%s after %d ms with %d steps\n", id, result.Milliseconds, len(result.Steps))
+		})
+	}
+	group.Wait()
+	// A machine that was still being created would appear only after its removal.
+	for began := time.Now(); time.Since(began) < 4*time.Second; time.Sleep(250 * time.Millisecond) {
+		out, err := exec.Command("container", "list", "--all", "--format", "json").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(out), filepath.Base(data)) {
+			t.Fatalf("a machine appeared after the end of its run: %s", out)
+		}
+	}
+	if out, _ := exec.Command("pgrep", "-fl", "label harbour.home="+data+" ").Output(); len(out) != 0 {
+		t.Errorf("a process is left: %s", out)
+	}
+	if left, _ := filepath.Glob(filepath.Join(data, "*.sock")); len(left) != 0 {
+		t.Errorf("channels were left behind: %v", left)
+	}
+}

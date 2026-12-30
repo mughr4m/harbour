@@ -22,6 +22,8 @@ This file lists the changes that users will notice. The format follows [Keep a C
 - A recipe can suggest a schedule with `schedule`. It stays inactive until the owner accepts it, and so does every later change
 - `history: true` in a recipe gives the machine the Git history of the project, with its tags
 - `harbour show` prints a finished run and its log
+- `harbour cancel` stops a run at any time, also while it waits, and returns when its virtual machine is gone. It can stop one version or all runs, and the result records what stopped the run and the reason. `harbour wait` waits for a run and ends with its exit code
+- The [states of a run](docs/runs.md) have the same meaning in the panel, the commands and the JSON output
 - `harbour check` finds the mistakes in a recipe and shows what would run
 - The logo and the [rules for its colors](docs/brand.md)
 - License, project documents and repository checks
