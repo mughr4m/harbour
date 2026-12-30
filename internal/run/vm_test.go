@@ -736,3 +736,38 @@ steps:
 		t.Errorf("%d results", len(result.Versions))
 	}
 }
+
+// The value contains commands for a shell, and an earlier step put a link where a
+// later one writes its outputs.
+func TestVMOutputs(t *testing.T) {
+	t.Parallel()
+	result, out := inVM(t, t.Context(), `
+limits: {memory: 512MB}
+parts: {read: part.yml}
+steps:
+  - {name: Read, use: read}
+  - name: Trap
+    run: ln -s /etc/passwd "$HOME/.harbour-output-3"
+  - name: Admin
+    root: true
+    outputs: {WHO: {options: [root]}, SIZE: {type: number}}
+    run: |
+      echo "WHO=$(whoami)" >> "$HARBOUR_OUTPUT"
+      echo "SIZE=12" >> "$HARBOUR_OUTPUT"
+  - name: Show
+    env:
+      TITLE: {from: Read}
+      WHO: {from: Admin}
+    run: |
+      echo "title: $TITLE"
+      echo "who: $WHO, none: ${SIZE-none}"
+      test ! -e /tmp/executed && grep -q root:x /etc/passwd && echo safe
+`, map[string]string{
+		"part.yml":  "version: 1\nsteps: [{name: Title, outputs: {TITLE: }, run: 'echo \"TITLE=$(cat title.txt)\" >> \"$HARBOUR_OUTPUT\"'}]\n",
+		"title.txt": "$(touch /tmp/executed); `touch /tmp/executed` \"' && touch /tmp/executed\n",
+	})
+	want(t, result, out, Passed, "stdout|title: $(touch /tmp/executed); `touch /tmp/executed` \"' && touch /tmp/executed\n", "stdout|who: root, none: none", "stdout|safe")
+	if got := result.Steps[2].Outputs; got["WHO"] != "root" || got["SIZE"] != "12" {
+		t.Errorf("%v", got)
+	}
+}

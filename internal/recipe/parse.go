@@ -36,13 +36,13 @@ const (
 var (
 	recipeKeys = []string{"version", "name", "image", "tools", "limits", "history", "env", "network", "exclude", "fail_fast", "schedule", "parts", "steps"}
 	limitKeys  = []string{"cpus", "memory", "disk", "time"}
-	stepKeys   = []string{"name", "run", "dir", "network", "env", "root", "time", "keep", "reports", "needs", "if"}
+	stepKeys   = []string{"name", "run", "dir", "network", "env", "root", "time", "keep", "reports", "needs", "if", "outputs"}
 	ifKeys     = []string{"changed", "branch"}
 
 	// Reserved keys have a planned meaning. Naming them in an error is more
 	// helpful than calling them unknown, and it keeps them free.
 	reservedKeys = []string{"arch", "background", "cache", "defaults", "groups", "inputs",
-		"matrix", "outputs", "retry", "secrets", "services", "shell", "versions"}
+		"matrix", "retry", "secrets", "services", "shell", "versions"}
 
 	// Each tool has an official image that contains it.
 	// Every image of a tool exists with this version of Debian. It counts when a
@@ -76,6 +76,7 @@ type parser struct {
 	known    map[string]*part // Nil inside a part, which cannot use another one.
 	missed   bool             // A step names a part that does not exist.
 	listed   []string         // The variables with a list of values.
+	requests []request        // Of the step that is read now.
 }
 
 // Parse reads a recipe and returns its resolved form, or a Problems value that
@@ -498,10 +499,11 @@ func (p *parser) steps(recipe, node *yaml.Node, env map[string]string, network [
 			p.add(item, "too-many-steps", fmt.Sprintf("a recipe can have %d steps, with those of its parts", maxSteps), "Join some of them.")
 			return nil
 		}
-		e.to = len(steps)
+		e.to, e.requests, p.requests = len(steps), p.requests, nil
 		entries = append(entries, e)
 	}
 	if p.needs(steps, entries) && unique {
+		p.connect(steps, entries)
 		p.apart(steps, entries)
 	}
 	return steps
@@ -514,6 +516,7 @@ type entry struct {
 	node     *yaml.Node
 	keys     map[string]*yaml.Node
 	from, to int // Its steps.
+	requests []request
 }
 
 func (e *entry) isPart() bool { return e.keys["use"] != nil }
@@ -551,6 +554,9 @@ func (p *parser) step(item *yaml.Node, fields map[string]*yaml.Node, name string
 	}
 	if n := fields["if"]; n != nil {
 		step.If = p.condition(n)
+	}
+	if n := fields["outputs"]; n != nil {
+		step.Outputs = p.outputs(n)
 	}
 	return step
 }
@@ -783,6 +789,11 @@ func (p *parser) env(node *yaml.Node, base map[string]string, axes *[]*axis) map
 				continue
 			}
 			*axes = append(*axes, p.list(key.Value, value))
+			continue
+		case value.Kind == yaml.MappingNode && axes == nil:
+			seen[key.Value] = true
+			delete(env, key.Value) // The value of the recipe does not count here.
+			p.request(key.Value, value, nil)
 			continue
 		case value.Kind != yaml.ScalarNode:
 			p.add(value, "wrong-type", fmt.Sprintf("the value of %s must be text", key.Value), "")

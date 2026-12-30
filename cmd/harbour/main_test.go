@@ -61,7 +61,7 @@ func TestCommands(t *testing.T) {
 		"parts":          {[]string{"check", shared}, exitPassed, "2 steps from shared parts", ""},
 		"show parts":     {[]string{"parts", shared}, exitPassed, "checks: 2 steps from ci/checks.yml\n  Step 1\n    ls\n", ""},
 		"no parts":       {[]string{"parts", good}, exitPassed, "uses no parts", ""},
-		"parts as JSON":  {[]string{"parts", "--json", shared}, exitPassed, `{"parts":[{"name":"checks","file":"ci/checks.yml","inputs":[],"network":[],"root":false,"steps":[`, ""},
+		"parts as JSON":  {[]string{"parts", "--json", shared}, exitPassed, `{"parts":[{"name":"checks","file":"ci/checks.yml","inputs":[],"outputs":[],"network":[],"root":false,"steps":[`, ""},
 		"broken parts":   {[]string{"parts", broken}, exitMistake, "", "ci/checks.yml:3:3: "},
 		"wrong part":     {[]string{"check", broken}, exitMistake, "", "ci/checks.yml:3:3: "},
 		"wrong":          {[]string{"check", bad}, exitMistake, "", `Did you mean "steps"?`},

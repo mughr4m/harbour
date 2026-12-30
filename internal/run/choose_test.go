@@ -19,6 +19,7 @@ type chooser struct {
 	t            *testing.T
 	folder, data string
 	machines     int
+	written      map[string]string
 }
 
 func newChooser(t *testing.T, recipe string) *chooser {
@@ -43,7 +44,7 @@ func (c *chooser) write(name, text string) {
 func (c *chooser) run(options Options) (*Result, string) {
 	c.t.Helper()
 	time.Sleep(1100 * time.Millisecond) // The numbers sort by second.
-	f := &fake{}
+	f := &fake{written: c.written}
 	options.Folder, options.Data, options.Engine = c.folder, c.data, f
 	result := Run(c.t.Context(), options)
 	var ran []string

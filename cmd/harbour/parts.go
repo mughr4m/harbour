@@ -86,6 +86,16 @@ func showPart(out io.Writer, part recipe.Part) {
 		}
 		fmt.Fprintln(out)
 	}
+	for _, output := range part.Outputs {
+		fmt.Fprintf(out, "  Output %s: %s", output.Name, output.Type)
+		if len(output.Options) > 0 {
+			fmt.Fprintf(out, ", one of %q", output.Options)
+		}
+		if output.About != "" {
+			fmt.Fprintf(out, ". %s", plainText(output.About))
+		}
+		fmt.Fprintln(out)
+	}
 	if len(part.Network) > 0 {
 		fmt.Fprintf(out, "  Needs the sites: %s\n", strings.Join(part.Network, ", "))
 	}

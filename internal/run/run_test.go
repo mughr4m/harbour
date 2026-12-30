@@ -33,13 +33,16 @@ type fake struct {
 	endless   bool
 	met       chan struct{} // Closed when two steps have the script "meet".
 	meeting   int
-	proxies   map[string]string // Of each script.
-	room      engine.Room       // The disk is large without a value.
-	unpacked  []int64           // The size of each copy of the project.
-	killed    int               // Programs that a full memory ended.
-	added     []string          // What "add" received.
-	env       map[string]string // Of the last step.
-	cut       chan struct{}     // Closed when the relay of the running step dies.
+	proxies   map[string]string            // Of each script.
+	room      engine.Room                  // The disk is large without a value.
+	unpacked  []int64                      // The size of each copy of the project.
+	killed    int                          // Programs that a full memory ended.
+	added     []string                     // What "add" received.
+	env       map[string]string            // Of the last step.
+	envs      map[string]map[string]string // Of each script.
+	written   map[string]string            // What a script writes as its outputs.
+	outputs   map[string]string            // Of each file.
+	cut       chan struct{}                // Closed when the relay of the running step dies.
 }
 
 func (f *fake) Prepare(context.Context) error { return nil }
@@ -124,6 +127,11 @@ func (f *fake) Exec(ctx context.Context, c engine.Command) (int, error) {
 		return 0, err
 	case "collect":
 		return 0, f.send(c.Stdout)
+	case "output":
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		_, _ = io.WriteString(c.Stdout, f.outputs[c.Args[2]])
+		return 0, nil
 	case "killed":
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -133,6 +141,11 @@ func (f *fake) Exec(ctx context.Context, c engine.Command) (int, error) {
 		script := c.Args[3]
 		f.mu.Lock()
 		f.env = c.Env
+		if f.envs == nil {
+			f.envs, f.outputs = map[string]map[string]string{}, map[string]string{}
+		}
+		f.envs[script] = c.Env
+		f.outputs[c.Env["HARBOUR_OUTPUT"]] = f.written[script]
 		if f.proxies == nil {
 			f.proxies, f.met = map[string]string{}, make(chan struct{})
 		}

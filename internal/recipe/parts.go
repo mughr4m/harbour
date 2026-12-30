@@ -98,6 +98,7 @@ type Part struct {
 	File    string   `json:"file,omitempty"`   // In the project.
 	Origin  *Origin  `json:"origin,omitempty"` // In a Git repository.
 	Inputs  []Input  `json:"inputs"`
+	Outputs []Output `json:"outputs"`
 	Network []string `json:"network"`
 	Root    bool     `json:"root"`
 	Steps   []Step   `json:"steps"`
@@ -120,7 +121,7 @@ func Parts(data []byte, read Reader) ([]Part, error) {
 	parts := make([]Part, 0, len(known))
 	for _, name := range slices.Sorted(maps.Keys(known)) {
 		found := known[name]
-		part := Part{Name: name, Origin: found.origin, Inputs: found.inputs, Network: []string{}, Steps: found.steps}
+		part := Part{Name: name, Origin: found.origin, Inputs: found.inputs, Network: []string{}, Outputs: []Output{}, Steps: found.steps}
 		if part.Inputs == nil {
 			part.Inputs = []Input{}
 		}
@@ -129,6 +130,7 @@ func Parts(data []byte, read Reader) ([]Part, error) {
 		}
 		for _, step := range found.steps {
 			part.Root = part.Root || step.Root
+			part.Outputs = append(part.Outputs, step.Outputs...)
 			for _, site := range step.Network {
 				if text := site.String(); !slices.Contains(part.Network, text) {
 					part.Network = append(part.Network, text)
@@ -278,9 +280,16 @@ func (p *parser) content(node *yaml.Node, found *part) {
 		found.inputs = p.inputs(inputs)
 	}
 	found.steps = p.steps(node, fields["steps"], nil, nil)
+	from := map[string]string{}
 	for i, step := range found.steps {
+		for _, output := range step.Outputs {
+			if other, used := from[output.Name]; used {
+				p.add(fields["steps"].Content[i], "repeated-output", fmt.Sprintf("%q and %q both have the output %s", other, step.Name, output.Name), "Give one of them another name, because a recipe takes an output from the part as a whole.")
+			}
+			from[output.Name] = step.Name
+		}
 		for _, in := range found.inputs {
-			if _, hidden := step.Env[in.Name]; hidden {
+			if step.sets(in.Name) {
 				p.add(fields["steps"].Content[i], "hidden-input", fmt.Sprintf("%q sets the variable %s, which is also an input", step.Name, in.Name), "Give one of them another name.")
 			}
 		}
@@ -308,17 +317,22 @@ func (p *parser) inputs(node *yaml.Node) []Input {
 }
 
 func (p *parser) input(name string, node *yaml.Node) Input {
+	return p.kind(name, node, "an input", inputKeys)
+}
+
+// kind reads the description of an input or an output.
+func (p *parser) kind(name string, node *yaml.Node, what string, keys []string) Input {
 	in := Input{Name: name, Type: "text", Required: true}
 	if node.Tag == "!!null" {
 		return in // Only the name: a text that must be given.
 	}
-	fields := p.fields(node, "an input", inputKeys)
+	fields := p.fields(node, what, keys)
 	if n := fields["about"]; n != nil {
 		in.About = p.line(n, "\"about\"")
 	}
 	if n := fields["type"]; n != nil {
 		if in.Type = n.Value; n.Kind != yaml.ScalarNode || !slices.Contains([]string{"text", "number", "bool"}, in.Type) {
-			p.add(n, "wrong-type", fmt.Sprintf("%q is not a type of input", n.Value), "Use text, number or bool.")
+			p.add(n, "wrong-type", fmt.Sprintf("%q cannot be the type of %s", n.Value, what), "Use text, number or bool.")
 			in.Type = "text"
 		}
 	}
@@ -432,6 +446,14 @@ func (p *parser) use(item *yaml.Node, fields map[string]*yaml.Node, name string,
 			needs[at] = name + ": " + need
 		}
 		step.Needs = needs
+		if step.Values != nil {
+			own := step.Values
+			step.Values = make(map[string]Value, len(own))
+			for variable, value := range own {
+				step.Values[variable] = Value{name + ": " + value.Step, value.Output}
+				delete(step.Env, variable)
+			}
+		}
 	}
 	return steps
 }
@@ -449,7 +471,7 @@ func below(dir string, patterns []string) []string {
 func (p *parser) unlisted(use *yaml.Node, name string, found *part) {
 	for _, listed := range p.listed {
 		sets := slices.ContainsFunc(found.inputs, func(in Input) bool { return in.Name == listed }) ||
-			slices.ContainsFunc(found.steps, func(step Step) bool { _, ok := step.Env[listed]; return ok })
+			slices.ContainsFunc(found.steps, func(step Step) bool { return step.sets(listed) })
 		if sets {
 			p.add(use, "hidden-list", fmt.Sprintf("the recipe has a list of values for %s, and the part %q sets that variable itself", listed, name), "Give the variable in the recipe another name.")
 		}
@@ -474,6 +496,8 @@ func (p *parser) with(use, node *yaml.Node, name string, found *part) map[string
 	for _, in := range found.inputs {
 		switch value := given[in.Name]; {
 		case slices.Contains(p.listed, in.Name): // Refused already.
+		case value != nil && value.Kind == yaml.MappingNode:
+			p.request(in.Name, value, &in)
 		case value != nil:
 			values[in.Name], _ = p.value(value, in)
 		case in.Required:

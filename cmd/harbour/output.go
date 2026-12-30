@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -150,6 +151,9 @@ func (p *printer) versions(result *run.Result) {
 	fmt.Fprintln(p.out, p.paint("2", "To see one version: harbour show --log "+result.Versions[example].ID))
 }
 
+// maxShown is how much of an output a person sees.
+const maxShown = 200
+
 func (p *printer) one(result *run.Result) {
 	for _, problem := range result.Problems {
 		fmt.Fprintln(p.out, problem)
@@ -164,6 +168,13 @@ func (p *printer) one(result *run.Result) {
 				break
 			}
 			fmt.Fprintf(p.out, "  %s: %s received, %s sent\n", site.Site, phrase.Size(site.Received), phrase.Size(site.Sent))
+		}
+		for _, name := range slices.Sorted(maps.Keys(step.Outputs)) {
+			value := step.Outputs[name]
+			if len(value) > maxShown {
+				value = strings.ToValidUTF8(value[:maxShown], "") + "…"
+			}
+			fmt.Fprintf(p.out, "  output %s: %s\n", name, logsafe.Plain(value))
 		}
 		if len(step.Blocked) > 0 {
 			sites := make([]string, len(step.Blocked))

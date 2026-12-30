@@ -78,19 +78,20 @@ type Result struct {
 
 // StepResult describes one step.
 type StepResult struct {
-	Name         string         `json:"name"`
-	Status       Status         `json:"status"`
-	Reason       string         `json:"reason,omitempty"`          // Why the run left the step out.
-	Since        string         `json:"passed_in,omitempty"`       // The run in which it passed with the same files.
-	Inputs       string         `json:"inputs_checksum,omitempty"` // Of what decides about a step with a condition about files.
-	ExitCode     int            `json:"exit_code"`
-	Began        int64          `json:"began_milliseconds"` // After the start of the run, without its wait.
-	Milliseconds int64          `json:"milliseconds"`
-	Sent         int64          `json:"bytes_sent"`
-	Received     int64          `json:"bytes_received"`
-	Sites        []gate.Traffic `json:"sites,omitempty"` // The ones that it reached.
-	Blocked      []gate.Blocked `json:"blocked,omitempty"`
-	Tests        *Tests         `json:"tests,omitempty"`
+	Name         string            `json:"name"`
+	Status       Status            `json:"status"`
+	Reason       string            `json:"reason,omitempty"`          // Why the run left the step out.
+	Since        string            `json:"passed_in,omitempty"`       // The run in which it passed with the same files.
+	Outputs      map[string]string `json:"outputs,omitempty"`         // Without control characters and known secrets.
+	Inputs       string            `json:"inputs_checksum,omitempty"` // Of what decides about a step with a condition about files.
+	ExitCode     int               `json:"exit_code"`
+	Began        int64             `json:"began_milliseconds"` // After the start of the run, without its wait.
+	Milliseconds int64             `json:"milliseconds"`
+	Sent         int64             `json:"bytes_sent"`
+	Received     int64             `json:"bytes_received"`
+	Sites        []gate.Traffic    `json:"sites,omitempty"` // The ones that it reached.
+	Blocked      []gate.Blocked    `json:"blocked,omitempty"`
+	Tests        *Tests            `json:"tests,omitempty"`
 }
 
 // Options say what to run and where.
@@ -146,11 +147,12 @@ type runner struct {
 	result *Result
 	recipe *recipe.Recipe
 	common *common
-	began  time.Time         // Unlike the time in the result, it is safe against changes of the clock.
-	helper string            // The folder of the helper program.
-	doors  int               // The most steps that run at the same time.
-	tools  []string          // The files with the other tools.
-	env    map[string]string // The variables that these tools need.
+	began  time.Time           // Unlike the time in the result, it is safe against changes of the clock.
+	helper string              // The folder of the helper program.
+	doors  int                 // The most steps that run at the same time.
+	tools  []string            // The files with the other tools.
+	env    map[string]string   // The variables that these tools need.
+	values []map[string]string // The outputs of each step that has passed.
 
 	collecting sync.Mutex // Guards what the steps hand over, which is the next group and parts of the result.
 

@@ -39,6 +39,9 @@ func (r *Recipe) For(v Version) *Recipe {
 		env := make(map[string]string, len(v.Env)+len(one.Steps[i].Env))
 		maps.Copy(env, v.Env)
 		maps.Copy(env, one.Steps[i].Env)
+		for name := range one.Steps[i].Values {
+			delete(env, name)
+		}
 		one.Steps[i].Env = env
 	}
 	return &one

@@ -39,13 +39,24 @@ func (r *runner) choose() (any bool, err error) {
 		if err := r.conditions(); err != nil {
 			return false, err
 		}
+		// The files of a step do not show whether a value from an earlier step is
+		// the same, so it only counts as unchanged together with that step.
+		for i := range steps {
+			if result := &r.result.Steps[i]; result.Since != "" && slices.ContainsFunc(r.sources(i), func(at int) bool { return r.result.Steps[at].Since == "" }) {
+				result.Reason, result.Since = "", ""
+			}
+		}
 		// A step that runs gets everything that it names. Needs only point to
 		// steps above, so one pass from the end is enough.
 		for i := len(steps) - 1; i >= 0; i-- {
-			if r.leftOut(i) || !steps[i].Named {
+			if r.leftOut(i) {
 				continue
 			}
-			for _, at := range order[i] {
+			before := r.sources(i)
+			if steps[i].Named {
+				before = append(before, order[i]...)
+			}
+			for _, at := range before {
 				r.result.Steps[at].Reason, r.result.Steps[at].Since = "", ""
 			}
 		}
@@ -58,6 +69,14 @@ func (r *runner) choose() (any bool, err error) {
 		}
 	}
 	return any, nil
+}
+
+// sources lists the steps whose outputs a step gets.
+func (r *runner) sources(at int) (from []int) {
+	for _, value := range r.recipe.Steps[at].Values {
+		from = append(from, slices.IndexFunc(r.recipe.Steps, func(step recipe.Step) bool { return step.Name == value.Step }))
+	}
+	return from
 }
 
 // leftOut reports whether this run skips a step on purpose.

@@ -184,6 +184,11 @@
         },
         "reason": { "description": "Why the run left the step out. It is missing if the run ended before the step.", "type": "string" },
         "passed_in": { "description": "The number of the run in which the step passed with the same files.", "type": "string" },
+        "outputs": {
+          "description": "The small values that the step wrote. A known secret in them is hidden.",
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
         "inputs_checksum": { "description": "The checksum of what decides about a step with a condition about files.", "type": "string" },
         "exit_code": { "description": "The exit code of the command.", "type": "integer" },
         "began_milliseconds": { "description": "When the step started, counted from the start of the run without its waiting time.", "type": "integer", "minimum": 0 },
@@ -380,6 +385,31 @@
           }
         },
         "part": { "description": "The file of the part that it comes from.", "type": "string" },
+        "outputs": {
+          "description": "The outputs.",
+          "type": "array",
+          "items": {
+            "description": "One output.",
+            "type": "object",
+            "required": ["name", "type"],
+            "properties": {
+              "name": { "description": "The name.", "type": "string" },
+              "about": { "description": "What it is for.", "type": "string" },
+              "type": { "description": "The type.", "enum": ["text", "number", "bool"] },
+              "options": { "description": "The possible values.", "type": "array", "items": {"type": "string"} }
+            }
+          }
+        },
+        "values": {
+          "description": "The variables that get the output of an earlier step.",
+          "type": "object",
+          "additionalProperties": {
+            "description": "An output.",
+            "type": "object",
+            "required": ["step", "output"],
+            "properties": { "step": {"description": "The step.", "type": "string"}, "output": {"description": "The name of the output.", "type": "string"} }
+          }
+        },
         "keep": { "description": "The files to keep.", "type": "array", "items": {"type": "string"} },
         "reports": { "description": "The test reports to read.", "type": "array", "items": {"type": "string"} }
       }
@@ -396,7 +426,7 @@
     "part": {
       "description": "One part.",
       "type": "object",
-      "required": ["name", "inputs", "network", "root", "steps"],
+      "required": ["name", "inputs", "outputs", "network", "root", "steps"],
       "properties": {
         "name": { "description": "The name in the recipe.", "type": "string" },
         "file": { "description": "The file, if it is in the project.", "type": "string" },
@@ -423,6 +453,21 @@
               "type": { "description": "The type.", "enum": ["text", "number", "bool", "file"] },
               "default": { "description": "The value if a step gives none.", "type": "string" },
               "required": { "description": "Whether a step must give a value.", "type": "boolean" },
+              "options": { "description": "The possible values.", "type": "array", "items": {"type": "string"} }
+            }
+          }
+        },
+        "outputs": {
+          "description": "The outputs.",
+          "type": ["array", "null"],
+          "items": {
+            "description": "One output.",
+            "type": "object",
+            "required": ["name", "type"],
+            "properties": {
+              "name": { "description": "The name.", "type": "string" },
+              "about": { "description": "What it is for.", "type": "string" },
+              "type": { "description": "The type.", "enum": ["text", "number", "bool"] },
               "options": { "description": "The possible values.", "type": "array", "items": {"type": "string"} }
             }
           }
