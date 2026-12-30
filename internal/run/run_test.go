@@ -37,6 +37,7 @@ type fake struct {
 	room      engine.Room       // The disk is large without a value.
 	unpacked  []int64           // The size of each copy of the project.
 	killed    int               // Programs that a full memory ended.
+	cut       chan struct{}     // Closed when the relay of the running step dies.
 }
 
 func (f *fake) Prepare(context.Context) error { return nil }
@@ -87,9 +88,17 @@ func (f *fake) Exec(ctx context.Context, c engine.Command) (int, error) {
 	case "relay":
 		f.mu.Lock()
 		_, _ = fmt.Fprintln(c.Stdout, "ready", f.killed)
+		if f.cut == nil {
+			f.cut = make(chan struct{})
+		}
+		cut := f.cut
 		f.mu.Unlock()
-		<-ctx.Done()
-		return 0, ctx.Err()
+		select {
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		case <-cut:
+			return 137, nil
+		}
 	case "unpack":
 		size, err := io.Copy(io.Discard, c.Stdin)
 		f.mu.Lock()
@@ -142,6 +151,23 @@ func (f *fake) Exec(ctx context.Context, c engine.Command) (int, error) {
 			f.mu.Unlock()
 			<-ctx.Done()
 			return 0, ctx.Err()
+		case "cut and pass", "cut and fail", "cut and wait", "cut and crash", "eat and cut":
+			f.mu.Lock()
+			if script == "eat and cut" {
+				f.killed++
+			}
+			close(f.cut)
+			f.mu.Unlock()
+			time.Sleep(50 * time.Millisecond)
+			switch script {
+			case "cut and fail":
+				return 7, nil
+			case "cut and wait":
+				<-ctx.Done()
+				return 0, ctx.Err()
+			case "cut and crash":
+				return 0, errors.New("the virtual machine stopped")
+			}
 		case "eat", "eat a child":
 			f.mu.Lock()
 			f.killed++
@@ -195,6 +221,11 @@ func TestOutcomes(t *testing.T) {
 		"limit for all": {"limits: {time: 1s}\nsteps: [{run: wait}, {run: wait, needs: []}]", Exceeded, []Status{Exceeded, Exceeded}, "the run took longer than its limit of 1s"},
 		"error for all": {"steps: [{run: crash}, {run: wait, needs: []}, {run: c}]", Broken, []Status{Broken, Canceled, Skipped}, "machine stopped"},
 		"engine error":  {"steps: [{run: crash}, {run: b}]", Broken, []Status{Broken, Skipped}, "machine stopped"},
+		"network ends":  {"steps: [{name: A, run: cut and pass}, {run: b}]", Broken, []Status{Broken, Skipped}, "the network of \"A\" stopped, so its result does not count: the network relay ended with code 137"},
+		"no network":    {"steps: [{name: A, run: cut and fail}]", Broken, []Status{Broken}, "the network of \"A\" stopped"},
+		"lost network":  {"steps: [{name: A, run: cut and wait}]", Broken, []Status{Broken}, "the network of \"A\" stopped"},
+		"lost machine":  {"steps: [{name: A, run: cut and crash}]", Broken, []Status{Broken}, "the virtual machine stopped"},
+		"lost memory":   {"steps: [{name: A, run: eat and cut}]", Exceeded, []Status{Exceeded}, "the memory was full, so the network of \"A\" was ended"},
 		"wrong recipe":  {"stepz: []", Invalid, nil, "2 mistakes"},
 		"much memory":   {"limits: {memory: 12GB}\nsteps: [{run: a}]", Refused, nil, "at most half"},
 		"many computer": {"limits: {cpus: 64}\nsteps: [{run: a}]", Refused, nil, "this computer has 8"},

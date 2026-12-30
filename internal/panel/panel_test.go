@@ -19,6 +19,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/mughr4m/harbour/internal/gate"
 	"github.com/mughr4m/harbour/internal/junit"
 	"github.com/mughr4m/harbour/internal/run"
 	"github.com/mughr4m/harbour/internal/source"
@@ -125,10 +126,11 @@ func quits(command tea.Cmd) bool {
 func screen(m *model) string { return ansi.Strip(m.draw()) }
 
 func failedRun() *run.Result {
+	sites := []gate.Traffic{{Site: "pypi.org", Received: 3 << 20}, {Site: hostile, Sent: 1}, {}, {}, {}, {}, {}}
 	tests := &run.Tests{Passed: 4, Failed: 1, Failures: []junit.Test{{Group: "shop" + hostile, Name: "rounds" + hostile, File: "a.js", Line: 7, Message: "expected " + hostile, Details: strings.Repeat("long detail ", 40) + "\n" + hostile}}}
 	return &run.Result{
 		Status: run.Failed, Reason: "it failed because of " + hostile, Milliseconds: 9000, Tests: tests,
-		Steps: []run.StepResult{{Name: "Build", Status: run.Passed, Milliseconds: 5000}, {Name: "Tests " + hostile, Status: run.Failed, Milliseconds: 1000, Tests: tests}},
+		Steps: []run.StepResult{{Name: "Build", Status: run.Passed, Milliseconds: 5000}, {Name: "Tests " + hostile, Status: run.Failed, Milliseconds: 1000, Tests: tests, Received: 3 << 20, Sites: sites}},
 		Files: []run.File{{Path: "dist/app", Bytes: 5 << 20, SHA256: "00"}},
 	}
 }
@@ -148,6 +150,21 @@ func full(t *testing.T) *model {
 }
 
 var colors = regexp.MustCompile(`\x1b\[[0-9;:]*m`)
+
+func TestStepShowsItsSites(t *testing.T) {
+	m := newModel(Options{})
+	step := failedRun().Steps[1]
+	o := &run.Overview{State: run.Failed}
+	var all string
+	for _, line := range m.aboutStep(o, &log{id: o.ID, rows: []*row{{}, {name: step.Name, state: step.Status, result: &step}}}) {
+		all += line.name + ": " + line.text + "\n"
+	}
+	for _, want := range []string{"Sites: 3.0 MB pypi.org\n", "and 2 more\n"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("%q is missing from:\n%s", want, all)
+		}
+	}
+}
 
 // Every size and menu must fill the window exactly. Otherwise the terminal
 // scrolls or wraps, and hostile text could draw outside its pane.

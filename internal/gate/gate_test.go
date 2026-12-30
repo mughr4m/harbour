@@ -31,7 +31,7 @@ func machine(t *testing.T, g *Gate) (proxy string) {
 	ctx, cancel := context.WithCancel(t.Context())
 	var group sync.WaitGroup
 	group.Go(func() {
-		g.Serve(ctx, func(context.Context) (net.Conn, error) {
+		_ = g.Serve(ctx, func(context.Context) (net.Conn, error) {
 			host, guest := tcpPair(t)
 			idle <- guest
 			return host, nil
@@ -134,6 +134,8 @@ func TestAllowedSite(t *testing.T) {
 			group.Wait()
 			if sent, received := g.Traffic(); sent < 4_000_000 || received == 0 {
 				t.Errorf("counted %d and %d bytes", sent, received)
+			} else if want := (Traffic{fmt.Sprintf("site.test:%d", port(server)), 40, sent, received}); len(g.Reached()) != 1 || g.Reached()[0] != want {
+				t.Errorf("reached %+v, want %+v", g.Reached(), want)
 			}
 			if len(g.Blocked()) != 0 {
 				t.Errorf("blocked %v", g.Blocked())
@@ -363,5 +365,71 @@ func TestListen(t *testing.T) {
 	end()
 	if _, _, err := get(ended, true, 1<<20, "example.com"); err == nil {
 		t.Error("the gate stayed open after its end")
+	}
+}
+
+func TestCountsBySite(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, strings.Repeat("x", len(r.URL.Path)))
+	}))
+	defer server.Close()
+	g := open(New([]recipe.Site{{Host: "one.test", Port: port(server)}, {Host: "*.many.test", Port: port(server)}}, nil))
+	c := client(machine(t, g))
+	get := func(host string, length int) {
+		response, err := c.Get(fmt.Sprintf("http://%s:%d/%s", host, port(server), strings.Repeat("a", length)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, response.Body)
+		response.Body.Close()
+	}
+	get("one.test", 1)
+	get("blocked.test", 1)
+	for i := range maxReached + 20 {
+		get(fmt.Sprintf("h%d.many.test", i), 10)
+	}
+	get("one.test", 5000)
+
+	reached := g.Reached()
+	sent, received := g.Traffic()
+	if len(reached) != maxReached+1 {
+		t.Fatalf("%d sites", len(reached))
+	}
+	if first := reached[0]; first.Site != fmt.Sprintf("one.test:%d", port(server)) || first.Connections != 2 || first.Sent < 5000 || first.Received < 5000 {
+		t.Errorf("first site: %+v", first)
+	}
+	if last := reached[maxReached]; last.Site != fmt.Sprintf("*.many.test:%d", port(server)) || last.Connections != 21 {
+		t.Errorf("the other sites: %+v", last)
+	}
+	for _, traffic := range reached {
+		sent, received = sent-traffic.Sent, received-traffic.Received
+	}
+	if sent != 0 || received != 0 {
+		t.Errorf("the sites miss %d sent and %d received bytes", sent, received)
+	}
+}
+
+// A machine that cannot be reached any more is a problem, and a short gap is not.
+func TestLostMachine(t *testing.T) {
+	broken := errors.New("no such socket")
+	began := time.Now()
+	err := New(nil, nil).serve(t.Context(), func(context.Context) (net.Conn, error) { return nil, broken }, 200*time.Millisecond)
+	if !errors.Is(err, broken) || time.Since(began) < 200*time.Millisecond {
+		t.Errorf("%v after %s", err, time.Since(began))
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	tries := 0
+	err = New(nil, nil).serve(ctx, func(context.Context) (net.Conn, error) {
+		if tries++; tries%3 != 0 {
+			return nil, broken
+		}
+		host, guest := net.Pipe()
+		guest.Close()
+		return host, nil
+	}, 200*time.Millisecond)
+	if err != nil {
+		t.Errorf("short gaps: %v", err)
 	}
 }

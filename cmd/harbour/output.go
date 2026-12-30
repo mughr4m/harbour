@@ -144,6 +144,14 @@ func (p *printer) one(result *run.Result) {
 	fmt.Fprintln(p.out)
 	for _, step := range result.Steps {
 		fmt.Fprintln(p.out, p.stepLine(&step))
+		const most = 10
+		for i, site := range step.Sites {
+			if i == most {
+				fmt.Fprintf(p.out, "  and %s\n", phrase.Count(len(step.Sites)-most, "other site"))
+				break
+			}
+			fmt.Fprintf(p.out, "  %s: %s received, %s sent\n", site.Site, phrase.Size(site.Received), phrase.Size(site.Sent))
+		}
 		if len(step.Blocked) > 0 {
 			sites := make([]string, len(step.Blocked))
 			for i, blocked := range step.Blocked {

@@ -29,6 +29,9 @@ const (
 	maxOpen        = 128 // connections at one time
 	maxHeader      = 64 << 10
 	maxBlocked     = 100 // different blocked sites that are remembered
+	maxReached     = 100 // different reached sites that are counted by their own name
+	dialPause      = 50 * time.Millisecond
+	lostAfter      = 15 * time.Second // without any connection into the machine
 	dialTimeout    = 15 * time.Second
 	attemptDelay   = 250 * time.Millisecond
 	maxAttempts    = 8 // addresses of one site
@@ -48,6 +51,14 @@ type Blocked struct {
 	Count  int    `json:"count"`
 }
 
+// Traffic is what a step exchanged with one site.
+type Traffic struct {
+	Site        string `json:"site"`
+	Connections int    `json:"connections"`
+	Sent        int64  `json:"bytes_sent"`
+	Received    int64  `json:"bytes_received"`
+}
+
 // Gate lets one step reach the sites that its recipe names.
 type Gate struct {
 	sites []recipe.Site
@@ -58,6 +69,7 @@ type Gate struct {
 
 	mu       sync.Mutex
 	blocked  []Blocked
+	reached  []*Traffic
 	onBlock  func(Blocked)
 	sent     int64
 	received int64
@@ -89,6 +101,45 @@ func (g *Gate) Traffic() (sent, received int64) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.sent, g.received
+}
+
+// Reached lists the sites that were reached, in the order of their first
+// connection.
+func (g *Gate) Reached() []Traffic {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var all []Traffic
+	for _, traffic := range g.reached {
+		all = append(all, *traffic)
+	}
+	return all
+}
+
+// reach counts a connection to a site. A name such as "*.example.org" allows any
+// number of hosts. Those after the limit are counted together under that name.
+func (g *Gate) reach(host string, port int, allowed recipe.Site) *Traffic {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	find := func(site string) *Traffic {
+		for _, traffic := range g.reached {
+			if traffic.Site == site {
+				return traffic
+			}
+		}
+		return nil
+	}
+	name := siteName(host, port)
+	traffic := find(name)
+	if traffic == nil && len(g.reached) >= maxReached {
+		name = allowed.String()
+		traffic = find(name)
+	}
+	if traffic == nil {
+		traffic = &Traffic{Site: name}
+		g.reached = append(g.reached, traffic)
+	}
+	traffic.Connections++
+	return traffic
 }
 
 // Listen offers the gate as a proxy to a program on this computer, until the
@@ -123,34 +174,48 @@ func (g *Gate) Listen(ctx context.Context, most int64) (string, error) {
 }
 
 // Serve opens connections into the machine and answers what its programs ask
-// for, until the context ends. All open connections are closed before it returns.
-func (g *Gate) Serve(ctx context.Context, dial func(context.Context) (net.Conn, error)) {
+// for, until the context ends. All open connections are closed before it
+// returns. It returns an error if the machine cannot be reached any more.
+func (g *Gate) Serve(ctx context.Context, dial func(context.Context) (net.Conn, error)) error {
+	return g.serve(ctx, dial, lostAfter)
+}
+
+func (g *Gate) serve(ctx context.Context, dial func(context.Context) (net.Conn, error), patience time.Duration) error {
+	ctx, cancel := context.WithCancel(ctx)
 	var group sync.WaitGroup
 	defer group.Wait()
+	defer cancel()
 	open := make(chan struct{}, maxOpen)
 	idle := make(chan struct{}, keepIdle)
+	var failing time.Time // Since when no connection was possible.
 	for {
 		select {
 		case <-ctx.Done():
-			return
+			return nil
 		case idle <- struct{}{}:
 		}
 		select {
 		case <-ctx.Done():
-			return
+			return nil
 		case open <- struct{}{}:
 		}
 		conn, err := dial(ctx)
 		if err != nil {
 			<-idle
 			<-open
+			if failing.IsZero() {
+				failing = time.Now()
+			} else if ctx.Err() == nil && time.Since(failing) >= patience {
+				return fmt.Errorf("the virtual machine cannot be reached: %w", err)
+			}
 			select {
 			case <-ctx.Done():
-				return
-			case <-time.After(50 * time.Millisecond):
+				return nil
+			case <-time.After(dialPause):
 			}
 			continue
 		}
+		failing = time.Time{}
 		group.Go(func() {
 			defer func() { <-open }()
 			stop := context.AfterFunc(ctx, func() { conn.Close() })
@@ -161,7 +226,7 @@ func (g *Gate) Serve(ctx context.Context, dial func(context.Context) (net.Conn, 
 			if err != nil { // The relay is gone. Do not dial again at once.
 				select {
 				case <-ctx.Done():
-				case <-time.After(50 * time.Millisecond):
+				case <-time.After(dialPause):
 				}
 			}
 			<-idle
@@ -191,7 +256,8 @@ func (g *Gate) answer(ctx context.Context, conn net.Conn) {
 		return
 	}
 	site := net.JoinHostPort(host, strconv.Itoa(port))
-	if !slices.ContainsFunc(g.sites, func(s recipe.Site) bool { return s.Allows(host, port) }) {
+	allowed := slices.IndexFunc(g.sites, func(s recipe.Site) bool { return s.Allows(host, port) })
+	if allowed < 0 {
 		g.block(host, port, NotNamed)
 		reply(conn, http.StatusForbidden, fmt.Sprintf("Harbour blocked %s. The recipe does not name it for this step.", site))
 		return
@@ -207,6 +273,7 @@ func (g *Gate) answer(ctx context.Context, conn net.Conn) {
 		return
 	}
 	defer upstream.Close()
+	upstream = &counted{Conn: upstream, gate: g, traffic: g.reach(host, port, g.sites[allowed])}
 	stop := context.AfterFunc(ctx, func() { upstream.Close() })
 	defer stop()
 
@@ -360,7 +427,7 @@ func (g *Gate) forward(conn net.Conn, request *http.Request, upstream net.Conn) 
 				return nil, errors.New("only one connection is allowed")
 			}
 			used = true
-			return &counted{Conn: upstream, gate: g}, nil
+			return upstream, nil
 		},
 	}
 	request.RequestURI = ""
@@ -382,12 +449,12 @@ func (g *Gate) forward(conn net.Conn, request *http.Request, upstream net.Conn) 
 func (g *Gate) join(conn net.Conn, buffered io.Reader, upstream net.Conn) {
 	done := make(chan struct{}, 2)
 	go func() {
-		_, _ = io.Copy(&counted{Conn: upstream, gate: g}, buffered)
+		_, _ = io.Copy(upstream, buffered)
 		closeWrite(upstream)
 		done <- struct{}{}
 	}()
 	go func() {
-		_, _ = io.Copy(conn, &counted{Conn: upstream, gate: g})
+		_, _ = io.Copy(conn, upstream)
 		closeWrite(conn)
 		done <- struct{}{}
 	}()
@@ -411,7 +478,14 @@ func closeWrite(conn net.Conn) {
 // moves for a long time.
 type counted struct {
 	net.Conn
-	gate *Gate
+	gate    *Gate
+	traffic *Traffic // Of its site.
+}
+
+// CloseWrite passes on that one side has ended.
+func (c *counted) CloseWrite() error {
+	closeWrite(c.Conn)
+	return nil
 }
 
 func (c *counted) Read(data []byte) (int, error) {
@@ -419,6 +493,7 @@ func (c *counted) Read(data []byte) (int, error) {
 	n, err := c.Conn.Read(data)
 	c.gate.mu.Lock()
 	c.gate.received += int64(n)
+	c.traffic.Received += int64(n)
 	if c.gate.most > 0 && c.gate.received > c.gate.most {
 		n, err = 0, errTooMuch
 	}
@@ -431,15 +506,21 @@ func (c *counted) Write(data []byte) (int, error) {
 	n, err := c.Conn.Write(data)
 	c.gate.mu.Lock()
 	c.gate.sent += int64(n)
+	c.traffic.Sent += int64(n)
 	c.gate.mu.Unlock()
 	return n, err
 }
 
-func (g *Gate) block(host string, port int, reason string) {
-	site := host
-	if port != 80 && port != 443 {
-		site = net.JoinHostPort(host, strconv.Itoa(port))
+// siteName is a site as a recipe would name it.
+func siteName(host string, port int) string {
+	if port == 80 || port == 443 {
+		return host
 	}
+	return net.JoinHostPort(host, strconv.Itoa(port))
+}
+
+func (g *Gate) block(host string, port int, reason string) {
+	site := siteName(host, port)
 	g.mu.Lock()
 	for i := range g.blocked {
 		if g.blocked[i].Site == site && g.blocked[i].Reason == reason {

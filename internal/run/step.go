@@ -175,10 +175,13 @@ func (r *runner) step(run context.Context, machine engine.Machine, at place, res
 			return err
 		}
 	}
-	killed, closeDoor, err := openDoor(ctx, machine, at, door)
+	killed, ended, closeDoor, err := openDoor(ctx, machine, at, door)
 	if err != nil {
 		return cause(ctx, err)
 	}
+	ctx, lose := context.WithCancelCause(ctx)
+	defer lose(nil)
+	lost := watchDoor(ended, lose)
 	user := stepUser
 	if step.Root {
 		user = 0
@@ -190,16 +193,25 @@ func (r *runner) step(run context.Context, machine engine.Machine, at place, res
 		Stdout: out,
 		Stderr: problems,
 	})
+	problem := lost()
 	closeDoor()
 	_ = out.Close()
 	_ = problems.Close()
 	result.Blocked = door.Blocked()
 	result.Sent, result.Received = door.Traffic()
+	result.Sites = door.Reached()
 	if at.shared && run.Err() == nil && (err == nil || ctx.Err() != nil) {
 		// This also ends a step that took too long, while the others go on.
 		if err := r.tidy(run, machine, at); err != nil {
 			return err
 		}
+	}
+	if problem != nil && run.Err() == nil && (err == nil || context.Cause(ctx) == problem) {
+		// The step can have failed because of this, or left out a test.
+		if r.killed(run, machine) > killed {
+			return stop(Exceeded, "the memory was full, so the network of %q was ended. The limit of the run is %d MB", step.Name, r.recipe.Limits.Memory>>20)
+		}
+		return fmt.Errorf("the network of %q stopped, so its result does not count: %w", step.Name, problem)
 	}
 	if err != nil {
 		return cause(ctx, err)
@@ -276,10 +288,43 @@ func environment(step recipe.Step, at place) map[string]string {
 	return env
 }
 
+// watchDoor ends a step whose network has stopped. The returned function ends the
+// watch and returns the problem, if there was one.
+func watchDoor(ended <-chan error, lose context.CancelCauseFunc) func() error {
+	done, found := make(chan struct{}), make(chan error, 1)
+	go func() {
+		var problem error
+		select {
+		case problem = <-ended:
+		case <-done:
+			select {
+			case problem = <-ended:
+			default:
+			}
+		}
+		if errors.Is(problem, context.Canceled) || errors.Is(problem, context.DeadlineExceeded) {
+			problem = nil // The step was stopped, and its network with it.
+		}
+		if problem != nil {
+			select {
+			case <-done:
+			case <-time.After(doorGrace): // A machine that died says so itself in this time.
+				lose(problem)
+			}
+		}
+		found <- problem
+	}()
+	return func() error {
+		close(done)
+		return <-found
+	}
+}
+
 // openDoor starts the relay inside the machine and the gate outside it. The
-// returned function closes both and every connection between them. The relay
-// also tells how many programs a full memory has ended so far.
-func openDoor(ctx context.Context, machine engine.Machine, at place, door *gate.Gate) (killed int, closeDoor func(), err error) {
+// returned channel tells when one of them stops. The returned function closes
+// both and every connection between them. The relay also tells how many programs
+// a full memory has ended so far.
+func openDoor(ctx context.Context, machine engine.Machine, at place, door *gate.Gate) (killed int, stopped <-chan error, closeDoor func(), err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	var group sync.WaitGroup
 	closeDoor = func() {
@@ -287,7 +332,7 @@ func openDoor(ctx context.Context, machine engine.Machine, at place, door *gate.
 		group.Wait()
 	}
 	ready := &signal{done: make(chan struct{})}
-	ended := make(chan error, 1)
+	ended := make(chan error, 2)
 	group.Go(func() {
 		var problems bytes.Buffer
 		code, err := machine.Exec(ctx, engine.Command{
@@ -305,16 +350,18 @@ func openDoor(ctx context.Context, machine engine.Machine, at place, door *gate.
 	case <-ready.done:
 	case err := <-ended:
 		closeDoor()
-		return 0, nil, err
+		return 0, nil, nil, err
 	case <-time.After(relayTime):
 		closeDoor()
-		return 0, nil, errors.New("the network relay did not start")
+		return 0, nil, nil, errors.New("the network relay did not start")
 	}
 	group.Go(func() {
-		door.Serve(ctx, func(ctx context.Context) (net.Conn, error) { return machine.Dial(ctx, at.door) })
+		if err := door.Serve(ctx, func(ctx context.Context) (net.Conn, error) { return machine.Dial(ctx, at.door) }); err != nil {
+			ended <- err
+		}
 	})
 	_, _ = fmt.Sscanf(ready.line.String(), "ready %d", &killed)
-	return killed, closeDoor, nil
+	return killed, ended, closeDoor, nil
 }
 
 // signal closes a channel at the end of the first line, and keeps that line.

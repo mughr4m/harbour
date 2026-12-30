@@ -158,12 +158,27 @@
         "milliseconds": { "description": "How long the step took.", "type": "integer", "minimum": 0 },
         "bytes_sent": { "description": "The data that the step sent to the internet.", "type": "integer", "minimum": 0 },
         "bytes_received": { "description": "The data that the step received from the internet.", "type": "integer", "minimum": 0 },
+        "sites": { "description": "The sites that the step reached.", "type": "array", "items": {"$ref": "#/definitions/traffic"} },
         "blocked": {
           "description": "The sites that the step tried to reach and that the recipe does not name.",
           "type": "array",
           "items": { "$ref": "#/definitions/blocked" }
         },
         "tests": { "description": "The test results of this step.", "allOf": [{"$ref": "#/definitions/tests"}] }
+      }
+    },
+    "traffic": {
+      "description": "What a step exchanged with one site.",
+      "type": "object",
+      "required": ["site", "connections", "bytes_sent", "bytes_received"],
+      "properties": {
+        "site": {
+          "description": "The host, with the port if it is not 80 or 443. After 100 hosts, others are counted together under the name in the recipe, such as *.example.org.",
+          "type": "string"
+        },
+        "connections": { "description": "The number of connections.", "type": "integer", "minimum": 0 },
+        "bytes_sent": { "description": "The data that the step sent, with the encryption.", "type": "integer", "minimum": 0 },
+        "bytes_received": { "description": "The data that the step received, with the encryption.", "type": "integer", "minimum": 0 }
       }
     },
     "blocked": {

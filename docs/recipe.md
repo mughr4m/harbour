@@ -228,6 +228,10 @@ Addresses made of numbers cannot be named. A name that leads to this computer or
 
 Harbour sees the name of a site and not what is sent, because the connection is encrypted. A step can send anything it can read to a site that it may reach. Whoever can change the recipe chooses these sites, so review a change to it like a change to code.
 
+The result lists each site that a step reached, with the number of connections and the data in both directions. `harbour show`, the panel and the [JSON output](runs.md#json-output) contain these numbers, so a step that sends more than expected is easy to notice.
+
+If the proxy or its connection to the machine stops during a step, the step has no network from then on. Harbour ends it with the status `error`, because its result could be wrong, and not with a failed test.
+
 When a step ends, Harbour stops the processes it left behind. A process can hide from this while other steps are running, and those steps have the same sites. Before a step with other sites starts, Harbour stops every process, so that none can use the sites of a later step. A step with `root: true` has more ways to get around this, so treat a recipe with such a step as if all its steps shared one list of sites.
 
 ## Git history

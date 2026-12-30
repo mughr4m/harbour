@@ -676,6 +676,13 @@ func (m *model) aboutStep(o *run.Overview, l *log) (a help) {
 			a.fact("Received", phrase.Size(r.result.Received))
 			a.fact("Sent", phrase.Size(r.result.Sent))
 		}
+		const most = 5
+		for i, site := range r.result.Sites[:min(len(r.result.Sites), most)] {
+			a.fact(map[bool]string{true: "Sites", false: " "}[i == 0], phrase.Size(site.Received+site.Sent)+" "+clean(site.Site))
+		}
+		if more := len(r.result.Sites) - most; more > 0 {
+			a.fact(" ", fmt.Sprintf("and %d more", more))
+		}
 		for i, blocked := range r.result.Blocked {
 			a.fact(map[bool]string{true: "Blocked", false: " "}[i == 0], clean(blocked.Site))
 		}

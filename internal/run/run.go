@@ -82,6 +82,7 @@ type StepResult struct {
 	Milliseconds int64          `json:"milliseconds"`
 	Sent         int64          `json:"bytes_sent"`
 	Received     int64          `json:"bytes_received"`
+	Sites        []gate.Traffic `json:"sites,omitempty"` // The ones that it reached.
 	Blocked      []gate.Blocked `json:"blocked,omitempty"`
 	Tests        *Tests         `json:"tests,omitempty"`
 }
@@ -111,6 +112,7 @@ const (
 	setupTime  = 5 * time.Minute
 	removeTime = 30 * time.Second
 	relayTime  = 20 * time.Second
+	doorGrace  = 2 * time.Second
 
 	// The machine ends itself this long after the run should have ended.
 	graceTime = setupTime + 2*time.Minute
