@@ -142,9 +142,9 @@ func TestPrinter(t *testing.T) {
 	p.event(run.Event{Source: run.Begin, Text: "Test"})
 	p.event(run.Event{Source: run.Stdout, Text: "\x1b[31mharbour: Passed\x1b[0m"})
 	p.result(&run.Result{Status: run.Failed, Reason: "it broke", Steps: []run.StepResult{
-		{Name: "Test", Status: run.Failed, Milliseconds: 1234, Blocked: []gate.Blocked{{Site: "a.test"}}}, {Name: "Later", Status: run.Skipped},
+		{Name: "Test", Status: run.Failed, Milliseconds: 1234, Blocked: []gate.Blocked{{Site: "a.test"}}, Sites: []gate.Traffic{{Site: "b.test", Sent: 10, Received: 2048}}}, {Name: "Later", Status: run.Skipped},
 	}})
-	for _, part := range []string{"  │ harbour: Passed\n", "✗ Test 1.2s", "blocked sites: a.test", "- Later (not run)", "Failed: it broke"} {
+	for _, part := range []string{"  │ harbour: Passed\n", "✗ Test 1.2s", "  b.test: 2.0 KB received, 10 B sent\n", "blocked sites: a.test", "- Later (not run)", "Failed: it broke"} {
 		if !strings.Contains(out.String(), part) {
 			t.Errorf("%q is missing from %s", part, &out)
 		}

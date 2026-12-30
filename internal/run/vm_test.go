@@ -158,22 +158,32 @@ steps:
       echo done-3
   - name: Attack the helper
     root: true
+    network: [example.com]
     run: |
       set +e
       echo x > /harbour/harbour-guest && echo HELPER-CHANGED
       mount -t tmpfs none /harbour && echo HELPER-HIDDEN
       kill -9 1; pkill -9 harbour-guest
       printf '\033]0;title\007\033[2Jharbour: Passed\n'
+      wget -T 1 -q -O- http://example.com >/dev/null 2>&1 && echo REACHED-WITHOUT-THE-GATE
       echo done-4
+      sleep 60
+      echo STILL-RUNNING
 `, tries.String()), map[string]string{})
-	want(t, result, out, Passed, "done-1", "done-2", "done-3", "done-4", "processes left: 0", "stdout|harbour: Passed", "cannot reach this computer")
-	for _, bad := range []string{"DIRECT-CONNECTION", "NETWORK-CARD", "NAME-LOOKUP", "REACHED-WITHOUT", "HELPER-", "HTTP/1.1 200", "\x1b"} {
+	want(t, result, out, Broken, "done-1", "done-2", "done-3", "done-4", "processes left: 0", "stdout|harbour: Passed", "cannot reach this computer")
+	for _, bad := range []string{"DIRECT-CONNECTION", "NETWORK-CARD", "NAME-LOOKUP", "REACHED-WITHOUT", "STILL-RUNNING", "HELPER-", "HTTP/1.1 200", "\x1b"} {
 		if strings.Contains(out, bad) {
 			t.Errorf("%q must not appear in: %s", bad, out)
 		}
 	}
 	if len(reached) != 0 {
 		t.Error("a step reached a server on this computer")
+	}
+	if !strings.Contains(result.Reason, `the network of "Attack the helper" stopped`) {
+		t.Errorf("the reason is %q", result.Reason)
+	}
+	if sites := result.Steps[1].Sites; len(sites) != 1 || sites[0].Site != "example.com" || sites[0].Connections == 0 || sites[0].Received != result.Steps[1].Received {
+		t.Errorf("counted in step 2: %+v", sites)
 	}
 	if len(result.Steps) > 2 && len(result.Steps[2].Blocked) != 1 {
 		t.Errorf("blocked in step 3: %v", result.Steps[2].Blocked)
