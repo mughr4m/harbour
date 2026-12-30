@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/mughr4m/harbour/internal/engine"
@@ -285,18 +286,39 @@ func (r *runner) use(recipe *recipe.Recipe) {
 	r.recipe, r.result.Recipe, r.result.Image = recipe, recipe.Checksum(), recipe.Image
 }
 
-// Load reads the recipe in a project's root folder.
+// Load reads the recipe in a project's root folder, with the parts that it uses.
+// It reads only files of the project.
 func Load(project string) (*recipe.Recipe, error) {
-	file, err := os.Open(filepath.Join(project, recipe.FileName))
+	root, err := os.OpenRoot(project)
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, 1<<20))
-	if err != nil {
-		return nil, err
+	defer root.Close()
+	read := func(name string) ([]byte, error) {
+		// Opening a pipe would otherwise wait for someone to write into it.
+		file, err := root.OpenFile(filepath.FromSlash(name), os.O_RDONLY|syscall.O_NONBLOCK, 0)
+		if err != nil {
+			// The library has no value to compare this error with.
+			if strings.Contains(err.Error(), "path escapes") {
+				return nil, errors.New("it is a link that leaves the project. Use a copy, or a relative link inside the project")
+			}
+			return nil, err
+		}
+		defer file.Close()
+		info, err := file.Stat()
+		if err != nil {
+			return nil, err
+		}
+		if !info.Mode().IsRegular() {
+			return nil, errors.New("it is not a file")
+		}
+		return io.ReadAll(io.LimitReader(file, 1<<20))
 	}
-	return recipe.Parse(data)
+	data, err := read(recipe.FileName)
+	if err != nil {
+		return nil, fmt.Errorf("%s cannot be read: %w", recipe.FileName, err)
+	}
+	return recipe.Parse(data, read)
 }
 
 // allowed refuses a recipe that asks for more than half of the memory or for

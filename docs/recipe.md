@@ -30,6 +30,7 @@ steps:
 | `exclude` | no | Combinations of listed values to leave out. See [Several versions](#several-versions) |
 | `network` | no | Sites for every step that does not have its own list |
 | `schedule` | no | A suggestion for when to run by itself. See [Suggested schedule](#suggested-schedule) |
+| `parts` | no | Files with steps that this recipe uses. See [Parts](#parts) |
 | `steps` | yes | The steps. They run in this order, unless a step has `needs` |
 
 ## Keys of a step
@@ -46,6 +47,7 @@ steps:
 | `reports` | no | Test reports in the JUnit XML format. See [Test reports](#test-reports) |
 | `time` | no | The most time this step may take, such as `90s` or `10m` |
 | `root` | no | `true` runs the command as the administrator of the virtual machine, for example to install system packages |
+| `use`, `with` | no | The steps of a part in place of `run`. See [Parts](#parts) |
 
 ## Limits
 
@@ -85,6 +87,72 @@ Lint and Test start together after Install. Build has no `needs`, so it waits fo
 - The steps share one machine with its memory and the project folder. Two steps that write the same files, such as two builds, need an order.
 - Steps that can overlap must name the same sites, because one step could use the connections of another. `harbour check` refuses a recipe in which they differ.
 - Such steps also need test reports with different names. If two of them keep the same file, the version of the step that ends last is saved.
+
+## Parts
+
+Steps that a recipe needs more than once can be in a file of their own, which is called a part. This helps in a repository with several packages. The file is in the project, for example `ci/node.yml`:
+
+```yaml
+version: 1
+inputs:
+  SCRIPT:
+    about: The npm script to run
+    options: [test, lint]
+  LEVEL: {type: number, default: 1}
+steps:
+  - name: Install
+    network: [registry.npmjs.org]
+    run: npm ci
+  - name: Run
+    run: npm run "$SCRIPT" -- --level "$LEVEL"
+```
+
+The recipe gives the file a name and uses it in place of a command:
+
+```yaml
+version: 1
+tools:
+  node: "24"
+parts:
+  node: ci/node.yml
+steps:
+  - name: Web
+    use: node
+    dir: packages/web
+    network: [registry.npmjs.org]
+    with: {SCRIPT: test}
+  - name: Server
+    use: node
+    dir: packages/server
+    network: [registry.npmjs.org]
+    with: {SCRIPT: lint, LEVEL: 2}
+```
+
+This recipe has four steps: `Web: Install`, `Web: Run`, `Server: Install` and `Server: Run`. `harbour check --plan` shows them with all their values.
+
+- A step with `use` can also have `name`, `with`, `needs`, `dir`, `network` and `root`. The paths of the part start in `dir`.
+- `needs: [Web]` waits for all steps of the part. The names inside a part cannot be used outside it.
+- A part has only `version`, `name`, `inputs` and `steps`. It cannot choose the image or the limits, and it cannot use another part.
+- The variables of the recipe's `env` reach the steps of a part too. An input with the same name wins. A part cannot set a variable for which the recipe lists several values.
+
+### Inputs
+
+A command gets an input as a variable. Harbour never puts the value into the text of the command, so write it in double quotes like any other variable, as in `"$SCRIPT"`.
+
+| Key | Meaning |
+|---|---|
+| `default` | The value if the recipe gives none. An input without a default must be given |
+| `type` | `text`, `number` (a whole number) or `bool` (`true` or `false`). Without it, the type is `text` |
+| `options` | The only possible values |
+| `about` | A description for people |
+
+`harbour check` finds a missing, misspelled or wrong input before a run starts.
+
+### What a part may do
+
+A part cannot give itself more access than the recipe allows. Every site that one of its steps names must also be in the `network` of the step that uses it, or in that of the recipe. Otherwise the recipe is refused, and the message names the missing sites. Each step of the part still reaches only the sites that it names itself. In the same way, a part with a `root: true` step needs `root: true` in the step that uses it.
+
+Harbour reads the recipe and its parts on your Mac. It refuses a file that is a link out of the project.
 
 ## Several versions
 

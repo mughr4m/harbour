@@ -24,7 +24,7 @@ steps:
 `
 
 func TestExample(t *testing.T) {
-	r, err := Parse([]byte(example))
+	r, err := Parse([]byte(example), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +34,7 @@ func TestExample(t *testing.T) {
 	if len(r.Steps[0].Network) != 2 || len(r.Steps[1].Network) != 0 {
 		t.Fatal("the sites of one step must not reach the next")
 	}
-	again, _ := Parse([]byte(example))
+	again, _ := Parse([]byte(example), nil)
 	if r.Checksum() != again.Checksum() {
 		t.Fatal("the checksum is not stable")
 	}
@@ -59,7 +59,7 @@ steps:
     time: 90s
     keep: [dist/*.whl]
     reports: ["**/junit.xml"]
-`))
+`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ steps:
   - name: Test
     run: "true"
     dir: ../other
-`))
+`), nil)
 	var problems Problems
 	if !errors.As(err, &problems) {
 		t.Fatal(err)
@@ -169,7 +169,7 @@ func TestMistakes(t *testing.T) {
 		"too large":        {"too-large", strings.Repeat("#", maxSize+1)},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := Parse([]byte(test.text))
+			_, err := Parse([]byte(test.text), nil)
 			var problems Problems
 			if !errors.As(err, &problems) || !slices.ContainsFunc(problems, func(p Problem) bool { return p.Code == test.code }) {
 				t.Fatalf("want %s, got %v", test.code, err)
@@ -212,7 +212,7 @@ func FuzzParse(f *testing.F) {
 	f.Add([]byte("? {}\n: 1"))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		start := time.Now()
-		r, err := Parse(data)
+		r, err := Parse(data, nil)
 		if took := time.Since(start); took > time.Second {
 			t.Fatalf("reading %d bytes took %v", len(data), took)
 		}
@@ -232,7 +232,7 @@ steps:
   - {name: Test, run: a, needs: [Install, Tools], reports: [test.xml], network: [a.org, b.org]}
   - {name: Build, run: a, reports: [test.xml]}
   - {name: Pack, run: a}
-`))
+`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +283,7 @@ func TestManyWrongNeedsAreFast(t *testing.T) {
 		t.Fatalf("the recipe has %d bytes, so it was not read", text.Len())
 	}
 	start := time.Now()
-	if _, err := Parse([]byte(text.String())); err == nil {
+	if _, err := Parse([]byte(text.String()), nil); err == nil {
 		t.Fatal("wrong needs were accepted")
 	}
 	if took := time.Since(start); took > time.Second {
@@ -299,7 +299,7 @@ exclude: [{python: "3.12", DB: sqlite}]
 steps:
   - {run: a}
   - {run: b, env: {DB: own}}
-`))
+`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -327,7 +327,7 @@ steps:
 }
 
 func TestListOfImages(t *testing.T) {
-	r, err := Parse([]byte("version: 1\nimage: [debian:12, ghcr.io/a/b:1]\nsteps: [{run: ls}]\n"))
+	r, err := Parse([]byte("version: 1\nimage: [debian:12, ghcr.io/a/b:1]\nsteps: [{run: ls}]\n"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -341,7 +341,7 @@ func TestSchedule(t *testing.T) {
 		`every  6H`: "every 6h", `"0 2 * * *"`: "0 2 * * *", `0 2 * * *`: "0 2 * * *",
 		`daily`: "", `"* 25 * * *"`: "", `[every 6h]`: "", `""`: "", `6`: "",
 	} {
-		r, err := Parse([]byte(example + "schedule: " + text + "\n"))
+		r, err := Parse([]byte(example+"schedule: "+text+"\n"), nil)
 		if (err == nil) != (want != "") || err == nil && r.Schedule != want {
 			t.Errorf("%s: %+v %v", text, r, err)
 		}

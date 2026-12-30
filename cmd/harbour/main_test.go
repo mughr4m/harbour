@@ -29,6 +29,18 @@ func write(t *testing.T, recipe string) string {
 func TestCommands(t *testing.T) {
 	good := write(t, "version: 1\nimage: debian:13\nsteps: [{run: ls && pwd}]\n")
 	bad := write(t, "version: 1\nimage: debian:13\nstep: []\n")
+	withPart := func(part string) string {
+		folder := write(t, "version: 1\nimage: debian:13\nparts: {checks: ci/checks.yml}\nsteps: [{name: A, use: checks}]\n")
+		if err := os.Mkdir(filepath.Join(folder, "ci"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(folder, "ci", "checks.yml"), []byte(part), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return folder
+	}
+	shared := withPart("version: 1\nsteps: [{run: ls}, {run: pwd}]\n")
+	broken := withPart("version: 1\nsteps:\n- {}\n")
 	for name, test := range map[string]struct {
 		args        []string
 		code        int
@@ -43,6 +55,8 @@ func TestCommands(t *testing.T) {
 		"version":        {[]string{"version"}, exitPassed, "harbour ", ""},
 		"valid":          {[]string{"check", good}, exitPassed, "valid", ""},
 		"plan":           {[]string{"check", "--plan", good}, exitPassed, `"run": "ls && pwd"`, ""},
+		"parts":          {[]string{"check", shared}, exitPassed, "2 steps from shared parts", ""},
+		"wrong part":     {[]string{"check", broken}, exitMistake, "", "ci/checks.yml:3:3: "},
 		"wrong":          {[]string{"check", bad}, exitMistake, "", `Did you mean "steps"?`},
 		"no recipe":      {[]string{"check", t.TempDir()}, exitMistake, "", "no harbour.yml"},
 	} {
