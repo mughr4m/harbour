@@ -35,21 +35,9 @@ type background struct {
 }
 
 func launch(folder, only string) (*background, error) {
-	program, err := os.Executable()
-	if err != nil {
-		return nil, err
-	}
-	reason, err := os.CreateTemp("", "harbour-*")
-	if err != nil {
-		return nil, err
-	}
-	_ = os.Remove(reason.Name()) // Both processes keep the open file.
 	id, ended := run.NewID(time.Now()), make(chan struct{})
-	command := exec.Command(program, "run", "--background", id, "--only", only, folder)
-	command.Stdout, command.Stderr = reason, reason
-	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := command.Start(); err != nil {
-		reason.Close()
+	command, reason, err := detach("run", "--background", id, "--only", only, folder)
+	if err != nil {
 		return nil, err
 	}
 	go func() {
@@ -57,6 +45,28 @@ func launch(folder, only string) (*background, error) {
 		close(ended)
 	}()
 	return &background{panel.Launched{ID: id, Ended: ended}, command, reason}, nil
+}
+
+// detach starts this program again in a session of its own. The file has all of
+// its output.
+func detach(args ...string) (*exec.Cmd, *os.File, error) {
+	program, err := os.Executable()
+	if err != nil {
+		return nil, nil, err
+	}
+	output, err := os.CreateTemp("", "harbour-*")
+	if err != nil {
+		return nil, nil, err
+	}
+	_ = os.Remove(output.Name()) // Both processes keep the open file.
+	command := exec.Command(program, args...)
+	command.Stdout, command.Stderr = output, output
+	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := command.Start(); err != nil {
+		output.Close()
+		return nil, nil, err
+	}
+	return command, output, nil
 }
 
 // explain prints why a run that has ended could not start.

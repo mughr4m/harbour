@@ -37,6 +37,13 @@ Usage:
   harbour start                            Keep Harbour ready in the background
   harbour stop [--wait time]               End the background service and all runs
   harbour status [--json]                  Show the service and the active runs
+  harbour trigger                          List what starts runs by itself
+  harbour trigger add [--schedule times] [options] [folder]
+                                           Run a project again and again
+  harbour trigger test [--json] [number]   Show the next times
+  harbour trigger log [--json] [number]    Show every start and every skipped time
+  harbour trigger remove <number>          Remove a trigger
+  harbour trigger pause, resume            Stop all automatic starts for a while
   harbour version                          Show the version
 
 The recipe is the file harbour.yml in the project's root folder. A run is named
@@ -51,6 +58,15 @@ closed. With --plain, or when a program reads the output, it prints lines.
 harbour start sets up a service that starts when you sign in, and lists what it
 added. A run does not need it. harbour stop removes all of that. It gives active
 runs one minute to finish, or the time after --wait, such as 10m or 0s.
+
+The times of a trigger are "every 6h", or the five fields of cron, such as
+"0 2 * * *" for 02:00 every day. Without --schedule, the suggestion in the recipe
+is accepted. Triggers need the background service. The options are:
+  --zone Europe/Berlin  use this time zone, and not the one of the computer
+  --missed skip         leave out times that passed during sleep. Without it,
+                        one run makes up for all of them
+  --most 4              start at most this many runs in an hour
+  --only 3.13           run only these versions
 
 Exit codes:
   0  passed
@@ -103,6 +119,8 @@ func command(args []string, stdout, stderr io.Writer) int {
 		return stopCommand(args[1:], stdout, stderr)
 	case "status":
 		return statusCommand(args[1:], stdout, stderr)
+	case "trigger":
+		return triggerCommand(args[1:], stdout, stderr)
 	case "service": // Used by the system, for the background service itself.
 		return serviceCommand(stderr)
 	case "version", "--version":
@@ -143,6 +161,7 @@ func runCommand(args []string, stdout, stderr io.Writer) int {
 	plain := flags.Bool("plain", false, "")
 	background := flags.String("background", "", "") // Used by the panel.
 	only := flags.String("only", "", "")
+	trigger := flags.Int("trigger", 0, "") // Used by the background service.
 	project, code, ok := argument(flags, args, stdout, stderr)
 	if !ok {
 		return code
@@ -177,7 +196,7 @@ func runCommand(args []string, stdout, stderr io.Writer) int {
 	if *background != "" {
 		emit = nil
 	}
-	result := run.Run(ctx, run.Options{ID: *background, Folder: project, Only: *only, Data: data, Engine: apple, Emit: emit})
+	result := run.Run(ctx, run.Options{ID: *background, Folder: project, Only: *only, Trigger: *trigger, Data: data, Engine: apple, Emit: emit})
 	if *background == "" || result.Folder == "" && len(result.Versions) == 0 {
 		show.result(result)
 	}
@@ -268,6 +287,9 @@ func checkCommand(args []string, stdout, stderr io.Writer) int {
 			for _, version := range read.Versions {
 				fmt.Fprintf(stdout, "  %s, with %s\n", version.Name, version.Image)
 			}
+		}
+		if read.Schedule != "" {
+			fmt.Fprintf(stdout, "It suggests the schedule %q, which starts nothing by itself. To accept it: harbour trigger add\n", read.Schedule)
 		}
 		if most := min(read.Width(), read.Limits.CPUs); most > 1 {
 			fmt.Fprintf(stdout, "Up to %d steps can run at the same time.\n", most)

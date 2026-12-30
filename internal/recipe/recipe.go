@@ -31,6 +31,9 @@ type Recipe struct {
 	History bool   `json:"history,omitempty"` // Copy the Git history as well.
 	Steps   []Step `json:"steps"`
 
+	// Schedule is only a suggestion. Nothing starts until the owner accepts it.
+	Schedule string `json:"schedule,omitempty"`
+
 	// Versions are the combinations to run the steps with. Each one has its own
 	// image. A recipe without lists has none, and an image instead.
 	Versions []Version `json:"versions,omitempty"`
