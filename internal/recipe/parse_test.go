@@ -109,10 +109,12 @@ steps:
 	}
 }
 
-func TestMistakes(t *testing.T) {
+type mistake struct{ code, text string }
+
+func mistakes() map[string]mistake {
 	head := "version: 1\nimage: debian:13\n"
 	step := "steps: [{run: ls}]\n"
-	for name, test := range map[string]struct{ code, text string }{
+	return map[string]mistake{
 		"empty":            {"empty", ""},
 		"syntax":           {"syntax", "version: [1"},
 		"two documents":    {"several-documents", head + step + "---\n" + head + step},
@@ -129,6 +131,7 @@ func TestMistakes(t *testing.T) {
 		"two tools":        {"several-tools", "version: 1\ntools: {python: \"3.13\", node: \"22\"}\n" + step},
 		"both":             {"image-and-tools", head + "tools: {node: \"22\"}\n" + step},
 		"planned":          {"planned-key", head + "matrix: {}\n" + step},
+		"same name":        {"repeated-name", head + "steps: [{run: ls, name: A}, {run: ls, name: A}]\n"},
 		"repeated":         {"repeated-key", head + "image: debian:12\n" + step},
 		"web address":      {"wrong-site", head + "steps: [{run: ls, network: [\"https://pypi.org\"]}]\n"},
 		"number address":   {"wrong-site", head + "steps: [{run: ls, network: [10.0.0.1]}]\n"},
@@ -167,7 +170,11 @@ func TestMistakes(t *testing.T) {
 		"kept text":        {"wrong-type", head + "steps: [{run: ls, keep: dist}]\n"},
 		"not a map":        {"wrong-type", "- a\n"},
 		"too large":        {"too-large", strings.Repeat("#", maxSize+1)},
-	} {
+	}
+}
+
+func TestMistakes(t *testing.T) {
+	for name, test := range mistakes() {
 		t.Run(name, func(t *testing.T) {
 			_, err := Parse([]byte(test.text), nil)
 			var problems Problems

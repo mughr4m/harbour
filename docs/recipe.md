@@ -16,6 +16,16 @@ steps:
 
 `harbour check` lists every mistake in a recipe, with its line and a suggested fix. An unknown key is a mistake.
 
+## Editor support
+
+Two JSON Schema files describe this format: [harbour.schema.json](harbour.schema.json) for recipes and [part.schema.json](part.schema.json) for [parts](#parts). An editor with support for YAML schemas, such as Visual Studio Code with the YAML extension from Red Hat, uses them to complete keys, show their meaning and mark mistakes while you type. The first line of the file names the schema:
+
+```yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/mughr4m/harbour/main/docs/harbour.schema.json
+```
+
+The editor downloads the schema from GitHub. Harbour itself does not use it and needs no network for `harbour check`. The schema accepts every recipe that Harbour accepts. Some mistakes appear only in `harbour check`, for example a step in `needs` that does not exist.
+
 ## Keys of a recipe
 
 | Key | Required | Meaning |
@@ -147,7 +157,7 @@ parts:
     file: ci/node.yml
 ```
 
-`commit` is the full number of a commit, with 40 characters. The number is a checksum of the content, so the part cannot change unless you change the recipe. A tag or a branch can move to other content, so Harbour does not accept one.
+`git` is the address of the repository, and `file` is a path inside it. `commit` is the full number of a commit, with 40 characters. The number is a checksum of the content, so the part cannot change unless you change the recipe. A tag or a branch can move to other content, so Harbour does not accept one.
 
 `harbour parts` downloads the part and shows what it needs and which commands it has. Read them before the first run. `harbour run` also downloads a part that is missing. Harbour saves the file, and later runs need no network for it. `harbour check` never downloads anything.
 

@@ -1,0 +1,415 @@
+{
+  "$comment": "SPDX-FileCopyrightText: 2026 Ahmed Mughram. SPDX-License-Identifier: GPL-3.0-only",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/mughr4m/harbour/main/docs/harbour.schema.json",
+  "title": "Harbour recipe",
+  "description": "The file harbour.yml, version 1. It says which tools a project needs and which commands test it.",
+  "type": "object",
+  "required": ["version", "steps"],
+  "oneOf": [{ "required": ["tools"] }, { "required": ["image"] }],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "description": "The version of this format. Always 1.",
+      "enum": [1, "1"],
+      "examples": [1]
+    },
+    "name": {
+      "description": "A name for the project.",
+      "allOf": [{ "$ref": "#/definitions/line" }],
+      "examples": ["Shop"]
+    },
+    "tools": {
+      "description": "One tool and its version. Harbour uses the official image of that tool. A recipe has either tools or image.",
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "go": {
+          "description": "A version of Go, or a list of versions to test.",
+          "allOf": [{ "$ref": "#/definitions/versions" }],
+          "examples": ["1.27", ["1.26", "1.27"]]
+        },
+        "node": {
+          "description": "A version of Node.js, or a list of versions to test.",
+          "allOf": [{ "$ref": "#/definitions/versions" }],
+          "examples": ["24", ["22", "24"]]
+        },
+        "php": {
+          "description": "A version of PHP, or a list of versions to test.",
+          "allOf": [{ "$ref": "#/definitions/versions" }],
+          "examples": ["8.4", ["8.3", "8.4"]]
+        },
+        "python": {
+          "description": "A version of Python, or a list of versions to test. Put it in quotes, because YAML reads 3.10 as the number 3.1.",
+          "allOf": [{ "$ref": "#/definitions/versions" }],
+          "examples": ["3.13", ["3.12", "3.13"]]
+        },
+        "ruby": {
+          "description": "A version of Ruby, or a list of versions to test.",
+          "allOf": [{ "$ref": "#/definitions/versions" }],
+          "examples": ["3.4", ["3.3", "3.4"]]
+        },
+        "rust": {
+          "description": "A version of Rust, or a list of versions to test.",
+          "allOf": [{ "$ref": "#/definitions/versions" }],
+          "examples": ["1.90", ["1.89", "1.90"]]
+        }
+      },
+      "examples": [{ "python": "3.13" }]
+    },
+    "image": {
+      "description": "A Linux image, or a list of images to test. A name without a site comes from Docker Hub. A recipe has either tools or image.",
+      "anyOf": [
+        { "$ref": "#/definitions/image" },
+        {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": { "allOf": [{ "$ref": "#/definitions/listed" }, { "$ref": "#/definitions/image" }] }
+        }
+      ],
+      "examples": ["debian:13", "ghcr.io/owner/name:tag", ["debian:12", "debian:13"]]
+    },
+    "limits": {
+      "description": "What one run may use.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cpus": {
+          "description": "Processors. The default is lower on a computer that has fewer.",
+          "type": ["integer", "string"],
+          "minimum": 1,
+          "maximum": 256,
+          "pattern": "^\\+?0*([1-9][0-9]?|1[0-9][0-9]|2[0-4][0-9]|25[0-6])$",
+          "default": 4,
+          "examples": [2]
+        },
+        "memory": {
+          "description": "Memory, at least 128MB. Harbour refuses more than half of the computer's memory.",
+          "allOf": [{ "$ref": "#/definitions/size" }],
+          "default": "4GB",
+          "examples": ["512MB", "4GB"]
+        },
+        "disk": {
+          "description": "How much the disk of the virtual machine may grow, at least 256MB.",
+          "allOf": [{ "$ref": "#/definitions/size" }],
+          "default": "10GB",
+          "examples": ["3GB"]
+        },
+        "time": {
+          "description": "Time for all steps together, after the machine has started. From 1s to 24h.",
+          "allOf": [{ "$ref": "#/definitions/duration" }],
+          "default": "30m",
+          "examples": ["1h30m"]
+        }
+      },
+      "examples": [{ "cpus": 2, "memory": "2GB", "time": "10m" }]
+    },
+    "history": {
+      "description": "true copies the Git history of the project into the machine as well.",
+      "type": "boolean",
+      "default": false,
+      "examples": [true]
+    },
+    "env": {
+      "description": "Variables for every step. With a list of values, all steps run once for each value.",
+      "type": "object",
+      "propertyNames": { "$ref": "#/definitions/variable" },
+      "additionalProperties": {
+        "anyOf": [
+          { "$ref": "#/definitions/value" },
+          { "type": "array", "minItems": 1, "maxItems": 20, "items": { "$ref": "#/definitions/listed" } }
+        ]
+      },
+      "examples": [{ "MODE": "test", "DATABASE": ["postgres", "sqlite"] }]
+    },
+    "exclude": {
+      "description": "Combinations of listed values to leave out. Each entry leaves out every version that has all of its values.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 1000,
+      "items": {
+        "type": "object",
+        "minProperties": 1,
+        "additionalProperties": { "$ref": "#/definitions/line" }
+      },
+      "examples": [[{ "python": "3.12", "DATABASE": "sqlite" }]]
+    },
+    "network": {
+      "description": "Sites for every step that does not have its own list. Without it, the steps have no network.",
+      "allOf": [{ "$ref": "#/definitions/sites" }],
+      "examples": [["pypi.org", "files.pythonhosted.org"]]
+    },
+    "schedule": {
+      "description": "A suggestion for when to run by itself. It starts nothing until the owner accepts it with \"harbour trigger add\". Either \"every\" with a time from 5m to 30d, or the five fields of cron.",
+      "type": "string",
+      "pattern": "^\\s*([Ee][Vv][Ee][Rr][Yy]\\s+[0-9]{1,5}\\s*[mhdMHD]|\\S+(\\s+\\S+){4})\\s*$",
+      "examples": ["every 6h", "0 2 * * mon-fri"]
+    },
+    "parts": {
+      "description": "Files with steps that this recipe uses, each with a name.",
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 20,
+      "propertyNames": { "$ref": "#/definitions/partName" },
+      "additionalProperties": {
+        "anyOf": [
+          { "$ref": "#/definitions/partFile" },
+          {
+            "description": "A file in a public Git repository, at one commit.",
+            "type": "object",
+            "required": ["git", "commit", "file"],
+            "additionalProperties": false,
+            "properties": {
+              "git": {
+                "description": "The address of the repository, without a user name or a port.",
+                "type": "string",
+                "maxLength": 300,
+                "pattern": "^https://([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z][a-z0-9-]*[a-z0-9](/[A-Za-z0-9._~-]+)+$",
+                "examples": ["https://github.com/owner/name"]
+              },
+              "commit": {
+                "description": "The full number of a commit, with 40 characters. A tag or a branch can change, so it is not possible here.",
+                "type": ["string", "number"],
+                "pattern": "^[0-9a-f]{40}$",
+                "examples": ["0123456789abcdef0123456789abcdef01234567"]
+              },
+              "file": {
+                "description": "The path of the file in the repository.",
+                "allOf": [{ "$ref": "#/definitions/partFile" }],
+                "examples": ["ci/node.yml"]
+              }
+            }
+          }
+        ]
+      },
+      "examples": [{ "node": "ci/node.yml" }]
+    },
+    "steps": {
+      "description": "The steps. They run in this order, unless a step has needs.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "items": {
+        "allOf": [{ "$ref": "#/definitions/step" }],
+        "if": { "required": ["use"] },
+        "then": {
+          "properties": { "run": false, "env": false, "time": false, "keep": false, "reports": false }
+        },
+        "else": { "required": ["run"], "properties": { "with": false } }
+      },
+      "examples": [[{ "name": "Test", "run": "pytest" }]]
+    }
+  },
+  "definitions": {
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "A name, which must be different for each step.",
+          "allOf": [{ "$ref": "#/definitions/line" }],
+          "examples": ["Test"]
+        },
+        "run": {
+          "description": "The command, which may have several lines. It stops at the first error.",
+          "allOf": [{ "$ref": "#/definitions/text" }],
+          "examples": ["pytest"]
+        },
+        "use": {
+          "description": "The name of a part whose steps run here, in place of run.",
+          "type": ["string", "integer", "boolean"],
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,49}$",
+          "examples": ["node"]
+        },
+        "with": {
+          "description": "The inputs of the part, each with a value.",
+          "type": "object",
+          "propertyNames": { "$ref": "#/definitions/variable" },
+          "additionalProperties": { "$ref": "#/definitions/input" },
+          "examples": [{ "SCRIPT": "test" }]
+        },
+        "needs": {
+          "description": "The steps above this one that must pass before it starts. Without it, the step waits for all of them. An empty list lets it start at once.",
+          "type": "array",
+          "maxItems": 100,
+          "items": { "$ref": "#/definitions/line" },
+          "examples": [["Install"], []]
+        },
+        "dir": {
+          "description": "A folder inside the project in which the command starts.",
+          "allOf": [{ "$ref": "#/definitions/path" }],
+          "default": ".",
+          "examples": ["packages/web"]
+        },
+        "network": {
+          "description": "The sites that this step may reach. It replaces the list of the recipe, and an empty list closes the network.",
+          "allOf": [{ "$ref": "#/definitions/sites" }],
+          "examples": [["registry.npmjs.org"], []]
+        },
+        "env": {
+          "description": "More variables for this step.",
+          "type": "object",
+          "propertyNames": { "$ref": "#/definitions/variable" },
+          "additionalProperties": { "$ref": "#/definitions/value" },
+          "examples": [{ "MODE": "test" }]
+        },
+        "keep": {
+          "description": "Files and folders to save after the step. * stands for part of a name and ** for any number of folders.",
+          "allOf": [{ "$ref": "#/definitions/files" }],
+          "examples": [["dist/*.whl", "docs/site"]]
+        },
+        "reports": {
+          "description": "Test reports in the JUnit XML format. Harbour lists the failed tests from them.",
+          "allOf": [{ "$ref": "#/definitions/files" }],
+          "examples": [["junit.xml"]]
+        },
+        "time": {
+          "description": "The most time this step may take, from 1s to 24h. Without it, only the limit of the run counts.",
+          "allOf": [{ "$ref": "#/definitions/duration" }],
+          "examples": ["90s", "10m"]
+        },
+        "root": {
+          "description": "true runs the command as the administrator of the virtual machine, for example to install system packages.",
+          "type": "boolean",
+          "default": false,
+          "examples": [true]
+        }
+      }
+    },
+    "part": {
+      "type": "object",
+      "required": ["version", "steps"],
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "description": "The version of this format. Always 1.",
+          "enum": [1, "1"],
+          "examples": [1]
+        },
+        "name": {
+          "description": "A name for the part.",
+          "allOf": [{ "$ref": "#/definitions/line" }],
+          "examples": ["Checks for Node"]
+        },
+        "inputs": {
+          "description": "The values that a recipe can give to this part. Commands get each one as a variable.",
+          "type": "object",
+          "maxProperties": 50,
+          "propertyNames": { "$ref": "#/definitions/variable" },
+          "additionalProperties": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "properties": {
+              "about": {
+                "description": "A description for people.",
+                "allOf": [{ "$ref": "#/definitions/line" }],
+                "examples": ["The npm script to run"]
+              },
+              "type": {
+                "description": "The type of the value. A number is a whole number.",
+                "enum": ["text", "number", "bool"],
+                "default": "text",
+                "examples": ["number"]
+              },
+              "default": {
+                "description": "The value if the recipe gives none. An input without a default must be given.",
+                "allOf": [{ "$ref": "#/definitions/input" }],
+                "examples": ["test"]
+              },
+              "options": {
+                "description": "The only possible values.",
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 50,
+                "items": { "$ref": "#/definitions/input" },
+                "examples": [["test", "lint"]]
+              }
+            }
+          },
+          "examples": [{ "SCRIPT": { "options": ["test", "lint"] } }]
+        },
+        "steps": {
+          "description": "The steps. They run in this order, unless a step has needs.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "items": {
+            "allOf": [{ "$ref": "#/definitions/step" }],
+            "required": ["run"],
+            "properties": { "use": false, "with": false }
+          },
+          "examples": [[{ "name": "Install", "run": "npm ci" }]]
+        }
+      }
+    },
+    "text": {
+      "type": ["string", "integer", "boolean"],
+      "pattern": "\\S"
+    },
+    "line": {
+      "allOf": [{ "$ref": "#/definitions/text" }],
+      "maxLength": 100,
+      "pattern": "^[^\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069\ufffd]*$"
+    },
+    "listed": {
+      "allOf": [{ "$ref": "#/definitions/line" }],
+      "maxLength": 50
+    },
+    "value": { "type": ["string", "number", "boolean", "null"] },
+    "input": { "type": ["string", "number", "boolean", "null"], "maxLength": 4096 },
+    "variable": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+    "versions": {
+      "anyOf": [
+        { "$ref": "#/definitions/toolVersion" },
+        {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": { "allOf": [{ "$ref": "#/definitions/listed" }, { "$ref": "#/definitions/toolVersion" }] }
+        }
+      ]
+    },
+    "toolVersion": {
+      "type": ["string", "integer", "boolean"],
+      "minimum": 0,
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$"
+    },
+    "image": {
+      "type": ["string", "integer", "boolean"],
+      "minimum": 0,
+      "pattern": "^[a-z0-9][a-z0-9._-]*(:[0-9]{1,5})?(/[a-z0-9]+([._-]+[a-z0-9]+)*)*(:[A-Za-z0-9_][A-Za-z0-9._-]{0,127})?(@sha256:[0-9a-f]{64})?$"
+    },
+    "size": { "type": "string", "pattern": "^[0-9]{1,6} ?(MB|GB)$" },
+    "duration": {
+      "type": "string",
+      "pattern": "^\\+?(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|\u00b5s|\u03bcs|ms|s|m|h))+$"
+    },
+    "sites": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "string",
+        "pattern": "^(\\*\\.)?([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[A-Za-z][A-Za-z0-9-]*[A-Za-z0-9](:\\+?0*[1-9][0-9]{0,4})?$"
+      }
+    },
+    "path": {
+      "allOf": [{ "$ref": "#/definitions/line" }],
+      "not": { "type": "string", "pattern": "^/|^\\.\\.(/|$)|\\\\" }
+    },
+    "files": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 50,
+      "items": { "$ref": "#/definitions/path" }
+    },
+    "partName": { "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,49}$" },
+    "partFile": {
+      "type": "string",
+      "allOf": [{ "$ref": "#/definitions/path" }],
+      "pattern": "\\.ya?ml(/|$)"
+    }
+  }
+}
