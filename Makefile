@@ -5,7 +5,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo unkn
 STATICCHECK_VERSION = v0.8.2
 HELPERS = internal/guest/bin/harbour-guest-linux-arm64 internal/guest/bin/harbour-guest-linux-amd64
 
-.PHONY: build helpers test test-vm test-service check lint readme-logo clean
+.PHONY: build helpers test test-vm test-service test-parts check lint readme-logo clean
 
 build: helpers
 	go build -trimpath -ldflags '-X main.version=$(VERSION)' -o bin/harbour ./cmd/harbour
@@ -27,6 +27,11 @@ test-vm: helpers
 # of their own, and remove them again.
 test-service: helpers
 	HARBOUR_SERVICE_TESTS=1 go test -count=1 ./cmd/harbour -run 'System|StopEnds' -v
+
+# These tests run each part in the folder "parts" in real virtual machines. They
+# download about 1 GB.
+test-parts: helpers
+	HARBOUR_VM_TESTS=1 HARBOUR_PARTS_TESTS=1 go test -count=1 -timeout 40m ./internal/run -run MaintainedParts -v
 
 check: helpers
 	test -z "$$(gofmt -l cmd internal)"

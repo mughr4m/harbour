@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: 2026 Ahmed Mughram
+# SPDX-License-Identifier: GPL-3.0-only
+# yaml-language-server: $schema=../docs/part.schema.json
+version: 1
+name: Python packages and pytest
+inputs:
+  REQUIREMENTS: {about: The file with the packages, default: requirements.txt}
+steps:
+  - name: Install
+    network: [pypi.org, files.pythonhosted.org]
+    run: pip install --quiet --disable-pip-version-check --requirement "$REQUIREMENTS" pytest
+  - name: Test
+    run: python -m pytest --junitxml=harbour-pytest.xml
+    reports: [harbour-pytest.xml]

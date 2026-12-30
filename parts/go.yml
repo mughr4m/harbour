@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: 2026 Ahmed Mughram
+# SPDX-License-Identifier: GPL-3.0-only
+# yaml-language-server: $schema=../docs/part.schema.json
+version: 1
+name: Go modules, vet and tests
+inputs:
+  PACKAGES: {about: The packages to check, default: ./...}
+steps:
+  - name: Modules
+    network: [proxy.golang.org, sum.golang.org]
+    run: go mod download
+  - name: Vet
+    needs: [Modules]
+    run: go vet "$PACKAGES"
+  - name: Test
+    needs: [Modules]
+    run: go test "$PACKAGES"

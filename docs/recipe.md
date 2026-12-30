@@ -228,6 +228,8 @@ This recipe has four steps: `Web: Install`, `Web: Run`, `Server: Install` and `S
 - A part has only `version`, `name`, `inputs` and `steps`. It cannot choose the image or the limits, and it cannot use another part.
 - The variables of the recipe's `env` reach the steps of a part too. An input with the same name wins. A part cannot set a variable for which the recipe lists several values.
 
+Harbour's own repository has [maintained parts](parts.md) for Node.js, Python, Go and browser tests.
+
 ### Parts from a Git repository
 
 Several projects can share a part that is in a public Git repository:

@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 Ahmed Mughram
+# SPDX-License-Identifier: GPL-3.0-only
+# yaml-language-server: $schema=../docs/part.schema.json
+version: 1
+name: Node.js packages and a script
+inputs:
+  SCRIPT: {about: The npm script that runs after the installation, default: test}
+steps:
+  - name: Install
+    network: [registry.npmjs.org]
+    run: npm ci --no-audit --no-fund
+  - name: Run
+    run: npm run "$SCRIPT"
