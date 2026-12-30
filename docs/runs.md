@@ -18,7 +18,7 @@ A run with a result:
 | `failed` | FAILED | 1 | A step ended with an error |
 | `invalid` | INVALID | 2 | The recipe has a mistake |
 | `refused` | REFUSED | 3 | The recipe asks for more than this computer allows, or the disk is too full |
-| `exceeded` | LIMIT | 4 | The run went over its time or disk limit |
+| `exceeded` | LIMIT | 4 | The run went over its time, memory or disk limit |
 | `error` | ERROR | 5 | Harbour or the virtual machine had a problem, or the disk of the computer was almost full |
 | `canceled` | STOPPED | 130 | Someone stopped the run |
 | `interrupted` | LOST | 130 | The run was cut off by a crash, a restart, a loss of power or `harbour stop` |

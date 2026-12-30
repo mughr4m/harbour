@@ -35,6 +35,8 @@ func main() {
 		err = user(args)
 	case "sweep":
 		err = sweep(args)
+	case "killed":
+		fmt.Println(killed())
 	default:
 		err = fmt.Errorf("unknown command %q", os.Args[1])
 	}

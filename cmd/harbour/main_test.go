@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -94,6 +95,43 @@ func TestEveryStatusHasAnExitCode(t *testing.T) {
 		if code, ok := exitCodes[status]; !ok || (code == exitPassed) != (status == run.Passed) {
 			t.Errorf("%s has the code %d", status, code)
 		}
+	}
+}
+
+// Scripts depend on the exit codes, so a command must produce each one that
+// "harbour help" lists, and no other.
+func TestDocumentedExitCodes(t *testing.T) {
+	data := t.TempDir()
+	t.Setenv("HARBOUR_DATA", data)
+	made := map[int]bool{}
+	for i, status := range []run.Status{run.Passed, run.Failed, run.Invalid, run.Refused, run.Exceeded, run.Broken, run.Canceled, run.Interrupted} {
+		id := fmt.Sprintf("20260101-00000%d-abcdef", i)
+		folder := filepath.Join(data, "runs", id)
+		if err := os.MkdirAll(folder, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(folder, "result.json"), fmt.Appendf(nil, `{"id":%q,"status":%q,"reason":"a test"}`, id, status), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var out, errors bytes.Buffer
+		code := command([]string{"wait", "--json", id}, &out, &errors)
+		if !strings.Contains(out.String(), fmt.Sprintf(`"status":%q`, status)) || errors.Len() != 0 {
+			t.Errorf("%s: %s%s", status, &out, &errors)
+		}
+		made[code] = true
+	}
+	var help bytes.Buffer
+	command([]string{"help"}, &help, &help)
+	_, list, _ := strings.Cut(help.String(), "Exit codes:\n")
+	listed := map[int]bool{}
+	for line := range strings.Lines(list) {
+		var code int
+		if _, err := fmt.Sscanf(line, "%d ", &code); err == nil {
+			listed[code] = true
+		}
+	}
+	if len(listed) != 7 || !maps.Equal(made, listed) {
+		t.Errorf("made %v, listed %v", made, listed)
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"net"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +22,9 @@ import (
 	"github.com/mughr4m/harbour/internal/logsafe"
 	"github.com/mughr4m/harbour/internal/recipe"
 )
+
+// killedCode is the exit code of a program that the kernel ended.
+const killedCode = 128 + 9
 
 // steps starts each step as soon as the steps that it needs have passed. After
 // a failure no other step starts, and those that go on may finish, so that one
@@ -170,7 +174,7 @@ func (r *runner) step(run context.Context, machine engine.Machine, at place, res
 			return err
 		}
 	}
-	closeDoor, err := openDoor(ctx, machine, at, door)
+	killed, closeDoor, err := openDoor(ctx, machine, at, door)
 	if err != nil {
 		return cause(ctx, err)
 	}
@@ -200,6 +204,14 @@ func (r *runner) step(run context.Context, machine engine.Machine, at place, res
 		return cause(ctx, err)
 	}
 	result.ExitCode = code
+	if code != 0 && r.killed(ctx, machine) > killed {
+		if code == killedCode {
+			// The programs of a step share the memory with those of the steps
+			// beside it, so this names the limit of the run.
+			return stop(Exceeded, "the memory was full, so %q was ended. The limit of the run is %d MB", step.Name, r.recipe.Limits.Memory>>20)
+		}
+		r.log.say(step.Name, "The memory was full during this step, and a program was ended. The limit of the run is %d MB.", r.recipe.Limits.Memory>>20)
+	}
 	if len(step.Keep)+len(step.Reports) == 0 {
 		return judge(step, code, nil)
 	}
@@ -215,6 +227,22 @@ func (r *runner) step(run context.Context, machine engine.Machine, at place, res
 		return cause(ctx, err)
 	}
 	return judge(step, code, delivered)
+}
+
+// killed returns how many programs the machine has ended because its memory was
+// full. Without an answer it is 0, and the exit code of the step decides alone.
+func (r *runner) killed(ctx context.Context, machine engine.Machine) int {
+	var out bytes.Buffer
+	_, err := machine.Exec(ctx, engine.Command{
+		Args:   []string{engine.HelperPath, "killed"},
+		Stdout: &limitedWriter{to: &out, left: 32},
+		Stderr: io.Discard,
+	})
+	if err != nil {
+		return 0
+	}
+	count, _ := strconv.Atoi(strings.TrimSpace(out.String()))
+	return count
 }
 
 // tidy ends the processes of one step while others go on.
@@ -248,8 +276,9 @@ func environment(step recipe.Step, at place) map[string]string {
 }
 
 // openDoor starts the relay inside the machine and the gate outside it. The
-// returned function closes both and every connection between them.
-func openDoor(ctx context.Context, machine engine.Machine, at place, door *gate.Gate) (closeDoor func(), err error) {
+// returned function closes both and every connection between them. The relay
+// also tells how many programs a full memory has ended so far.
+func openDoor(ctx context.Context, machine engine.Machine, at place, door *gate.Gate) (killed int, closeDoor func(), err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	var group sync.WaitGroup
 	closeDoor = func() {
@@ -275,25 +304,35 @@ func openDoor(ctx context.Context, machine engine.Machine, at place, door *gate.
 	case <-ready.done:
 	case err := <-ended:
 		closeDoor()
-		return nil, err
+		return 0, nil, err
 	case <-time.After(relayTime):
 		closeDoor()
-		return nil, errors.New("the network relay did not start")
+		return 0, nil, errors.New("the network relay did not start")
 	}
 	group.Go(func() {
 		door.Serve(ctx, func(ctx context.Context) (net.Conn, error) { return machine.Dial(ctx, at.door) })
 	})
-	return closeDoor, nil
+	_, _ = fmt.Sscanf(ready.line.String(), "ready %d", &killed)
+	return killed, closeDoor, nil
 }
 
-// signal closes a channel at the first byte.
+// signal closes a channel at the end of the first line, and keeps that line.
 type signal struct {
-	once sync.Once
-	done chan struct{}
+	line  strings.Builder
+	ended bool
+	done  chan struct{}
 }
 
 func (s *signal) Write(data []byte) (int, error) {
-	s.once.Do(func() { close(s.done) })
+	if s.ended {
+		return len(data), nil
+	}
+	line, _, ended := bytes.Cut(data, []byte("\n"))
+	s.line.Write(line[:min(len(line), 64)])
+	if ended || s.line.Len() > 64 {
+		s.ended = true
+		close(s.done)
+	}
 	return len(data), nil
 }
 

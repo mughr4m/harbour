@@ -43,7 +43,7 @@ func relay(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Println("ready")
+	fmt.Println("ready", killed())
 
 	idle := make(chan net.Conn, maxIdle)
 	go func() {

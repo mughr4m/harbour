@@ -121,3 +121,11 @@ func TestMarked(t *testing.T) {
 		}
 	}
 }
+
+func TestKilledIn(t *testing.T) {
+	for text, want := range map[string]int{"nr_free_pages 9\noom_kill 3\nballoon_inflate 1\n": 3, "oom_kill_disable 4\n": 0, "oom_kill x\n": 0, "": 0} {
+		if got := killedIn(text); got != want {
+			t.Errorf("%q: %d", text, got)
+		}
+	}
+}
