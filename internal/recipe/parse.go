@@ -34,7 +34,7 @@ const (
 )
 
 var (
-	recipeKeys = []string{"version", "name", "image", "tools", "limits", "history", "env", "network", "exclude", "schedule", "parts", "steps"}
+	recipeKeys = []string{"version", "name", "image", "tools", "limits", "history", "env", "network", "exclude", "fail_fast", "schedule", "parts", "steps"}
 	limitKeys  = []string{"cpus", "memory", "disk", "time"}
 	stepKeys   = []string{"name", "run", "dir", "network", "env", "root", "time", "keep", "reports", "needs"}
 
@@ -254,6 +254,12 @@ func (p *parser) recipe(node *yaml.Node) *Recipe {
 	recipe.Versions = p.versions(recipe.Image, axes, fields["exclude"])
 	if len(recipe.Versions) > 0 {
 		recipe.Image = ""
+	}
+	if node := fields["fail_fast"]; node != nil {
+		recipe.FailFast = p.yes(node, "\"fail_fast\"")
+		if len(axes) == 0 {
+			p.add(node, "wrong-fail-fast", "\"fail_fast\" needs a list of values in \"tools\", \"image\" or \"env\"", "Example: python: [\"3.12\", \"3.13\"]")
+		}
 	}
 	return recipe
 }

@@ -17,6 +17,7 @@ import (
 
 	"github.com/mughr4m/harbour/internal/gate"
 	"github.com/mughr4m/harbour/internal/run"
+	"github.com/mughr4m/harbour/internal/source"
 )
 
 func write(t *testing.T, recipe string) string {
@@ -289,9 +290,22 @@ func TestPrinterNamesVersions(t *testing.T) {
 		}
 	}
 	out.Reset()
-	p.result(&run.Result{Status: run.Passed, Versions: []*run.Result{{Member: run.Member{VersionName: "a"}, Status: run.Passed}}, NotRun: []string{"b"}})
-	if !strings.Contains(out.String(), "Passed for 1 of 2 versions") {
-		t.Errorf("a part of the versions looks like all of them: %s", &out)
+	p.result(&run.Result{Status: run.Passed, Versions: []*run.Result{{Member: run.Member{VersionName: "a"}, Status: run.Passed}}, NotRun: []string{"b", "c", "d"},
+		Source: &source.Copy{Checksum: "1"}, Member: run.Member{Earlier: []run.Earlier{{VersionName: "c", Run: "R1", Checksum: "1"}, {VersionName: "d", Run: "R2", Checksum: "2"}}}})
+	for _, part := range []string{"Passed for 1 of 4 versions", "- b (not run)", "- c (passed before with the same files, in R1)", "- d (passed before with other files, in R2)"} {
+		if !strings.Contains(out.String(), part) {
+			t.Errorf("%q is missing, so a part of the versions looks like all of them: %s", part, &out)
+		}
+	}
+}
+
+func TestVersionsThatDidNotStart(t *testing.T) {
+	var out bytes.Buffer
+	p := newPrinter(&out, false)
+	p.result(&run.Result{Status: run.Failed, Reason: "1 of 2 versions did not pass: a. 1 did not start", Versions: []*run.Result{
+		{Member: run.Member{VersionName: "a"}, Status: run.Failed}, {Member: run.Member{VersionName: "b"}, Status: run.Canceled, Reason: "x"}}})
+	if text := out.String(); !strings.Contains(text, "✗ a") || !strings.Contains(text, "- b (not started)") || strings.Contains(text, "● b") {
+		t.Errorf("a version that did not start looks like a failure: %s", text)
 	}
 }
 

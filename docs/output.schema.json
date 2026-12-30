@@ -71,6 +71,20 @@
         "version_name": { "description": "The version, such as python 3.13.", "type": "string" },
         "set_size": { "description": "The number of versions that were started.", "type": "integer", "minimum": 0 },
         "all_versions": { "description": "The versions in the recipe.", "type": "array", "items": {"type": "string"} },
+        "passed_earlier": {
+          "description": "Versions that did not run again, because they had passed in an earlier run. It may have tested other files, so it is no pass for this run.",
+          "type": "array",
+          "items": {
+            "description": "One version.",
+            "type": "object",
+            "required": ["version_name", "run"],
+            "properties": {
+              "version_name": { "description": "The name of the version.", "type": "string" },
+              "run": { "description": "The number of the run in which it passed.", "type": "string" },
+              "checksum": { "description": "The checksum of the files that it tested.", "type": "string" }
+            }
+          }
+        },
         "status": { "description": "The state of the run.", "allOf": [{"$ref": "#/definitions/state"}] },
         "reason": { "description": "Why the run did not pass.", "type": "string" },
         "canceled": { "description": "What stopped the run.", "allOf": [{"$ref": "#/definitions/cancellation"}] },
@@ -293,6 +307,7 @@
         "history": { "description": "Whether the Git history is copied.", "type": "boolean" },
         "steps": { "description": "The steps.", "type": "array", "items": {"$ref": "#/definitions/step"} },
         "schedule": { "description": "The schedule that the recipe suggests.", "type": "string" },
+        "fail_fast": { "description": "Whether no waiting version starts after a failure.", "type": "boolean" },
         "versions": {
           "description": "The combinations that the steps run with.",
           "type": "array",

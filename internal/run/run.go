@@ -93,6 +93,7 @@ type Options struct {
 	Folder  string       // Any folder inside the project.
 	Input   source.Input // What to copy. The zero value is the folder with its uncommitted changes.
 	Only    string       // The name or value of the versions to run. Empty for all.
+	Failed  bool         // Only the versions that did not pass the last time.
 	Trigger int          // The number of the trigger that starts it, if there is one.
 	Data    string       // Harbour's own folder.
 	Engine  engine.Engine
@@ -157,7 +158,7 @@ func Run(ctx context.Context, options Options) *Result {
 	}
 	r := newRunner(options)
 	err := r.load(ctx)
-	if err == nil && (len(r.recipe.Versions) > 0 || r.Only != "") {
+	if err == nil && (len(r.recipe.Versions) > 0 || r.Only != "" || r.Failed) {
 		return r.versions(ctx)
 	}
 	defer r.common.close()
@@ -254,7 +255,7 @@ func (r *runner) finish(ctx context.Context) error {
 	var listening sync.WaitGroup
 	listening.Go(func() { r.listen(ctx, end) })
 	defer func() { end(nil); listening.Wait() }()
-	err := r.wait(ctx)
+	err := r.waitOrHalt(ctx)
 	if err == nil {
 		go r.watchRoom(ctx, end)
 		err = r.work(ctx)
@@ -264,6 +265,25 @@ func (r *runner) finish(ctx context.Context) error {
 		return cause(ctx, err)
 	}
 	return err
+}
+
+// waitOrHalt waits until the run can begin, or until another version has failed
+// and the recipe does not want the others.
+func (r *runner) waitOrHalt(ctx context.Context) error {
+	halted := r.common.halted
+	if halted == nil {
+		return r.wait(ctx)
+	}
+	ctx, end := context.WithCancelCause(ctx)
+	defer end(nil)
+	defer context.AfterFunc(halted, func() { end(context.Cause(halted)) })()
+	if err := r.wait(ctx); err != nil {
+		return cause(ctx, err)
+	}
+	if halted.Err() != nil {
+		return context.Cause(halted)
+	}
+	return nil
 }
 
 func (r *runner) work(ctx context.Context) error {

@@ -34,9 +34,9 @@ type background struct {
 	reason  *os.File // Its only output, which says why it could not start.
 }
 
-func launch(folder, only string, input source.Input) (*background, error) {
+func launch(folder, only string, failed bool, input source.Input) (*background, error) {
 	id, ended := run.NewID(time.Now()), make(chan struct{})
-	command, reason, err := detach("run", "--background", id, "--only", only, "--commit", input.Commit, fmt.Sprintf("--staged=%t", input.Staged), folder)
+	command, reason, err := detach("run", "--background", id, "--only", only, fmt.Sprintf("--failed=%t", failed), "--commit", input.Commit, fmt.Sprintf("--staged=%t", input.Staged), folder)
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +85,7 @@ func (b *background) explain(stdout, stderr io.Writer) int {
 }
 
 // openPanel shows the panel, for a new run of a project or to look around.
-func openPanel(project, only string, input source.Input, stdout, stderr io.Writer) int {
+func openPanel(project, only string, failed bool, input source.Input, stdout, stderr io.Writer) int {
 	data, err := dataFolder()
 	if err != nil {
 		fmt.Fprintln(stderr, "harbour:", err)
@@ -93,7 +93,7 @@ func openPanel(project, only string, input source.Input, stdout, stderr io.Write
 	}
 	_, _ = run.Recover(data) // The panel also shows runs that have no result.
 	options := panel.Options{Data: data, Launch: func(folder, only string, input source.Input) (*panel.Launched, error) {
-		started, err := launch(folder, only, input)
+		started, err := launch(folder, only, false, input)
 		if err != nil {
 			return nil, err
 		}
@@ -102,7 +102,7 @@ func openPanel(project, only string, input source.Input, stdout, stderr io.Write
 	}}
 	var first *background
 	if project != "" {
-		if first, err = launch(project, only, input); err != nil {
+		if first, err = launch(project, only, failed, input); err != nil {
 			fmt.Fprintln(stderr, "harbour:", err)
 			return exitProblem
 		}

@@ -107,6 +107,12 @@
       },
       "examples": [{ "cpus": 2, "memory": "2GB", "time": "10m" }]
     },
+    "fail_fast": {
+      "description": "true starts no other version after one of them has failed. Versions that already run may finish.",
+      "type": "boolean",
+      "default": false,
+      "examples": [true]
+    },
     "history": {
       "description": "true copies the Git history of the project into the machine as well.",
       "type": "boolean",
