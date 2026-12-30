@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/mughr4m/harbour/main/docs/harbour.schema.json
+# Drafted by harbour init. Read the commands and the sites before the first run.
+version: 1
+tools:
+  node: "22" # From package.json
+steps:
+  - name: Install # From yarn.lock
+    network: [registry.npmjs.org, registry.yarnpkg.com]
+    run: |-
+      npm install --global --no-audit --no-fund --prefix "$HOME/.local" yarn@1.22.22
+      yarn install --frozen-lockfile --non-interactive
+  - name: Test # From package.json
+    run: yarn test

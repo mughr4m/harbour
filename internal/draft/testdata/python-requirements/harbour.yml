@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/mughr4m/harbour/main/docs/harbour.schema.json
+# Drafted by harbour init. Read the commands and the sites before the first run.
+version: 1
+tools:
+  python: "3.12" # From .python-version
+steps:
+  - name: Install # From requirements.txt
+    network: [pypi.org, files.pythonhosted.org]
+    run: pip install --quiet --disable-pip-version-check --requirement requirements.txt pytest
+  - name: Test # From test_example.py
+    run: python -m pytest --junitxml=junit.xml
+    reports: [junit.xml]

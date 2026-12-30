@@ -1,0 +1,6 @@
+{
+  "name": "example",
+  "private": true,
+  "scripts": {"test": "node --test"},
+  "devDependencies": {"is-odd": "3.0.1"}
+}

@@ -27,7 +27,11 @@ import (
 const (
 	maxFiles = 200_000
 	maxBytes = 2 << 30
+	maxNames = 20_000 // For a first look at a folder without Git.
+	maxDepth = 5
 )
+
+var foreign = []string{"node_modules", "venv", "env", "__pycache__", "site-packages", "Library"}
 
 // Copy describes a copy that was written.
 type Copy struct {
@@ -61,10 +65,45 @@ func FindRoot(start, file string) (string, error) {
 		}
 		parent := filepath.Dir(folder)
 		if parent == folder {
-			return "", fmt.Errorf("no %s in this folder or above it: %w", file, fs.ErrNotExist)
+			return "", fmt.Errorf("no %s in this folder or above it. To draft one: harbour init (%w)", file, fs.ErrNotExist)
 		}
 		folder = parent
 	}
+}
+
+// Names lists the files of a project without reading them, for a look at a folder
+// that may be no project at all. Without Git, it stays near the root and leaves
+// out folders in which tools keep the code of others.
+func Names(ctx context.Context, folder string) ([]string, error) {
+	if hasGit(folder) {
+		names, _, _, err := list(ctx, folder)
+		return names, err
+	}
+	var names []string
+	err := filepath.WalkDir(folder, func(full string, entry fs.DirEntry, err error) error {
+		if full == folder {
+			return err
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		name, _ := filepath.Rel(folder, full)
+		name = filepath.ToSlash(name)
+		if entry.IsDir() {
+			hidden := strings.HasPrefix(entry.Name(), ".") && name != ".github"
+			if err != nil || hidden || strings.Count(name, "/") >= maxDepth || slices.Contains(foreign, entry.Name()) {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if len(names) >= maxNames {
+			return fs.SkipAll
+		}
+		names = append(names, name)
+		return nil
+	})
+	slices.Sort(names)
+	return names, err
 }
 
 // Write copies the project into a tar stream. Files that Git ignores and files

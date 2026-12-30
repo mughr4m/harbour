@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/mughr4m/harbour/main/docs/harbour.schema.json
+# Drafted by harbour init. Read the commands and the sites before the first run.
+version: 1
+tools:
+  node: "24" # From .nvmrc
+steps:
+  - name: Install # From package-lock.json
+    network: [registry.npmjs.org]
+    run: npm ci --no-audit --no-fund
+  - name: Test # From package.json
+    run: npm test -- --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=junit.xml
+    reports: [junit.xml]

@@ -1,0 +1,29 @@
+# SPDX-FileCopyrightText: 2026 Ahmed Mughram
+# SPDX-License-Identifier: GPL-3.0-only
+name: Go
+tool: go
+files: [go.mod]
+default: "1.27"
+versions:
+  - {file: [go.mod], match: '(?m)^toolchain go(?P<version>[0-9]+\.[0-9]+(\.[0-9]+)?)\s*$'}
+  - {file: [go.mod], match: '(?m)^go (?P<version>[0-9]+\.[0-9]+(\.[0-9]+)?)\s*$'}
+steps:
+  - choices:
+      - when: [{file: [vendor/modules.txt]}] # The modules are in the project.
+      - when: [{file: [go.sum]}]
+        name: Modules
+        network: [proxy.golang.org, sum.golang.org]
+        run: go mod download
+  - choices:
+      - name: Vet
+        needs: [Modules]
+        run: go vet ./...
+  - none: The project has no Go tests.
+    choices:
+      - when: [{file: ["**/*_test.go"]}]
+        name: Test
+        needs: [Modules]
+        run: go test ./...
+left:
+  - file: ["*/**/go.mod"]
+    about: Another Go module, which needs steps with its own "dir".

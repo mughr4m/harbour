@@ -1,0 +1,1 @@
+An example of a project that harbour init does not know.

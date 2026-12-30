@@ -65,6 +65,24 @@ func TestMaintainedParts(t *testing.T) {
 	}
 }
 
+// folderFiles reads a test project.
+func folderFiles(t *testing.T, root string) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	if err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		text, err := os.ReadFile(path)
+		inside, _ := filepath.Rel(root, path)
+		files[inside] = string(text)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
 // These tests download several hundred megabytes, so they have a command of their
 // own: make test-parts.
 func TestMaintainedPartsInMachines(t *testing.T) {
@@ -90,19 +108,8 @@ func TestMaintainedPartsInMachines(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			files := map[string]string{"part.yml": string(text)}
-			root := filepath.Join("testdata/parts", test.part)
-			if err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-				if err != nil || entry.IsDir() {
-					return err
-				}
-				text, err := os.ReadFile(path)
-				inside, _ := filepath.Rel(root, path)
-				files[inside] = string(text)
-				return err
-			}); err != nil {
-				t.Fatal(err)
-			}
+			files := folderFiles(t, filepath.Join("testdata/parts", test.part))
+			files["part.yml"] = string(text)
 			parts, err := recipe.Parts([]byte("version: 1\nimage: debian:13\nparts: {tested: "+test.part+".yml}\nsteps: [{use: tested}]"), partFiles(partsFolder))
 			if err != nil {
 				t.Fatal(err)

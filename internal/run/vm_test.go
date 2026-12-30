@@ -33,7 +33,7 @@ func inVM(t *testing.T, ctx context.Context, recipe string, files map[string]str
 	}
 	t.Cleanup(func() { os.RemoveAll(data) })
 	folder := t.TempDir()
-	if !strings.Contains(recipe, "tools:") {
+	if !strings.Contains(recipe, "tools:") && !strings.Contains(recipe, "image:") {
 		recipe = "image: " + testImage + "\n" + recipe
 	}
 	files["harbour.yml"] = "version: 1\n" + recipe

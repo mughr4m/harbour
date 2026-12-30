@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 Ahmed Mughram
+# SPDX-License-Identifier: GPL-3.0-only
+
+# Files that harbour init only points out. This file has no tool of its own.
+name: Others
+left:
+  - {file: [Cargo.toml], about: "Rust has no rule yet. A recipe can use it with \"tools: {rust: ...}\"."}
+  - {file: [Gemfile], about: "Ruby has no rule yet. A recipe can use it with \"tools: {ruby: ...}\"."}
+  - {file: [composer.json], about: "PHP has no rule yet. A recipe can use it with \"tools: {php: ...}\"."}
+  - {file: [pom.xml, build.gradle, build.gradle.kts], about: "Java has no rule yet. A recipe needs an image with its tools."}
+  - {file: [compose.yaml, compose.yml, docker-compose.yml, docker-compose.yaml], about: Services such as a database do not run in the draft.}
+  - {file: [Makefile], about: The draft uses no target of the Makefile.}
+  - {file: [".github/workflows/*.yml", ".github/workflows/*.yaml", .gitlab-ci.yml], about: Steps of another CI service are not part of the draft.}

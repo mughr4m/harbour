@@ -28,10 +28,10 @@ test-vm: helpers
 test-service: helpers
 	HARBOUR_SERVICE_TESTS=1 go test -count=1 ./cmd/harbour -run 'System|StopEnds' -v
 
-# These tests run each part in the folder "parts" in real virtual machines. They
-# download about 1 GB.
+# These tests run each part in the folder "parts" and each example of harbour init
+# in real virtual machines. They download more than 1 GB.
 test-parts: helpers
-	HARBOUR_VM_TESTS=1 HARBOUR_PARTS_TESTS=1 go test -count=1 -timeout 40m ./internal/run -run MaintainedParts -v
+	HARBOUR_VM_TESTS=1 HARBOUR_PARTS_TESTS=1 go test -count=1 -timeout 40m ./internal/run -run 'MaintainedParts|Drafts' -v
 
 check: helpers
 	test -z "$$(gofmt -l cmd internal)"

@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/mughr4m/harbour/main/docs/harbour.schema.json
+# Drafted by harbour init. Read the commands and the sites before the first run.
+#
+# Not covered:
+# - No file names one version of Node.js, so the draft uses 24.
+# - No file names one version of Python, so the draft uses 3.13.
+version: 1
+tools:
+  node: "24" # The default of harbour init
+  python: "3.13" # The default of harbour init
+steps:
+  - name: 'Node.js: Install' # From package-lock.json
+    network: [registry.npmjs.org]
+    run: npm ci --no-audit --no-fund
+  - name: 'Node.js: Test' # From package.json
+    run: npm test -- --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=junit.xml
+    reports: [junit.xml]
+  - name: 'Python: Install' # From requirements.txt
+    network: [pypi.org, files.pythonhosted.org]
+    run: pip install --quiet --disable-pip-version-check --requirement requirements.txt pytest
+  - name: 'Python: Test' # From test_example.py
+    run: python -m pytest --junitxml=junit.xml
+    reports: [junit.xml]

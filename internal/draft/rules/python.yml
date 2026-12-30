@@ -1,0 +1,84 @@
+# SPDX-FileCopyrightText: 2026 Ahmed Mughram
+# SPDX-License-Identifier: GPL-3.0-only
+name: Python
+tool: python
+files: [pyproject.toml, requirements.txt, requirements-dev.txt, setup.py]
+default: "3.13"
+versions:
+  - {file: [.python-version], match: '^\s*(?P<version>3\.[0-9]+(\.[0-9]+)?)\s*$'}
+  - {file: [.tool-versions], match: '(?m)^python\s+(?P<version>3\.[0-9]+(\.[0-9]+)?)\s*$'}
+  - {file: [pyproject.toml], match: '(?m)^requires-python\s*=\s*"\s*(==|~=)\s*(?P<version>3\.[0-9]+)(\.[0-9*]+)?\s*"'}
+  - {file: [pyproject.toml], match: '(?m)^requires-python\s*=\s*"\s*>=\s*(?P<version>3\.[0-9]+)', least: true}
+  - {file: [pyproject.toml], match: '(?m)^python\s*=\s*"\s*(\^|>=)\s*(?P<version>3\.[0-9]+)', least: true}
+steps:
+  - none: The files name no packages, so nothing is installed.
+    choices:
+      - when: [{file: [uv.lock]}]
+        name: Install
+        network: [pypi.org, files.pythonhosted.org]
+        env: {UV_PYTHON_DOWNLOADS: never}
+        run: |
+          pip install --quiet --disable-pip-version-check uv
+          uv sync --locked
+        values: {python: "uv run --no-sync python"}
+      - when: [{file: [poetry.lock]}]
+        name: Install
+        network: [pypi.org, files.pythonhosted.org]
+        run: |
+          pip install --quiet --disable-pip-version-check poetry
+          poetry install --no-interaction
+        values: {python: "poetry run python"}
+      - when: [{file: [requirements-dev.txt]}, {file: [requirements.txt]}]
+        name: Install
+        network: [pypi.org, files.pythonhosted.org]
+        run: pip install --quiet --disable-pip-version-check --requirement requirements.txt --requirement requirements-dev.txt pytest
+        values: {python: python}
+      - when: [{file: [requirements.txt]}]
+        name: Install
+        network: [pypi.org, files.pythonhosted.org]
+        run: pip install --quiet --disable-pip-version-check --requirement requirements.txt pytest
+        values: {python: python}
+      - when: [{file: [requirements-dev.txt]}]
+        name: Install
+        network: [pypi.org, files.pythonhosted.org]
+        run: pip install --quiet --disable-pip-version-check --requirement requirements-dev.txt pytest
+        values: {python: python}
+      - when: [{file: [pyproject.toml], match: '(?m)^\[project\.optional-dependencies\][ \t]*\n(?:[^\[\n].*\n|\n)*?(?P<extra>dev|test|tests|testing)[ \t]*='}]
+        name: Install
+        network: [pypi.org, files.pythonhosted.org]
+        run: pip install --quiet --disable-pip-version-check --editable ".[{{extra}}]" pytest
+        note: pyproject.toml has no lockfile, so each run can install other versions of the packages.
+        values: {python: python}
+      - when: [{file: [pyproject.toml], match: '(?m)^\[(project|build-system)\]\s*$'}]
+        name: Install
+        network: [pypi.org, files.pythonhosted.org]
+        run: pip install --quiet --disable-pip-version-check --editable . pytest
+        note: pyproject.toml has no lockfile, so each run can install other versions of the packages.
+        values: {python: python}
+      - when: [{file: [setup.py]}]
+        name: Install
+        network: [pypi.org, files.pythonhosted.org]
+        run: pip install --quiet --disable-pip-version-check --editable . pytest
+        note: setup.py has no lockfile, so each run can install other versions of the packages.
+        values: {python: python}
+      - when: [{file: ["**/test_*.py", "**/*_test.py"]}]
+        name: Install
+        network: [pypi.org, files.pythonhosted.org]
+        run: pip install --quiet --disable-pip-version-check pytest
+        values: {python: python}
+  - none: No Python tests were found. Harbour looks for files such as test_name.py.
+    choices:
+      - when: [{file: ["**/test_*.py", "**/*_test.py"]}, {file: [uv.lock, poetry.lock], match: '(?m)^name = "pytest"$'}]
+        name: Test
+        run: "{{python}} -m pytest --junitxml=junit.xml"
+        reports: [junit.xml]
+      - when: [{file: ["**/test_*.py", "**/*_test.py"]}, {file: [uv.lock, poetry.lock]}]
+        name: Test
+        run: "{{python}} -m unittest discover"
+      - when: [{file: ["**/test_*.py", "**/*_test.py"]}]
+        name: Test
+        run: "{{python}} -m pytest --junitxml=junit.xml"
+        reports: [junit.xml]
+left:
+  - file: ["*/**/pyproject.toml", "*/**/requirements.txt"]
+    about: Another Python project, which may need steps with its own "dir".
