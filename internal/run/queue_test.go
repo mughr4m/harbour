@@ -78,6 +78,7 @@ func TestQueueForDisk(t *testing.T) {
 	third.waitsFor(t, ForTurn) // It would fit, but it was not first.
 
 	// What the first run has used is no longer free and no longer promised.
+	second.set(engine.Room{Disk: 16 << 30})
 	first.mu.Lock()
 	first.disk = 4 << 30
 	first.mu.Unlock()
@@ -85,7 +86,6 @@ func TestQueueForDisk(t *testing.T) {
 		left, _ := readNumber(filepath.Join(first.folder, diskFile))
 		return left == 6<<30
 	})
-	second.set(engine.Room{Disk: 16 << 30})
 	time.Sleep(2 * waitEvery)
 	second.waitsFor(t, ForDisk)
 	first.end()
