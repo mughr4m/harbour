@@ -52,6 +52,9 @@ func showCommand(args []string, stdout, stderr io.Writer) int {
 	}
 	if !*asJSON {
 		fmt.Fprintf(stdout, "Run %s, started %s\n%s\n", result.ID, result.Started.Local().Format("2006-01-02 15:04:05"), result.Project)
+		if result.Trigger != 0 {
+			fmt.Fprintf(stdout, "Started by trigger %d\n", result.Trigger)
+		}
 	}
 	show.result(result)
 	return exitPassed

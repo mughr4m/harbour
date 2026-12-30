@@ -54,6 +54,7 @@ type Result struct {
 	ImageChecksum string          `json:"image_checksum,omitempty"`
 	Source        *source.Copy    `json:"source,omitempty"`
 	Started       time.Time       `json:"started"`
+	Trigger       int             `json:"trigger,omitempty"`             // The one that started it. A person started the others.
 	Waited        int64           `json:"waited_milliseconds,omitempty"` // For other runs to end.
 	Milliseconds  int64           `json:"milliseconds"`                  // Without the time it waited.
 	Steps         []StepResult    `json:"steps,omitempty"`
@@ -81,12 +82,13 @@ type StepResult struct {
 
 // Options say what to run and where.
 type Options struct {
-	ID     string // Made by NewID. Empty for a new one.
-	Folder string // Any folder inside the project.
-	Only   string // The name or value of the versions to run. Empty for all.
-	Data   string // Harbour's own folder.
-	Engine engine.Engine
-	Emit   func(Event)
+	ID      string // Made by NewID. Empty for a new one.
+	Folder  string // Any folder inside the project.
+	Only    string // The name or value of the versions to run. Empty for all.
+	Trigger int    // The number of the trigger that starts it, if there is one.
+	Data    string // Harbour's own folder.
+	Engine  engine.Engine
+	Emit    func(Event)
 }
 
 const (
@@ -162,7 +164,7 @@ func newRunner(options Options) *runner {
 	began := time.Now()
 	return &runner{
 		Options: options, log: newJournal(options.Emit), common: &common{}, began: began,
-		result: &Result{ID: options.ID, Started: began.UTC()},
+		result: &Result{ID: options.ID, Started: began.UTC(), Trigger: options.Trigger},
 	}
 }
 

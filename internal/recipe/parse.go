@@ -18,6 +18,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/mughr4m/harbour/internal/pick"
+	"github.com/mughr4m/harbour/internal/schedule"
 )
 
 const (
@@ -31,14 +32,14 @@ const (
 )
 
 var (
-	recipeKeys = []string{"version", "name", "image", "tools", "limits", "history", "env", "network", "exclude", "steps"}
+	recipeKeys = []string{"version", "name", "image", "tools", "limits", "history", "env", "network", "exclude", "schedule", "steps"}
 	limitKeys  = []string{"cpus", "memory", "disk", "time"}
 	stepKeys   = []string{"name", "run", "dir", "network", "env", "root", "time", "keep", "reports", "needs"}
 
 	// Reserved keys have a planned meaning. Naming them in an error is more
 	// helpful than calling them unknown, and it keeps them free.
 	reservedKeys = []string{"arch", "background", "cache", "defaults", "groups", "if", "inputs",
-		"matrix", "outputs", "retry", "schedule", "secrets", "services", "shell", "use", "versions"}
+		"matrix", "outputs", "retry", "secrets", "services", "shell", "use", "versions"}
 
 	// Each tool has an official image that contains it.
 	toolImages = map[string]string{
@@ -187,6 +188,16 @@ func (p *parser) recipe(node *yaml.Node) *Recipe {
 	}
 	if history := fields["history"]; history != nil {
 		recipe.History = p.yes(history, "\"history\"")
+	}
+	if node := fields["schedule"]; node != nil {
+		if text := p.text(node, "the schedule"); text != "" {
+			times, err := schedule.Parse(text)
+			if err != nil {
+				p.add(node, "wrong-schedule", err.Error(), "")
+			} else {
+				recipe.Schedule = times.String()
+			}
+		}
 	}
 	env := map[string]string{}
 	if fields["env"] != nil {

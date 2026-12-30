@@ -30,6 +30,7 @@ const (
 const (
 	cleanEvery = 10 * time.Minute
 	cleanTime  = 2 * time.Minute // For one removal of leftovers.
+	lookEvery  = 5 * time.Second // At the clock and the list of triggers.
 	hangTime   = cleanEvery + 2*cleanTime
 	lockTime   = 3 * time.Second
 	maxLog     = 1 << 20
@@ -44,6 +45,9 @@ const (
 	stateFile   = "state.json"
 	startsFile  = "starts.json"
 )
+
+// Folder holds everything of the service. It is removed with the service.
+func Folder(data string) string { return folder(data) }
 
 func folder(data string) string { return filepath.Join(data, folderName) }
 
@@ -67,9 +71,17 @@ type Work struct {
 	Version string
 	Log     io.Writer
 	Clean   func(context.Context) (removed int, err error) // Removes leftover machines.
+	Keeper  Keeper                                         // Starts runs without a person. It can be missing.
 
-	every, hang time.Duration // Only tests change these.
-	quit        func()
+	every, look, hang time.Duration // Only tests change these.
+	quit              func()
+}
+
+// Keeper is told how the time goes on.
+type Keeper interface {
+	Begin() error
+	Tick(now time.Time) error
+	End()
 }
 
 // Serve is the service itself. The system starts it again after an error, so it
@@ -151,7 +163,18 @@ func (s *starts) why() string {
 
 func (w Work) serve(ctx context.Context) error {
 	if w.every == 0 {
-		w.every, w.hang, w.quit = cleanEvery, hangTime, func() { os.Exit(1) }
+		w.every, w.look, w.hang, w.quit = cleanEvery, lookEvery, hangTime, func() { os.Exit(1) }
+	}
+	// Whoever waits for the service must not take the state of an earlier one for
+	// this one.
+	if err := remove(filepath.Join(folder(w.Data), stateFile)); err != nil {
+		return err
+	}
+	if w.Keeper != nil {
+		if err := w.Keeper.Begin(); err != nil {
+			return err
+		}
+		defer w.Keeper.End()
 	}
 	state := State{Process: os.Getpid(), Version: w.Version, Started: time.Now().UTC()}
 	if err := save(filepath.Join(folder(w.Data), stateFile), state); err != nil {
@@ -166,18 +189,33 @@ func (w Work) serve(ctx context.Context) error {
 		w.quit()
 	})
 	defer watchdog.Stop()
-	last := ""
+	last, trouble := "", ""
+	var cleaned time.Time
 	for {
 		watchdog.Reset(w.hang)
-		if problem := w.clean(ctx); problem != last && ctx.Err() == nil {
-			if last = problem; problem != "" {
-				w.say("Leftover virtual machines could not be removed: %s", problem)
+		if cleaned.IsZero() || time.Since(cleaned) >= w.every {
+			if problem := w.clean(ctx); problem != last && ctx.Err() == nil {
+				if last = problem; problem != "" {
+					w.say("Leftover virtual machines could not be removed: %s", problem)
+				}
+			}
+			cleaned = time.Now()
+		}
+		if w.Keeper != nil && ctx.Err() == nil {
+			problem := ""
+			if err := w.Keeper.Tick(time.Now()); err != nil {
+				problem = err.Error()
+			}
+			if problem != trouble {
+				if trouble = problem; problem != "" {
+					w.say("A trigger had a problem: %s", problem)
+				}
 			}
 		}
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-time.After(w.every):
+		case <-time.After(w.look):
 		}
 	}
 }
@@ -220,7 +258,10 @@ func hold(ctx context.Context, name string) (*os.File, error) {
 	return nil, file.Close()
 }
 
-// alive returns the state of the service that runs now, or nothing.
+// Running returns the state of the service that runs now, or nothing.
+func Running(data string) *State { return alive(data) }
+
+// alive is the same for this package.
 func alive(data string) *State {
 	file, err := os.Open(filepath.Join(folder(data), lockFile))
 	if err != nil {

@@ -335,3 +335,15 @@ func TestListOfImages(t *testing.T) {
 		t.Errorf("%+v", v)
 	}
 }
+
+func TestSchedule(t *testing.T) {
+	for text, want := range map[string]string{
+		`every  6H`: "every 6h", `"0 2 * * *"`: "0 2 * * *", `0 2 * * *`: "0 2 * * *",
+		`daily`: "", `"* 25 * * *"`: "", `[every 6h]`: "", `""`: "", `6`: "",
+	} {
+		r, err := Parse([]byte(example + "schedule: " + text + "\n"))
+		if (err == nil) != (want != "") || err == nil && r.Schedule != want {
+			t.Errorf("%s: %+v %v", text, r, err)
+		}
+	}
+}

@@ -69,7 +69,7 @@ The panel fits a window of 80 columns, works without a mouse, and shows a sign o
 
 `harbour start` sets up a small service on your Mac. It starts when you sign in and needs no administrator rights. The command lists every file and setting that it added, and `harbour stop` removes them again. The first time, macOS may tell you that a background item was added.
 
-So far the service has one task: at its start and every 10 minutes, it removes virtual machines that a crash left behind. Runs on a [schedule](https://github.com/mughr4m/harbour/issues/41) will need it. `harbour run` and the panel work without it.
+The service starts runs on a [schedule](#on-a-schedule). At its start and every 10 minutes, it also removes virtual machines that a crash left behind. `harbour run` and the panel work without it.
 
 - `harbour status` shows whether the service is running and which runs are active.
 - `harbour stop` also ends all runs. Each has one minute to finish, or the time that you set with `--wait`, such as `--wait 10m`. After that it is stopped, its virtual machine is removed, and its result says `interrupted`. A run that is still waiting for memory ends at once.
@@ -78,7 +78,28 @@ So far the service has one task: at its start and every 10 minutes, it removes v
 
 The service opens no network port and no socket, and it keeps no virtual machine running while it is idle. It should then use less than 20 MB of memory and almost no processor time. On a MacBook Air with an M2 it used 6 MB.
 
-Any program that runs under your account can start and stop Harbour, including an AI agent.
+Any program that runs under your account can start and stop Harbour and change its triggers, including an AI agent.
+
+## On a schedule
+
+A trigger tells the background service when to test a project. This one runs every night at 02:00:
+
+```sh
+harbour trigger add --schedule "0 2 * * *" ~/code/shop
+```
+
+The times are `every 6h` (with `m`, `h` or `d`), or the five fields of cron: minute, hour, day of the month, month and weekday. They follow the clock of your Mac, unless you name a time zone with `--zone Europe/Berlin`.
+
+- Each run tests the files that are in the folder at that moment, including uncommitted changes. It has the same limits and sites as a run that you start yourself.
+- Harbour does not wake the Mac. If times pass while it sleeps or is off, one run makes up for all of them afterwards. With `--missed skip` they are left out.
+- A run that does not fit beside the others waits for memory. If the last run of the same trigger is still active, the new one is skipped. A trigger starts at most 4 runs in an hour, or the number after `--most`.
+- `harbour trigger` lists the triggers with their next time and last result. `harbour trigger test` shows more of the next times, and `harbour trigger log` shows every start and every skipped time with the reason.
+- `harbour trigger pause` stops all automatic starts until `harbour trigger resume`. Runs that you start yourself still work.
+- When clocks change, a time that does not exist runs right after the change, and a time that occurs twice runs once.
+
+macOS protects some folders, such as Desktop, Documents and Downloads. The service reads a project once when you add a trigger, so macOS asks for permission while you are there. It may ask again after an update of Harbour. Until you answer, the trigger starts nothing.
+
+A recipe can suggest a schedule, but only `harbour trigger add` makes it active. See [the recipe format](docs/recipe.md#suggested-schedule).
 
 ## Planned design
 

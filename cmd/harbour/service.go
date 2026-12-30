@@ -20,6 +20,7 @@ import (
 	"github.com/mughr4m/harbour/internal/logsafe"
 	"github.com/mughr4m/harbour/internal/run"
 	"github.com/mughr4m/harbour/internal/service"
+	"github.com/mughr4m/harbour/internal/trigger"
 )
 
 // agent reads the options of a command about the service, which takes no name.
@@ -77,6 +78,14 @@ func startCommand(args []string, stdout, stderr io.Writer) int {
 	}
 	printItems(stdout, added)
 	fmt.Fprint(stdout, "\nTo remove all of it: harbour stop\nTo test a project:   harbour run <folder>\n")
+	list, err := trigger.Read(found.Data)
+	if err != nil {
+		return problem(stderr, err)
+	}
+	if len(list.Triggers) > 0 {
+		fmt.Fprintf(stdout, "\nIt carries out %s. To see the next times: harbour trigger\n", count(len(list.Triggers), "trigger"))
+		awaitAccess(ctx, stdout, found.Data, list.Triggers)
+	}
 	return exitPassed
 }
 
@@ -136,6 +145,9 @@ func stopCommand(args []string, stdout, stderr io.Writer) int {
 		return problem(stderr, fmt.Errorf("a virtual machine could not be removed: %w", err))
 	}
 	fmt.Fprintln(stdout, "No run and no virtual machine of Harbour is left.")
+	if list, err := trigger.Read(found.Data); err == nil && len(list.Triggers) > 0 {
+		fmt.Fprintf(stdout, "The list of triggers is kept (%s), and starts nothing until: harbour start\n", count(len(list.Triggers), "trigger"))
+	}
 	return exitPassed
 }
 
@@ -213,6 +225,13 @@ func statusCommand(args []string, stdout, stderr io.Writer) int {
 	default:
 		fmt.Fprintf(stdout, "The background service is set up and does not run: %s\nIts log: %s\nTo try again: harbour start\n", status.Reason, status.Log)
 	}
+	if list, err := trigger.Read(found.Data); err != nil {
+		return problem(stderr, err)
+	} else if n := len(list.Triggers); n > 0 && list.Paused {
+		fmt.Fprintf(stdout, "%s, paused. To go on: harbour trigger resume\n", count(n, "trigger"))
+	} else if n > 0 {
+		fmt.Fprintf(stdout, "%s. To see the next times: harbour trigger\n", count(n, "trigger"))
+	}
 	if len(active) == 0 {
 		fmt.Fprintln(stdout, "No run is active.")
 	} else {
@@ -229,6 +248,9 @@ func serviceCommand(stderr io.Writer) int {
 	ctx, release := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer release()
 	work := service.Work{Data: data, Version: version, Log: stderr, Clean: leftovers(data)}
+	work.Keeper = keeper(data, func(format string, args ...any) {
+		fmt.Fprintf(stderr, "%s %s\n", time.Now().Format("2006-01-02 15:04:05"), fmt.Sprintf(format, args...))
+	})
 	if err := work.Serve(ctx); err != nil {
 		return exitProblem
 	}

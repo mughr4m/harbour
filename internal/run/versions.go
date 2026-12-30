@@ -131,7 +131,7 @@ func join(results []*Result) *Result {
 	first := results[0]
 	whole := &Result{
 		ID: first.Set, Status: Passed, Project: first.Project, Source: first.Source,
-		Started: first.Started, Waited: first.Waited, Versions: results,
+		Started: first.Started, Trigger: first.Trigger, Waited: first.Waited, Versions: results,
 	}
 	var ended time.Time
 	var bad []string

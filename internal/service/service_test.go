@@ -337,7 +337,7 @@ func TestProblemsWithLeftovers(t *testing.T) {
 	log := &journal{}
 	var mu sync.Mutex
 	calls := 0
-	work := Work{Data: t.TempDir(), Log: log, every: time.Millisecond, hang: time.Minute, quit: func() {}}
+	work := Work{Data: t.TempDir(), Log: log, every: time.Millisecond, look: time.Millisecond, hang: time.Minute, quit: func() {}}
 	work.Clean = func(context.Context) (int, error) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -362,7 +362,7 @@ func TestProblemsWithLeftovers(t *testing.T) {
 func TestServiceThatHangsEndsItself(t *testing.T) {
 	quit, free := make(chan struct{}), make(chan struct{})
 	log := &journal{}
-	work := Work{Data: t.TempDir(), Log: log, every: time.Millisecond, hang: 50 * time.Millisecond, quit: func() { close(quit) }}
+	work := Work{Data: t.TempDir(), Log: log, every: time.Millisecond, look: time.Millisecond, hang: 50 * time.Millisecond, quit: func() { close(quit) }}
 	work.Clean = func(context.Context) (int, error) { <-free; return 0, nil } // It ignores its time limit.
 	ctx, cancel := context.WithCancel(t.Context())
 	ended := make(chan error, 1)
