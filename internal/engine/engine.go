@@ -24,8 +24,9 @@ type Engine interface {
 	Image(ctx context.Context, name string, download func()) (checksum string, err error)
 	// Start starts a machine without a network card.
 	Start(ctx context.Context, spec Spec) (Machine, error)
-	// Clean removes machines whose Harbour process no longer exists.
-	Clean(ctx context.Context) (removed int, err error)
+	// Clean removes the machines of runs that have ended, with everything that
+	// belongs to them. It leaves the machines of other programs alone.
+	Clean(ctx context.Context, alive func(run string) bool) (removed int, err error)
 }
 
 // Capacity is the size of the computer.

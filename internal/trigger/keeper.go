@@ -259,6 +259,7 @@ func (k *Keeper) act(t *Trigger, past *Past, paused bool, due int, late bool, no
 			delete(k.runs, t.ID)
 		}
 		entry := Entry{Time: time.Now().Round(0), Trigger: t.ID, Event: Ended, Run: id}
+		_, _ = run.Recover(k.Data) // The run can have been cut off.
 		if result, err := run.Find(k.Data, id); err == nil {
 			entry.Status, entry.Reason = result.Status, result.Reason
 		} else if k.ending {

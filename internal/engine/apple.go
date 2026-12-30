@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"os"
 	"os/exec"
@@ -26,9 +27,13 @@ import (
 const (
 	labelProcess = "harbour.process"
 	labelRun     = "harbour.run"
+	labelHome    = "harbour.home" // The folder of the channels, because tests and other copies have their own.
 	namePrefix   = "harbour-"
 
 	maxSocketPath = 103 // A limit of macOS.
+
+	signaled   = 128 // Exit codes above this mean that a signal ended the program.
+	noticeTime = 2 * time.Second
 )
 
 // Apple uses Apple's container program, which runs each container in its own
@@ -192,6 +197,7 @@ func (a *Apple) Start(ctx context.Context, spec Spec) (Machine, error) {
 		"--memory", strconv.FormatInt(spec.Memory>>20, 10) + "M",
 		"--user", "0", "--workdir", "/",
 		"--label", labelRun + "=" + spec.ID,
+		"--label", labelHome + "=" + a.sockets,
 		"--label", labelProcess + "=" + strconv.Itoa(os.Getpid()),
 		"--mount", "type=bind,source=" + spec.Helper + ",target=" + filepath.Dir(HelperPath) + ",readonly",
 		"--entrypoint", HelperPath,
@@ -245,31 +251,86 @@ func (a *Apple) Exists(ctx context.Context, id string) (bool, error) {
 	return false, nil
 }
 
-func (a *Apple) Clean(ctx context.Context) (int, error) {
+func (a *Apple) Clean(ctx context.Context, alive func(string) bool) (int, error) {
+	if err := a.endStarts(ctx, alive); err != nil {
+		return 0, err
+	}
 	machines, err := a.list(ctx)
 	if err != nil {
 		return 0, err
 	}
 	removed := 0
 	for _, machine := range machines {
-		process, err := strconv.Atoi(machine.Configuration.Labels[labelProcess])
+		labels := machine.Configuration.Labels
+		process, err := strconv.Atoi(labels[labelProcess])
 		if err != nil || !strings.HasPrefix(machine.Configuration.ID, namePrefix) || process <= 0 {
 			continue // Someone else's machine.
 		}
-		if !errors.Is(syscall.Kill(process, 0), syscall.ESRCH) {
+		if labels[labelHome] == a.sockets {
+			if alive(labels[labelRun]) {
+				continue
+			}
+		} else if !errors.Is(syscall.Kill(process, 0), syscall.ESRCH) {
+			// It belongs to another copy of Harbour. The number of its process can
+			// be in use again, and then only that copy removes the machine.
 			continue
 		}
 		m := &appleMachine{engine: a, name: machine.Configuration.ID}
-		// A recipe can have 100 steps, so there are not more channels.
-		for door := range 100 {
-			m.sockets = append(m.sockets, a.socket(machine.Configuration.Labels[labelRun], door))
-		}
 		if err := m.Destroy(ctx); err != nil {
 			return removed, err
 		}
 		removed++
 	}
-	return removed, nil
+	return removed, a.closeChannels(alive)
+}
+
+// endStarts ends the commands of runs that were cut off while their machine was
+// starting. Otherwise the machine could appear after the cleanup.
+func (a *Apple) endStarts(ctx context.Context, alive func(string) bool) error {
+	out, err := exec.CommandContext(ctx, "/bin/ps", "-axww", "-o", "pid=,command=").Output()
+	if err != nil {
+		return fmt.Errorf("the processes could not be listed: %w", err)
+	}
+	for line := range strings.Lines(string(out)) {
+		number, command, _ := strings.Cut(strings.TrimSpace(line), " ")
+		id, mine := a.starts(strings.TrimSpace(command))
+		if process, err := strconv.Atoi(number); err == nil && mine && !alive(id) {
+			_ = syscall.Kill(process, syscall.SIGKILL) // It can have ended by itself.
+		}
+	}
+	return nil
+}
+
+// starts reports whether a command starts a machine of this copy of Harbour.
+func (a *Apple) starts(command string) (id string, mine bool) {
+	rest, ok := strings.CutPrefix(command, a.program+" run --detach --rm --name "+namePrefix)
+	if !ok || !strings.Contains(rest, " --label "+labelHome+"="+a.sockets+" --label ") {
+		return "", false
+	}
+	id, _, _ = strings.Cut(rest, " ")
+	return id, true
+}
+
+// closeChannels removes the channels of machines that no longer exist.
+func (a *Apple) closeChannels(alive func(string) bool) error {
+	entries, err := os.ReadDir(a.sockets)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil // No machine was ever started.
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name, isChannel := strings.CutSuffix(entry.Name(), ".sock")
+		end := strings.LastIndex(name, "-")
+		if !isChannel || end < 0 || alive(name[:end]) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(a.sockets, entry.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
 }
 
 type appleMachine struct {
@@ -308,11 +369,16 @@ func (m *appleMachine) Exec(ctx context.Context, c Command) (int, error) {
 		return 0, err
 	}
 	// The engine uses ordinary exit codes for its own failures. The result
-	// counts only if the machine is still there.
-	if !m.running(ctx) {
-		return 0, fmt.Errorf("the virtual machine stopped: %s", lastError(string(problems.data)))
+	// counts only if the machine is still there. A machine that dies ends its
+	// programs with a signal, and the engine can notice it a moment later.
+	for began := time.Now(); ; time.Sleep(100 * time.Millisecond) {
+		if !m.running(ctx) {
+			return 0, fmt.Errorf("the virtual machine stopped: %s", lastError(string(problems.data)))
+		}
+		if exit.ExitCode() <= signaled || time.Since(began) >= noticeTime {
+			return exit.ExitCode(), nil
+		}
 	}
-	return exit.ExitCode(), nil
 }
 
 func (m *appleMachine) running(ctx context.Context) bool {

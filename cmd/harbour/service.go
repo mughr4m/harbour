@@ -133,6 +133,9 @@ func stopCommand(args []string, stdout, stderr io.Writer) int {
 		} else if err != nil {
 			return problem(stderr, err)
 		}
+		if _, err := run.Recover(found.Data); err != nil {
+			fmt.Fprintln(stderr, "harbour: the result of a run could not be saved:", err)
+		}
 		for _, o := range active {
 			state := run.Interrupted // Without a result.
 			if result, err := run.Find(found.Data, o.ID); err == nil {
@@ -248,6 +251,7 @@ func serviceCommand(stderr io.Writer) int {
 	ctx, release := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer release()
 	work := service.Work{Data: data, Version: version, Log: stderr, Clean: leftovers(data)}
+	work.Recover = func() (int, error) { return run.Recover(data) }
 	work.Keeper = keeper(data, func(format string, args ...any) {
 		fmt.Fprintf(stderr, "%s %s\n", time.Now().Format("2006-01-02 15:04:05"), fmt.Sprintf(format, args...))
 	})

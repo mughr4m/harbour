@@ -41,7 +41,7 @@ func (f *fake) Capacity(context.Context) (engine.Capacity, error) {
 	return engine.Capacity{CPUs: 8, Memory: 16 << 30}, nil
 }
 func (f *fake) Image(context.Context, string, func()) (string, error) { return "sha256:test", nil }
-func (f *fake) Clean(context.Context) (int, error)                    { return 0, nil }
+func (f *fake) Clean(context.Context, func(string) bool) (int, error) { return 0, nil }
 func (f *fake) Start(_ context.Context, spec engine.Spec) (engine.Machine, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

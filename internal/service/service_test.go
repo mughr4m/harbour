@@ -359,6 +359,44 @@ func TestProblemsWithLeftovers(t *testing.T) {
 	}
 }
 
+func TestRunsThatWereCutOff(t *testing.T) {
+	log := &journal{}
+	var mu sync.Mutex
+	looks, cleans := 0, 0
+	work := Work{Data: t.TempDir(), Log: log, every: time.Hour, look: time.Millisecond, hang: time.Minute, quit: func() {}}
+	work.Clean = func(context.Context) (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		cleans++
+		return 0, nil
+	}
+	work.Recover = func() (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if looks++; looks == 3 {
+			return 1, nil
+		}
+		if looks > 4 {
+			return 0, errors.New("the disk is full")
+		}
+		return 0, nil
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	ended := make(chan error, 1)
+	go func() { ended <- work.Serve(ctx) }()
+	until(t, "several looks", func() bool { mu.Lock(); defer mu.Unlock(); return looks > 8 })
+	cancel()
+	if err := <-ended; err != nil {
+		t.Error(err)
+	}
+	if cleans != 2 { // At the start, and at once after a run was cut off.
+		t.Errorf("%d cleanups", cleans)
+	}
+	if text := log.String(); !strings.Contains(text, "result of 1 run that was cut off") || strings.Count(text, "the disk is full") != 1 {
+		t.Error(text)
+	}
+}
+
 func TestServiceThatHangsEndsItself(t *testing.T) {
 	quit, free := make(chan struct{}), make(chan struct{})
 	log := &journal{}
