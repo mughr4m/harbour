@@ -124,18 +124,27 @@ macOS protects some folders, such as Desktop, Documents and Downloads. The servi
 
 A recipe can suggest a schedule, but only `harbour trigger add` makes it active. See [the recipe format](docs/recipe.md#suggested-schedule).
 
+## Rules for every run
+
+These rules apply today:
+
+- Every run uses a new Linux virtual machine, which is destroyed when the run ends.
+- The internet is off, except for the sites that a step names in the recipe.
+- Every run has limits on processors, memory, disk, log size and time.
+- Harbour never stops to ask. A run that wants more than half of the computer's memory, or more processors than it has, does not start.
+- Harbour contains no telemetry and needs no account.
+
 ## Planned design
 
-- Every run uses new Linux virtual machines, which are destroyed when it ends. An option to run a trusted project without one is planned for later. It will be off by default and marked as unsafe.
-- The internet is off during a run, except for the sites that a step names in the recipe.
-- Deployment keys never enter a machine that runs tests.
-- Every run has limits on CPU, memory, disk, log size and time.
-- Several projects can run in parallel within a total limit that you set. Other work waits in a queue.
+Nothing in this list works yet:
+
+- You will set the total limit for all runs yourself, and choose which runs go first.
+- Harbour will deploy builds that passed. Deployment keys will never enter a machine that runs tests.
 - AI agents will have their own identities and permissions.
-- The first versions have no approval system and never stop to ask. A run that wants more than your limits does not start. Approval rules, with proof that a person agreed, are planned for after the first stable release.
-- Everything can be done from the terminal. A local dashboard will show live runs, logs and statistics, and let you cancel and rerun.
-- After the first release, `harbour scan` will look for leaked keys and unsafe packages, and later for risky code. Harbour will also suggest package updates and test each one. The scans will work without sending the code or its package names anywhere.
-- Harbour will contain no telemetry and will not need an account.
+- A local dashboard will show live runs, logs and statistics, and let you cancel and rerun. Everything will still be possible from the terminal.
+- `harbour scan` will look for leaked keys and unsafe packages, and later for risky code. Harbour will also suggest package updates and test each one. The scans will work without sending the code or its package names anywhere.
+- Approval rules, with proof that a person agreed, are planned for after the first stable release.
+- An option to run a trusted project without a virtual machine is planned for later. It will be off by default and marked as unsafe.
 
 Harbour is meant for one owner, their AI agents and their own repositories. Support for a small team may follow later. macOS on Apple silicon comes first, followed by Windows and Linux. Harbour will not host the projects it deploys.
 
@@ -143,14 +152,16 @@ Harbour will import GitHub Actions files as a draft recipe. It will not run them
 
 ## Roadmap
 
-Each stage is a [milestone](https://github.com/mughr4m/harbour/milestones), and each planned feature is an issue. There are no dates.
+Each stage is a [milestone](https://github.com/mughr4m/harbour/milestones), and each planned feature is an issue. The checkboxes in an issue show what already works. There are no dates.
+
+Harbour is in stage 3. The open decisions of stages 1 and 2 are made when the code needs them. Until the engines are compared, Harbour uses Apple's container program.
 
 | Stage | Goal |
 |---|---|
 | [1. Agree on the plan](https://github.com/mughr4m/harbour/milestone/1) | Record the main design decisions |
 | [2. VM engine trial](https://github.com/mughr4m/harbour/milestone/2) | Measure the candidate engines and choose one |
 | [3. First useful version](https://github.com/mughr4m/harbour/milestone/3) | Test uncommitted code with one command, released as 0.1.0 |
-| [4. The local hub](https://github.com/mughr4m/harbour/milestone/4) | Add parallel runs, a queue, profiles, triggers, a cache and the first scans |
+| [4. The local hub](https://github.com/mughr4m/harbour/milestone/4) | Add your own limits, priorities, profiles, more triggers, a cache and the first scans |
 | [5. Fast fixes](https://github.com/mughr4m/harbour/milestone/5) | Continue, inspect, compare and explain failed runs, find risky code and test package updates |
 | [6. Agents and records](https://github.com/mughr4m/harbour/milestone/6) | Add agent identities, permissions and signed records |
 | [7. GitHub and deployment](https://github.com/mughr4m/harbour/milestone/7) | Post results to GitHub and deploy approved builds |
