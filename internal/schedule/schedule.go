@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Ahmed Mughram
 // SPDX-License-Identifier: GPL-3.0-only
 
-// Package schedule reads the times at which something happens again and again,
+// Package schedule reads the times of recurring events,
 // such as "every 6h" or "0 2 * * *".
 package schedule
 

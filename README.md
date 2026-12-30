@@ -11,19 +11,19 @@
   <a href="https://github.com/mughr4m/harbour/actions/workflows/checks.yml"><img src="https://img.shields.io/github/actions/workflow/status/mughr4m/harbour/checks.yml?branch=main&amp;label=checks" alt="Status of the checks on main"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--only-466EFF" alt="License: GPL-3.0-only"></a>
   <a href="go.mod"><img src="https://img.shields.io/github/go-mod/go-version/mughr4m/harbour?label=go&amp;color=466EFF" alt="Go version from go.mod"></a>
-  <a href="#try-it"><img src="https://img.shields.io/badge/macOS-26%2B%20on%20Apple%20silicon-466EFF" alt="Runs on macOS 26 or later with Apple silicon"></a>
+  <a href="#getting-started"><img src="https://img.shields.io/badge/macOS-26%2B%20on%20Apple%20silicon-466EFF" alt="Runs on macOS 26 or later with Apple silicon"></a>
 </p>
 
 > [!NOTE]
 > Harbour is at an early stage. You can run a project and follow it in the live panel, and there is no release yet. The plans below may change.
 
-## What it is for
+## Overview
 
 CI/CD tools test code whenever it changes and publish the versions that pass. Most hosted services see code only after it has been pushed, and a script written for one project rarely works for the next. Harbour is being built to test code before it is committed, on hardware you already own, with one small file per project that lists the steps.
 
 People and AI agents will be able to send it code at any time, and it will deploy only the versions that pass your rules.
 
-## Try it
+## Getting started
 
 You need a Mac with Apple silicon and macOS 26 or later (tested on macOS 27), [Go](https://go.dev/) 1.27, and Apple's [container](https://github.com/apple/container) program, which runs the virtual machines.
 
@@ -35,7 +35,7 @@ make
 ./bin/harbour run path/to/your/project
 ```
 
-The project needs a `harbour.yml` file, which is described [below](#a-recipe). `harbour run` does the following:
+The project needs a `harbour.yml` file, which is described [below](#recipe-example). `harbour run` does the following:
 
 1. It copies the project with its uncommitted changes. Files that Git ignores stay behind, and so do files whose names look like secrets, such as `.env`.
 2. It starts a new Linux virtual machine without a network card and runs the steps in order, or at the same time where the recipe allows it. After a step fails, no other step starts.
@@ -51,7 +51,7 @@ A recipe can take steps from [parts](docs/recipe.md#parts), which are files in t
 
 `harbour check` reads a recipe without running it. `harbour show` prints a finished run again, and `harbour files` lists or copies its files. `harbour wait` waits for a run and ends with its exit code, and `harbour cancel` stops a run and removes its virtual machine. [States of a run](docs/runs.md) describes both and lists what can become of a run. These commands have a `--json` option for scripts, and `harbour help` lists the exit codes.
 
-## The live panel
+## Live panel
 
 `harbour` without a command opens the same panel for all runs on the computer. It looks like the setup utility of a BIOS.
 
@@ -76,11 +76,11 @@ A run is a process of its own, so it goes on when the panel or the terminal is c
 
 The panel fits a window of 80 columns, works without a mouse, and shows a sign or a word beside each color. It leaves out colors when the `NO_COLOR` variable is set.
 
-## In the background
+## Background service
 
 `harbour start` sets up a small service on your Mac. It starts when you sign in and needs no administrator rights. The command lists every file and setting that it added, and `harbour stop` removes them again. The first time, macOS may tell you that a background item was added.
 
-The service starts runs on a [schedule](#on-a-schedule). It also cleans up after a crash. If the process of a run ends early, the service notices it within seconds, removes the virtual machine and saves a result with the status `interrupted`. That result shows which steps had passed. `harbour run` and the panel work without the service, and then the next run does this cleanup.
+The service starts runs on a [schedule](#schedules). It also cleans up after a crash. If the process of a run ends early, the service notices it within seconds, removes the virtual machine and saves a result with the status `interrupted`. That result shows which steps had passed. `harbour run` and the panel work without the service, and then the next run does this cleanup.
 
 - `harbour status` shows whether the service is running, which runs are active and why others wait.
 - `harbour stop` also ends all runs. Each has one minute to finish, or the time that you set with `--wait`, such as `--wait 10m`. After that it is stopped, its virtual machine is removed, and its result says `interrupted`. A run that is still waiting ends at once.
@@ -91,7 +91,7 @@ The service opens no network port and no socket, and it keeps no virtual machine
 
 Any program that runs under your account can start and stop Harbour and change its triggers, including an AI agent.
 
-## When runs have to wait
+## Queue and resource limits
 
 Several runs can go on at the same time. A run that does not fit beside the others waits, and `harbour status` and the panel show the reason:
 
@@ -103,7 +103,7 @@ The run that was started first goes first, even if a later one would fit now. If
 
 When less than 1 GB is left during a run, for example because another program filled the disk, Harbour ends the run with the status `error`. This leaves enough space to save its result.
 
-## On a schedule
+## Schedules
 
 A trigger tells the background service when to test a project. This one runs every night at 02:00:
 
@@ -115,7 +115,7 @@ The times are `every 6h` (with `m`, `h` or `d`), or the five fields of cron: min
 
 - Each run tests the files that are in the folder at that moment, including uncommitted changes. It has the same limits and sites as a run that you start yourself.
 - Harbour does not wake the Mac. If times pass while it sleeps or is off, one run makes up for all of them afterwards. With `--missed skip` they are left out.
-- A run that does not fit beside the others [waits](#when-runs-have-to-wait). If the last run of the same trigger is still active, the new one is skipped. A trigger starts at most 4 runs in an hour, or the number after `--most`.
+- A run that does not fit beside the others [waits](#queue-and-resource-limits). If the last run of the same trigger is still active, the new one is skipped. A trigger starts at most 4 runs in an hour, or the number after `--most`.
 - `harbour trigger` lists the triggers with their next time and last result. `harbour trigger test` shows more of the next times, and `harbour trigger log` shows every start and every skipped time with the reason.
 - `harbour trigger pause` stops all automatic starts until `harbour trigger resume`. Runs that you start yourself still work.
 - When clocks change, a time that does not exist runs right after the change, and a time that occurs twice runs once.
@@ -124,7 +124,7 @@ macOS protects some folders, such as Desktop, Documents and Downloads. The servi
 
 A recipe can suggest a schedule, but only `harbour trigger add` makes it active. See [the recipe format](docs/recipe.md#suggested-schedule).
 
-## Rules for every run
+## Isolation and limits
 
 These rules apply today:
 
@@ -171,7 +171,7 @@ Harbour is in stage 3. The open decisions of stages 1 and 2 are made when the co
 
 Ideas without a planned stage are in [Later](https://github.com/mughr4m/harbour/milestone/11).
 
-## A recipe
+## Recipe example
 
 Each project carries a `harbour.yml` file in its root folder. [The recipe format](docs/recipe.md) lists every key. It may still change before the first release. Editors can complete and check the file with a [JSON Schema](docs/recipe.md#editor-support).
 
@@ -188,7 +188,7 @@ steps:
     reports: [junit.xml]
 ```
 
-## Take part
+## Contributing
 
 Anyone can [open an issue](https://github.com/mughr4m/harbour/issues) or [start a discussion](https://github.com/mughr4m/harbour/discussions). Comments on the [design issues](https://github.com/mughr4m/harbour/issues?q=is%3Aissue+is%3Aopen+label%3Adesign) are especially useful now, while the code is new. Code changes are by invitation, as explained in [CONTRIBUTING.md](CONTRIBUTING.md).
 

@@ -8,7 +8,7 @@ title=${1:-}
 types='build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test'
 
 if ! printf '%s\n' "$title" | grep -Eq "^($types)(\([a-z0-9-]+\))?!?: [^ ].*$"; then
-  echo "The title must look like 'fix: stop logs at the limit'." >&2
+  echo "The title must look like 'fix(run): enforce the log size limit'." >&2
   echo "Allowed types: $(printf '%s' "$types" | tr '|' ' ')" >&2
   exit 1
 fi
