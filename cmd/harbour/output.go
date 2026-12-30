@@ -123,7 +123,7 @@ func (p *printer) versions(result *run.Result) {
 			line = p.paint("31", "✗ "+line)
 		}
 		fmt.Fprintln(p.out, line)
-		kept += len(one.Files)
+		kept += len(one.Left())
 	}
 	for _, name := range result.NotRun {
 		fmt.Fprintln(p.out, p.paint("2", "- "+name+" (not run)"))
@@ -156,12 +156,14 @@ func (p *printer) one(result *run.Result) {
 		fmt.Fprintln(p.out)
 	}
 	p.tests(result.Tests)
-	if len(result.Files) > 0 {
+	if left := result.Left(); len(left) == 0 && len(result.Files) > 0 {
+		fmt.Fprint(p.out, "The kept files expired or were deleted.\n\n")
+	} else if len(left) > 0 {
 		var size int64
-		for _, file := range result.Files {
+		for _, file := range left {
 			size += file.Bytes
 		}
-		fmt.Fprintf(p.out, "Kept %s (%s). To copy them: harbour files --to <folder> %s\n\n", phrase.Count(len(result.Files), "file"), phrase.Size(size), result.ID)
+		fmt.Fprintf(p.out, "Kept %s (%s). To copy them: harbour files --to <folder> %s\n\n", phrase.Count(len(left), "file"), phrase.Size(size), result.ID)
 	}
 	p.outcome(result)
 	if result.Folder != "" {

@@ -783,11 +783,20 @@ func (m *model) drawText(c *canvas, a area) {
 		if o.Result != nil {
 			var all int64
 			for _, file := range o.Result.Files {
-				all += file.Bytes
-				name := ansi.Truncate(clean(file.Path), width-14, "…")
-				lines = append(lines, "  "+name+" "+paint(m.theme.faint, strings.Repeat(".", max(width-14-ansi.StringWidth(name), 0)))+fmt.Sprintf(" %9s", phrase.Size(file.Bytes)))
+				size := phrase.Size(file.Bytes)
+				if file.Removed {
+					size = "removed"
+				} else {
+					all += file.Bytes
+				}
+				path := clean(file.Path)
+				if file.Pinned {
+					path = "[pinned] " + path
+				}
+				name := ansi.Truncate(path, width-14, "…")
+				lines = append(lines, "  "+name+" "+paint(m.theme.faint, strings.Repeat(".", max(width-14-ansi.StringWidth(name), 0)))+fmt.Sprintf(" %9s", size))
 			}
-			head = "   " + paint(m.theme.label, phrase.Count(len(o.Result.Files), "file")+", "+phrase.Size(all))
+			head = "   " + paint(m.theme.label, phrase.Count(len(o.Result.Left()), "file")+", "+phrase.Size(all))
 		}
 	default:
 		head = m.line(m.stepEntry(o, l, m.shown(l)), min(ansi.StringWidth(r.name), a.width/3), a.width)

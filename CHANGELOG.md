@@ -8,6 +8,7 @@ This file lists the changes that users will notice. The format follows [Keep a C
 
 - `harbour run` tests a project, with its uncommitted changes, in a new virtual machine on a Mac with Apple silicon. The machine has no network, except for the sites that a step names, and is removed after the run
 - A step can keep files, which `harbour files` lists and copies. It can also name test reports, and Harbour then lists the failed tests
+- Kept files expire 30 days after the start of their run. `harbour files --pin` protects a file and its run, `--unpin` ends this, and `--delete` removes files at once
 - Steps that do not depend on each other can run at the same time. A step names the steps it waits for with `needs`
 - A recipe can list several versions of a tool, several images or several values of a variable. Harbour runs all steps once for each combination, in separate machines, and `exclude` leaves combinations out. `harbour run --only` runs one version
 - Steps that a recipe needs more than once can be in a file of the project, called a part. A step uses it with `use` and gives it checked inputs with `with`. The recipe must allow every site that the part reaches. `harbour.yml` and its parts cannot be links out of the project

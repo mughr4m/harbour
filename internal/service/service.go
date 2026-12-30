@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mughr4m/harbour/internal/phrase"
 	"github.com/mughr4m/harbour/internal/run"
 )
 
@@ -71,6 +72,7 @@ type Work struct {
 	Version string
 	Log     io.Writer
 	Clean   func(context.Context) (removed int, err error) // Removes leftover machines.
+	Expire  func() (removed int, err error)                // Removes kept files that are too old. It can be missing.
 	Recover func() (recovered int, err error)              // Saves results of runs that were cut off. It can be missing.
 	Keeper  Keeper                                         // Starts runs without a person. It can be missing.
 
@@ -190,7 +192,7 @@ func (w Work) serve(ctx context.Context) error {
 		w.quit()
 	})
 	defer watchdog.Stop()
-	last, trouble, unsaved := "", "", ""
+	last, trouble, unsaved, stuck := "", "", "", ""
 	var cleaned time.Time
 	for {
 		watchdog.Reset(w.hang)
@@ -218,6 +220,11 @@ func (w Work) serve(ctx context.Context) error {
 			if problem := w.clean(ctx); problem != last && ctx.Err() == nil {
 				if last = problem; problem != "" {
 					w.say("Leftover virtual machines could not be removed: %s", problem)
+				}
+			}
+			if problem := w.expire(); problem != stuck {
+				if stuck = problem; problem != "" {
+					w.say("Kept files that expired could not be removed: %s", problem)
 				}
 			}
 			cleaned = time.Now()
@@ -248,6 +255,20 @@ func (w Work) clean(ctx context.Context) string {
 	removed, err := w.Clean(ctx)
 	if removed > 0 {
 		w.say("Removed %d virtual machines that an interrupted run left behind.", removed)
+	}
+	if err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
+func (w Work) expire() string {
+	if w.Expire == nil {
+		return ""
+	}
+	removed, err := w.Expire()
+	if removed > 0 {
+		w.say("Removed %s that expired.", phrase.Count(removed, "kept file"))
 	}
 	if err != nil {
 		return err.Error()

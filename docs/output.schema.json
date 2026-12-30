@@ -204,7 +204,10 @@
         "step": { "description": "The step that made it.", "type": "string" },
         "bytes": { "description": "The size.", "type": "integer", "minimum": 0 },
         "sha256": { "description": "The checksum, calculated outside the virtual machine.", "type": "string", "pattern": "^[0-9a-f]{64}$" },
-        "executable": { "description": "Whether the file is a program.", "type": "boolean" }
+        "executable": { "description": "Whether the file is a program.", "type": "boolean" },
+        "pinned": { "description": "Whether the owner pinned the file. It then never expires.", "type": "boolean" },
+        "expires": { "description": "When the file can be removed. It is missing for a pinned or removed file.", "type": "string", "format": "date-time" },
+        "removed": { "description": "Whether the file is gone, because it expired or was deleted.", "type": "boolean" }
       }
     },
     "files": {

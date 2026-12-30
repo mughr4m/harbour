@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -183,18 +184,30 @@ func (r *runner) save() error {
 	if err := WriteJSON(filepath.Join(r.result.Folder, resultFile), r.result); err != nil {
 		return err
 	}
+	r.result.describe()
 	// What cannot be removed now is tried again by the next run.
-	_ = prune(filepath.Dir(r.result.Folder), keepRuns, keepBytes)
+	_, _ = Expire(r.Data, time.Now())
+	if release, err := lockFiles(r.Data); err == nil {
+		_ = prune(filepath.Dir(r.result.Folder), keepRuns, keepBytes)
+		release()
+	}
 	return nil
 }
 
 // prune removes the oldest ended runs until both limits are met. The newest one
 // always stays. The versions of a set are one run, and stay until all have ended.
+// Runs with a pinned file stay and do not count.
 func prune(folder string, most int, bytes int64) error {
 	sets, err := endedSets(folder)
 	if err != nil {
 		return err
 	}
+	sets = slices.DeleteFunc(sets, func(set []string) bool {
+		return slices.ContainsFunc(set, func(folder string) bool {
+			_, err := os.Stat(filepath.Join(folder, pinsFile))
+			return err == nil
+		})
+	})
 	sizes := make([]int64, len(sets))
 	var total int64
 	for i, set := range sets {

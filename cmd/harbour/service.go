@@ -278,6 +278,7 @@ func serviceCommand(stderr io.Writer) int {
 	defer release()
 	work := service.Work{Data: data, Version: version, Log: stderr, Clean: leftovers(data)}
 	work.Recover = func() (int, error) { return run.Recover(data) }
+	work.Expire = func() (int, error) { return run.Expire(data, time.Now()) }
 	work.Keeper = keeper(data, func(format string, args ...any) {
 		fmt.Fprintf(stderr, "%s %s\n", time.Now().Format("2006-01-02 15:04:05"), fmt.Sprintf(format, args...))
 	})

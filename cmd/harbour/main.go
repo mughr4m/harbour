@@ -40,6 +40,8 @@ Usage:
                                            Stop a run and remove its virtual machine
   harbour files [--json] [--to folder] [run]
                                            List or copy the files that a run kept
+  harbour files --pin, --unpin or --delete <files> [run]
+                                           Protect kept files from expiry, or delete them
   harbour start                            Install and start the background service
   harbour stop [--wait time]               End the background service and all runs
   harbour status [--json]                  Show the service and the active runs
@@ -63,6 +65,9 @@ A recipe can list several versions of a tool, and then runs once for each. With
 A recipe can use steps from other files, which are called parts. harbour parts
 downloads those of Git repositories, and so does harbour run. Later runs use the
 saved copy.
+
+Kept files expire 30 days after the start of their run, and pinned files stay.
+The options take a path or a pattern, such as dist, "*.log" or . for all files.
 
 In a terminal, harbour run opens the live panel. A run goes on when the panel is
 closed. With --plain, or when a program reads the output, it prints lines.

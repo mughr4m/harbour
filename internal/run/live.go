@@ -183,6 +183,7 @@ func look(folder string) *Overview {
 	switch err := readJSON(filepath.Join(folder, resultFile), result); {
 	case err == nil:
 		result.Folder = folder
+		result.describe()
 		o.Result, o.State = result, result.Status
 		if !planned {
 			o.Plan = Plan{Member: result.Member, ID: result.ID, Project: result.Project, Name: filepath.Base(result.Project), Image: result.Image, Started: result.Started}
