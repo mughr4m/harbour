@@ -47,6 +47,8 @@ A recipe can list several versions of a tool. Harbour then does this once for ea
 
 In a terminal, `harbour run` shows all of this live. When a program reads the output, or with `--plain`, it prints lines.
 
+A recipe can take steps from [parts](docs/recipe.md#parts), which are files in the project or in a public Git repository. `harbour run` downloads such a part once. `harbour parts` does this without a run, and shows what each part needs.
+
 `harbour check` reads a recipe without running it. `harbour show` prints a finished run again, and `harbour files` lists or copies its files. These commands have a `--json` option for scripts, and `harbour help` lists the exit codes.
 
 ## The live panel

@@ -308,3 +308,60 @@ func TestAlternate(t *testing.T) {
 		t.Errorf("got %s", got)
 	}
 }
+
+// Programs on this computer, such as Git, can use the gate for a short time.
+func TestListen(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, strings.Repeat("x", 100_000))
+	}))
+	defer server.Close()
+	port := server.Listener.Addr().(*net.TCPAddr).Port
+	get := func(ctx context.Context, public bool, most int64, host string) (int, *Gate, error) {
+		g := New([]recipe.Site{{Host: "example.com", Port: port}}, nil)
+		g.lookup = func(context.Context, string) ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+		}
+		if public {
+			g.public = func(netip.Addr) bool { return true }
+		}
+		address, err := g.Listen(ctx, most)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(address, "127.0.0.1:") {
+			t.Errorf("the gate listens at %s, where others can reach it", address)
+		}
+		if ctx.Err() != nil {
+			time.Sleep(50 * time.Millisecond)
+		}
+		transport := server.Client().Transport.(*http.Transport).Clone()
+		transport.Proxy = http.ProxyURL(&url.URL{Scheme: "http", Host: address})
+		defer transport.CloseIdleConnections()
+		response, err := (&http.Client{Transport: transport}).Get(fmt.Sprintf("https://%s:%d/", host, port))
+		if err != nil {
+			return 0, g, err
+		}
+		defer response.Body.Close()
+		body, err := io.ReadAll(response.Body)
+		return len(body), g, err
+	}
+	if n, _, err := get(t.Context(), true, 1<<20, "example.com"); n != 100_000 || err != nil {
+		t.Errorf("%d bytes, %v", n, err)
+	}
+	if n, g, err := get(t.Context(), true, 50_000, "example.com"); err == nil || n > 50_000 {
+		t.Errorf("over the limit: %d bytes, %v", n, err)
+	} else if _, received := g.Traffic(); received <= 50_000 {
+		t.Errorf("only %d bytes were counted", received)
+	}
+	if _, g, err := get(t.Context(), false, 1<<20, "example.com"); err == nil || len(g.Blocked()) != 1 || !strings.Contains(g.Blocked()[0].Reason, "private") {
+		t.Errorf("a private address: %v, %v", err, g.Blocked())
+	}
+	if _, g, err := get(t.Context(), true, 1<<20, "www.example.com"); err == nil || len(g.Blocked()) != 1 || g.Blocked()[0].Reason != NotNamed {
+		t.Errorf("another site: %v, %v", err, g.Blocked())
+	}
+	ended, end := context.WithCancel(t.Context())
+	end()
+	if _, _, err := get(ended, true, 1<<20, "example.com"); err == nil {
+		t.Error("the gate stayed open after its end")
+	}
+}

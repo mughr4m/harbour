@@ -64,6 +64,7 @@ type parser struct {
 	problems Problems
 	file     string // The file of a part. Empty for the recipe itself.
 	read     Reader
+	missing  []Origin         // Parts that have to be downloaded.
 	known    map[string]*part // Nil inside a part, which cannot use another one.
 	missed   bool             // A step names a part that does not exist.
 	listed   []string         // The variables with a list of values.
@@ -79,12 +80,21 @@ func Parse(data []byte, read Reader) (*Recipe, error) {
 	}
 	recipe := p.recipe(document)
 	if len(p.problems) > 0 {
-		slices.SortStableFunc(p.problems, func(a, b Problem) int {
-			return cmp.Or(strings.Compare(a.File, b.File), a.Line-b.Line, a.Column-b.Column)
-		})
-		return nil, p.problems
+		return nil, p.sorted()
 	}
 	return recipe, nil
+}
+
+// sorted returns the problems in the order of the files. If nothing is wrong
+// except that parts have to be downloaded, the error says which ones.
+func (p *parser) sorted() error {
+	slices.SortStableFunc(p.problems, func(a, b Problem) int {
+		return cmp.Or(strings.Compare(a.File, b.File), a.Line-b.Line, a.Column-b.Column)
+	})
+	if len(p.missing) == len(p.problems) {
+		return &Missing{Parts: p.missing, Problems: p.problems}
+	}
+	return p.problems
 }
 
 // document reads the one YAML document of a file, or notes why it cannot.

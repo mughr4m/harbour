@@ -4,12 +4,17 @@
 package run
 
 import (
+	"crypto/sha256"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/mughr4m/harbour/internal/recipe"
 )
 
 // The recipe is read outside the virtual machine, so a hostile project must not
@@ -48,7 +53,7 @@ func TestLoadParts(t *testing.T) {
 			}
 			done := make(chan error, 1)
 			go func() {
-				_, err := Load(project)
+				_, err := Load(project, t.TempDir())
 				done <- err
 			}()
 			select {
@@ -71,7 +76,57 @@ func TestLoadRefusesALinkedRecipe(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(project, "harbour.yml")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Load(project); err == nil || !strings.Contains(err.Error(), "leaves the project") {
+	if _, err := Load(project, t.TempDir()); err == nil || !strings.Contains(err.Error(), "leaves the project") {
 		t.Errorf("a recipe outside the project was read: %v", err)
+	}
+}
+
+// Only Prepare may use the network, and only for a recipe without mistakes.
+func TestPrepareDownloadsOnlyWhatIsNeeded(t *testing.T) {
+	project, data := t.TempDir(), t.TempDir()
+	write := func(more string) {
+		text := "version: 1\nimage: debian:13\nparts:\n  p: {git: https://parts.invalid/a, commit: 0123456789012345678901234567890123456789, file: p.yml}\nsteps: [{use: p}]\n" + more
+		if err := os.WriteFile(filepath.Join(project, "harbour.yml"), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	said := 0
+	say := func(string, ...any) { said++ }
+	var missing *recipe.Missing
+
+	write("")
+	if _, err := Load(project, data); !errors.As(err, &missing) {
+		t.Errorf("load: %v", err)
+	}
+	write("wrong: x\n")
+	if _, err := Prepare(t.Context(), project, data, say); said != 0 || err == nil || !strings.Contains(err.Error(), "unknown-key") {
+		t.Errorf("with a mistake: %v, %d messages", err, said)
+	}
+	write("")
+	if _, err := Prepare(t.Context(), project, data, say); said != 1 || err == nil || !strings.Contains(err.Error(), "could not be downloaded") {
+		t.Errorf("without a server: %v, %d messages", err, said)
+	}
+}
+
+// A part that was saved needs no server.
+func TestLoadUsesASavedPart(t *testing.T) {
+	project, data := t.TempDir(), t.TempDir()
+	origin := recipe.Origin{Repository: "https://parts.invalid/a", Commit: strings.Repeat("a1", 20), File: "p.yml"}
+	content := "version: 1\nsteps: [{name: Saved, run: ls}]\n"
+	hash := func(text string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(text))) }
+	if err := os.Mkdir(filepath.Join(data, "parts"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string]string{
+		filepath.Join(data, "parts", hash(origin.String())): hash(content) + "\n" + content,
+		filepath.Join(project, "harbour.yml"):               "version: 1\nimage: debian:13\nparts:\n  p: {git: " + origin.Repository + ", commit: " + origin.Commit + ", file: p.yml}\nsteps: [{name: A, use: p}]\n",
+	} {
+		if err := os.WriteFile(name, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, err := Load(project, data)
+	if err != nil || r.Steps[0].Name != "A: Saved" || r.Steps[0].Part != origin.String() {
+		t.Errorf("%+v, %v", r, err)
 	}
 }

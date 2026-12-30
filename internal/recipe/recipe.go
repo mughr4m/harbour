@@ -123,6 +123,18 @@ func (p Problem) String() string {
 	return text
 }
 
+// Missing means that a recipe has no mistake so far, but uses parts that have to
+// be downloaded.
+type Missing struct {
+	Parts    []Origin
+	Problems Problems
+}
+
+func (m *Missing) Error() string { return m.Problems.Error() }
+
+// Unwrap lets a caller treat it like any other problem.
+func (m *Missing) Unwrap() error { return m.Problems }
+
 // Problems is every mistake found in one reading.
 type Problems []Problem
 

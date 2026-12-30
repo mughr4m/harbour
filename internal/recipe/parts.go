@@ -18,48 +18,133 @@ import (
 )
 
 const (
-	maxParts  = 20
-	maxInputs = 50
-	maxInput  = 4096 // Bytes of one value.
+	maxParts   = 20
+	maxInputs  = 50
+	maxInput   = 4096 // Bytes of one value.
+	maxAddress = 300
 )
 
 var (
-	partKeys  = []string{"version", "name", "inputs", "steps"}
-	inputKeys = []string{"about", "type", "default", "options"}
-	useKeys   = []string{"name", "use", "with", "needs", "dir", "network", "root"}
+	partKeys   = []string{"version", "name", "inputs", "steps"}
+	inputKeys  = []string{"about", "type", "default", "options"}
+	originKeys = []string{"git", "commit", "file"}
+	useKeys    = []string{"name", "use", "with", "needs", "dir", "network", "root"}
 
-	partPattern   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,49}$`)
-	numberPattern = regexp.MustCompile(`^-?[0-9]{1,15}$`)
+	repositoryPattern = regexp.MustCompile(`^https://([^/@:]+)/([A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*)$`)
+	commitPattern     = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	partPattern       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,49}$`)
+	numberPattern     = regexp.MustCompile(`^-?[0-9]{1,15}$`)
 )
 
-// Reader returns the content of a file in the project, by its path with forward
-// slashes. It must refuse everything outside the project.
-type Reader func(name string) ([]byte, error)
+// Reader finds the files of parts. It never uses the network.
+type Reader interface {
+	// File returns a file of the project, by its path with forward slashes. It
+	// must refuse everything outside the project.
+	File(name string) ([]byte, error)
+	// Stored returns a file from a Git repository that was downloaded before. It
+	// returns ErrNotStored for any other.
+	Stored(origin Origin) ([]byte, error)
+}
+
+// ErrNotStored means that a file has to be downloaded first.
+var ErrNotStored = errors.New("the file was not downloaded yet")
+
+// Origin is a file in a public Git repository, at one commit. The number of a
+// commit is a checksum of its content, so the file can never change.
+type Origin struct {
+	Repository string `json:"git"`
+	Commit     string `json:"commit"`
+	File       string `json:"file"`
+}
+
+func (o Origin) String() string { return o.Repository + "@" + o.Commit + ":" + o.File }
+
+// Host is the site of the repository.
+func (o Origin) Host() string {
+	host, _, _ := strings.Cut(strings.TrimPrefix(o.Repository, "https://"), "/")
+	return host
+}
+
+// short is for messages.
+func (o Origin) short() string {
+	return strings.TrimPrefix(o.Repository, "https://") + "@" + o.Commit[:12] + ":" + o.File
+}
 
 // part is a file with steps that a recipe can use.
 type part struct {
-	file   string
-	inputs []input
+	file   string // As messages name it.
+	from   string // As the plan names it.
+	origin *Origin
+	inputs []Input
 	steps  []Step // With only their own variables, and names without a prefix.
 	used   bool
 	broken bool // Its mistakes are listed already.
 }
 
-// input is a value that a part asks for. Commands get it as a variable. It is
+// Input is a value that a part asks for. Commands get it as a variable. It is
 // never put into the text of a command.
-type input struct {
-	name     string
-	kind     string
-	value    string // The default.
-	required bool
-	options  []string
+type Input struct {
+	Name     string   `json:"name"`
+	About    string   `json:"about,omitempty"`
+	Type     string   `json:"type"`
+	Default  string   `json:"default"`
+	Required bool     `json:"required"`
+	Options  []string `json:"options,omitempty"`
+}
+
+// Part is what a part asks of the recipe that uses it.
+type Part struct {
+	Name    string   `json:"name"`
+	File    string   `json:"file,omitempty"`   // In the project.
+	Origin  *Origin  `json:"origin,omitempty"` // In a Git repository.
+	Inputs  []Input  `json:"inputs"`
+	Network []string `json:"network"`
+	Root    bool     `json:"root"`
+	Steps   []Step   `json:"steps"`
+}
+
+// Parts reads only the parts that a recipe names. They can be shown before a
+// step uses them.
+func Parts(data []byte, read Reader) ([]Part, error) {
+	p := &parser{read: read}
+	document := p.document(data, "the recipe")
+	var known map[string]*part
+	if document != nil {
+		if node := p.fields(document, "a recipe", recipeKeys)["parts"]; node != nil {
+			known = p.parts(node)
+		}
+	}
+	if len(p.problems) > 0 {
+		return nil, p.sorted()
+	}
+	parts := make([]Part, 0, len(known))
+	for _, name := range slices.Sorted(maps.Keys(known)) {
+		found := known[name]
+		part := Part{Name: name, Origin: found.origin, Inputs: found.inputs, Network: []string{}, Steps: found.steps}
+		if part.Inputs == nil {
+			part.Inputs = []Input{}
+		}
+		if found.origin == nil {
+			part.File = found.file
+		}
+		for _, step := range found.steps {
+			part.Root = part.Root || step.Root
+			for _, site := range step.Network {
+				if text := site.String(); !slices.Contains(part.Network, text) {
+					part.Network = append(part.Network, text)
+				}
+			}
+		}
+		parts = append(parts, part)
+	}
+	return parts, nil
 }
 
 // parts reads the files that the recipe names.
 func (p *parser) parts(node *yaml.Node) map[string]*part {
 	found := map[string]*part{}
 	if node.Kind != yaml.MappingNode || len(node.Content) == 0 {
-		p.add(node, "wrong-type", "\"parts\" must be a list of \"name: file\" lines", "Example: checks: ci/checks.yml")
+		p.add(node, "wrong-type", "\"parts\" must give each part a name", "Example: \"checks: ci/checks.yml\"")
 		return found
 	}
 	if len(node.Content)/2 > maxParts {
@@ -82,30 +167,38 @@ func (p *parser) parts(node *yaml.Node) map[string]*part {
 
 func (p *parser) part(node *yaml.Node) *part {
 	found := &part{broken: true}
-	name := p.line(node, "the file of a part")
-	if name == "" {
-		return found
-	}
-	clean := path.Clean(name)
-	if !inside(name) || path.Ext(clean) != ".yml" && path.Ext(clean) != ".yaml" {
-		p.add(node, "wrong-part", fmt.Sprintf("%q is not a YAML file inside the project", name), "Use a path such as ci/checks.yml, with forward slashes.")
-		return found
-	}
-	found.file = clean
 	if p.read == nil {
 		p.add(node, "wrong-part", "parts cannot be read here", "")
 		return found
 	}
-	data, err := p.read(clean)
-	if err != nil {
-		message, fix := fmt.Sprintf("the part %s cannot be read: %v", clean, err), ""
-		if errors.Is(err, fs.ErrNotExist) {
-			message, fix = fmt.Sprintf("the project has no file %s", clean), "The path starts in the folder of the recipe."
+	var data []byte
+	var err error
+	if node.Kind == yaml.MappingNode {
+		if found.origin = p.origin(node); found.origin == nil {
+			return found
 		}
-		p.add(node, "wrong-part", message, fix)
+		found.file, found.from = found.origin.short(), found.origin.String()
+		data, err = p.read.Stored(*found.origin)
+	} else {
+		if found.file = p.partFile(node); found.file == "" {
+			return found
+		}
+		found.from = found.file
+		data, err = p.read.File(found.file)
+	}
+	switch {
+	case errors.Is(err, ErrNotStored):
+		p.add(node, "missing-download", fmt.Sprintf("the part %s is not on this computer yet", found.file), "To download it and see what it needs: harbour parts")
+		p.missing = append(p.missing, *found.origin)
+		return found
+	case errors.Is(err, fs.ErrNotExist):
+		p.add(node, "wrong-part", fmt.Sprintf("the project has no file %s", found.file), "The path starts in the folder of the recipe.")
+		return found
+	case err != nil:
+		p.add(node, "wrong-part", fmt.Sprintf("the part %s cannot be read: %v", found.file, err), "")
 		return found
 	}
-	own := &parser{file: clean}
+	own := &parser{file: found.file}
 	if document := own.document(data, "the part"); document != nil {
 		own.content(document, found)
 	}
@@ -116,6 +209,61 @@ func (p *parser) part(node *yaml.Node) *part {
 	}
 	found.broken = len(own.problems) > 0
 	return found
+}
+
+// partFile reads the path of a part.
+func (p *parser) partFile(node *yaml.Node) string {
+	name := p.line(node, "the file of a part")
+	if name == "" {
+		return ""
+	}
+	clean := path.Clean(name)
+	if !inside(name) || path.Ext(clean) != ".yml" && path.Ext(clean) != ".yaml" {
+		p.add(node, "wrong-part", fmt.Sprintf("%q is not a YAML file inside the project", name), "Use a path such as ci/checks.yml, with forward slashes.")
+		return ""
+	}
+	return clean
+}
+
+// origin reads where a part in a Git repository is.
+func (p *parser) origin(node *yaml.Node) *Origin {
+	before := len(p.problems)
+	fields := p.fields(node, "a part", originKeys)
+	for _, key := range originKeys {
+		if fields[key] == nil && len(p.problems) == before {
+			p.add(node, "wrong-part", fmt.Sprintf("the part has no %q", key), "A part from a Git repository needs \"git\", \"commit\" and \"file\".")
+		}
+	}
+	if len(p.problems) > before {
+		return nil
+	}
+	var o Origin
+	if o.Repository = p.text(fields["git"], "the address of the repository"); o.Repository != "" && !isRepository(o.Repository) {
+		p.add(fields["git"], "wrong-part", fmt.Sprintf("%q is not the address of a public Git repository", o.Repository), "Use the form https://github.com/owner/name, without a user name or a port.")
+	}
+	// Not through text, because YAML can take some commits for numbers.
+	if o.Commit = fields["commit"].Value; fields["commit"].Kind != yaml.ScalarNode || !commitPattern.MatchString(o.Commit) {
+		p.add(fields["commit"], "wrong-commit", "\"commit\" must be the full number of a commit", "It has 40 characters, from 0 to 9 and a to f. A tag or a branch can change, so Harbour does not accept them.")
+	}
+	o.File = p.partFile(fields["file"])
+	if len(p.problems) > before {
+		return nil
+	}
+	return &o
+}
+
+func isRepository(address string) bool {
+	found := repositoryPattern.FindStringSubmatch(address)
+	if found == nil || len(address) > maxAddress {
+		return false
+	}
+	for name := range strings.SplitSeq(found[2], "/") {
+		if strings.Trim(name, ".") == "" {
+			return false
+		}
+	}
+	site, err := ParseSite(found[1])
+	return err == nil && site.Host == found[1] && !strings.HasPrefix(site.Host, "*")
 }
 
 // content reads the file of a part. It has steps and inputs, and nothing that
@@ -132,25 +280,25 @@ func (p *parser) content(node *yaml.Node, found *part) {
 	found.steps = p.steps(node, fields["steps"], nil, nil)
 	for i, step := range found.steps {
 		for _, in := range found.inputs {
-			if _, hidden := step.Env[in.name]; hidden {
-				p.add(fields["steps"].Content[i], "hidden-input", fmt.Sprintf("%q sets the variable %s, which is also an input", step.Name, in.name), "Give one of them another name.")
+			if _, hidden := step.Env[in.Name]; hidden {
+				p.add(fields["steps"].Content[i], "hidden-input", fmt.Sprintf("%q sets the variable %s, which is also an input", step.Name, in.Name), "Give one of them another name.")
 			}
 		}
 	}
 }
 
-func (p *parser) inputs(node *yaml.Node) []input {
+func (p *parser) inputs(node *yaml.Node) []Input {
 	if node.Kind != yaml.MappingNode || len(node.Content)/2 > maxInputs {
 		p.add(node, "wrong-type", fmt.Sprintf("\"inputs\" must be a list of at most %d inputs, each with its own lines", maxInputs), "Example: \"SCRIPT: {default: test}\"")
 		return nil
 	}
-	var inputs []input
+	var inputs []Input
 	for i := 0; i+1 < len(node.Content); i += 2 {
 		key, value := node.Content[i], node.Content[i+1]
 		switch {
 		case !envPattern.MatchString(key.Value):
 			p.add(key, "wrong-variable", fmt.Sprintf("%q cannot be the name of an input", key.Value), "Commands get an input as a variable, so use letters, digits and underscores.")
-		case slices.ContainsFunc(inputs, func(in input) bool { return in.name == key.Value }):
+		case slices.ContainsFunc(inputs, func(in Input) bool { return in.Name == key.Value }):
 			p.add(key, "repeated-key", fmt.Sprintf("%q appears twice in \"inputs\"", key.Value), "Keep one of them.")
 		default:
 			inputs = append(inputs, p.input(key.Value, value))
@@ -159,19 +307,19 @@ func (p *parser) inputs(node *yaml.Node) []input {
 	return inputs
 }
 
-func (p *parser) input(name string, node *yaml.Node) input {
-	in := input{name: name, kind: "text", required: true}
+func (p *parser) input(name string, node *yaml.Node) Input {
+	in := Input{Name: name, Type: "text", Required: true}
 	if node.Tag == "!!null" {
 		return in // Only the name: a text that must be given.
 	}
 	fields := p.fields(node, "an input", inputKeys)
 	if n := fields["about"]; n != nil {
-		p.text(n, "\"about\"")
+		in.About = p.line(n, "\"about\"")
 	}
 	if n := fields["type"]; n != nil {
-		if in.kind = n.Value; n.Kind != yaml.ScalarNode || !slices.Contains([]string{"text", "number", "bool"}, in.kind) {
+		if in.Type = n.Value; n.Kind != yaml.ScalarNode || !slices.Contains([]string{"text", "number", "bool"}, in.Type) {
 			p.add(n, "wrong-type", fmt.Sprintf("%q is not a type of input", n.Value), "Use text, number or bool.")
-			in.kind = "text"
+			in.Type = "text"
 		}
 	}
 	if n := fields["options"]; n != nil {
@@ -184,37 +332,37 @@ func (p *parser) input(name string, node *yaml.Node) input {
 					options = append(options, value)
 				}
 			}
-			in.options = options
+			in.Options = options
 		}
 	}
 	if n := fields["default"]; n != nil {
-		in.value, _ = p.value(n, in)
-		in.required = false
+		in.Default, _ = p.value(n, in)
+		in.Required = false
 	}
 	return in
 }
 
 // value reads a value for an input, as the variable will have it.
-func (p *parser) value(node *yaml.Node, in input) (string, bool) {
+func (p *parser) value(node *yaml.Node, in Input) (string, bool) {
 	value := node.Value
 	if node.Tag == "!!null" {
 		value = ""
 	}
 	switch {
 	case node.Kind != yaml.ScalarNode:
-		p.add(node, "wrong-input", fmt.Sprintf("the value of %s must be one value", in.name), "")
+		p.add(node, "wrong-input", fmt.Sprintf("the value of %s must be one value", in.Name), "")
 	case len(value) > maxInput || strings.ContainsRune(value, 0):
-		p.add(node, "wrong-input", fmt.Sprintf("the value of %s can have %d bytes and no zero byte", in.name, maxInput), "")
-	case in.kind == "number" && !numberPattern.MatchString(value):
-		p.add(node, "wrong-input", fmt.Sprintf("%s must be a whole number, and %q is not", in.name, value), "")
-	case in.kind == "bool" && !strings.EqualFold(value, "true") && !strings.EqualFold(value, "false"):
-		p.add(node, "wrong-input", fmt.Sprintf("%s must be true or false, and %q is not", in.name, value), "")
+		p.add(node, "wrong-input", fmt.Sprintf("the value of %s can have %d bytes and no zero byte", in.Name, maxInput), "")
+	case in.Type == "number" && !numberPattern.MatchString(value):
+		p.add(node, "wrong-input", fmt.Sprintf("%s must be a whole number, and %q is not", in.Name, value), "")
+	case in.Type == "bool" && !strings.EqualFold(value, "true") && !strings.EqualFold(value, "false"):
+		p.add(node, "wrong-input", fmt.Sprintf("%s must be true or false, and %q is not", in.Name, value), "")
 	default:
-		if in.kind == "bool" {
+		if in.Type == "bool" {
 			value = strings.ToLower(value)
 		}
-		if len(in.options) > 0 && !slices.Contains(in.options, value) {
-			p.add(node, "wrong-input", fmt.Sprintf("%q is not possible for %s", value, in.name), "Use one of: "+strings.Join(in.options, ", ")+".")
+		if len(in.Options) > 0 && !slices.Contains(in.Options, value) {
+			p.add(node, "wrong-input", fmt.Sprintf("%q is not possible for %s", value, in.Name), "Use one of: "+strings.Join(in.Options, ", ")+".")
 			return "", false
 		}
 		return value, true
@@ -267,7 +415,7 @@ func (p *parser) use(item *yaml.Node, fields map[string]*yaml.Node, name string,
 	steps := slices.Clone(found.steps)
 	for i := range steps {
 		step := &steps[i]
-		step.Part = found.file
+		step.Part = found.from
 		step.Name = name + ": " + step.Name
 		step.Dir = path.Join(dir, step.Dir)
 		step.Keep, step.Reports = below(dir, step.Keep), below(dir, step.Reports)
@@ -297,7 +445,7 @@ func below(dir string, patterns []string) []string {
 // replace them, and every version would test the same.
 func (p *parser) unlisted(use *yaml.Node, name string, found *part) {
 	for _, listed := range p.listed {
-		sets := slices.ContainsFunc(found.inputs, func(in input) bool { return in.name == listed }) ||
+		sets := slices.ContainsFunc(found.inputs, func(in Input) bool { return in.Name == listed }) ||
 			slices.ContainsFunc(found.steps, func(step Step) bool { _, ok := step.Env[listed]; return ok })
 		if sets {
 			p.add(use, "hidden-list", fmt.Sprintf("the recipe has a list of values for %s, and the part %q sets that variable itself", listed, name), "Give the variable in the recipe another name.")
@@ -309,7 +457,7 @@ func (p *parser) unlisted(use *yaml.Node, name string, found *part) {
 func (p *parser) with(use, node *yaml.Node, name string, found *part) map[string]string {
 	names := make([]string, len(found.inputs))
 	for i, in := range found.inputs {
-		names[i] = in.name
+		names[i] = in.Name
 	}
 	given := map[string]*yaml.Node{}
 	switch {
@@ -321,14 +469,14 @@ func (p *parser) with(use, node *yaml.Node, name string, found *part) map[string
 	}
 	values := make(map[string]string, len(names))
 	for _, in := range found.inputs {
-		switch value := given[in.name]; {
-		case slices.Contains(p.listed, in.name): // Refused already.
+		switch value := given[in.Name]; {
+		case slices.Contains(p.listed, in.Name): // Refused already.
 		case value != nil:
-			values[in.name], _ = p.value(value, in)
-		case in.required:
-			p.add(use, "missing-input", fmt.Sprintf("the part %q needs a value for %s", name, in.name), fmt.Sprintf("Add \"with: {%s: value}\" to this step.", in.name))
+			values[in.Name], _ = p.value(value, in)
+		case in.Required:
+			p.add(use, "missing-input", fmt.Sprintf("the part %q needs a value for %s", name, in.Name), fmt.Sprintf("Add \"with: {%s: value}\" to this step.", in.Name))
 		default:
-			values[in.name] = in.value
+			values[in.Name] = in.Default
 		}
 	}
 	return values

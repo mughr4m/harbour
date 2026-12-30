@@ -61,6 +61,7 @@ type Gate struct {
 	onBlock  func(Blocked)
 	sent     int64
 	received int64
+	most     int64 // Bytes that may arrive. 0 for no limit.
 }
 
 // New makes a gate for one step. onBlock is called the first time that each
@@ -88,6 +89,37 @@ func (g *Gate) Traffic() (sent, received int64) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.sent, g.received
+}
+
+// Listen offers the gate as a proxy to a program on this computer, until the
+// context ends, and returns its address. Other programs could use it in that
+// time, but it leads only to the named sites. After most bytes have arrived, all
+// connections end.
+func (g *Gate) Listen(ctx context.Context, most int64) (string, error) {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return "", err
+	}
+	g.most = most
+	context.AfterFunc(ctx, func() { listener.Close() })
+	open := make(chan struct{}, maxOpen)
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			open <- struct{}{}
+			go func() {
+				defer func() { <-open }()
+				defer conn.Close()
+				stop := context.AfterFunc(ctx, func() { conn.Close() })
+				defer stop()
+				g.answer(ctx, conn)
+			}()
+		}
+	}()
+	return listener.Addr().String(), nil
 }
 
 // Serve opens connections into the machine and answers what its programs ask
@@ -212,7 +244,10 @@ func target(request *http.Request) (string, int, error) {
 	return host, port, nil
 }
 
-var errPrivate = errors.New("private address")
+var (
+	errPrivate = errors.New("private address")
+	errTooMuch = errors.New("too much data")
+)
 
 // connect looks the name up itself and connects to exactly the address that it
 // checked, so a name cannot change between the check and the connection.
@@ -384,6 +419,9 @@ func (c *counted) Read(data []byte) (int, error) {
 	n, err := c.Conn.Read(data)
 	c.gate.mu.Lock()
 	c.gate.received += int64(n)
+	if c.gate.most > 0 && c.gate.received > c.gate.most {
+		n, err = 0, errTooMuch
+	}
 	c.gate.mu.Unlock()
 	return n, err
 }

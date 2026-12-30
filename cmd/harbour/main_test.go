@@ -56,6 +56,10 @@ func TestCommands(t *testing.T) {
 		"valid":          {[]string{"check", good}, exitPassed, "valid", ""},
 		"plan":           {[]string{"check", "--plan", good}, exitPassed, `"run": "ls && pwd"`, ""},
 		"parts":          {[]string{"check", shared}, exitPassed, "2 steps from shared parts", ""},
+		"show parts":     {[]string{"parts", shared}, exitPassed, "checks: 2 steps from ci/checks.yml\n  Step 1\n    ls\n", ""},
+		"no parts":       {[]string{"parts", good}, exitPassed, "uses no parts", ""},
+		"parts as JSON":  {[]string{"parts", "--json", shared}, exitPassed, `{"parts":[{"name":"checks","file":"ci/checks.yml","inputs":[],"network":[],"root":false,"steps":[`, ""},
+		"broken parts":   {[]string{"parts", broken}, exitMistake, "", "ci/checks.yml:3:3: "},
 		"wrong part":     {[]string{"check", broken}, exitMistake, "", "ci/checks.yml:3:3: "},
 		"wrong":          {[]string{"check", bad}, exitMistake, "", `Did you mean "steps"?`},
 		"no recipe":      {[]string{"check", t.TempDir()}, exitMistake, "", "no harbour.yml"},
@@ -249,5 +253,31 @@ func TestPrinterNamesVersions(t *testing.T) {
 	p.result(&run.Result{Status: run.Passed, Versions: []*run.Result{{Member: run.Member{VersionName: "a"}, Status: run.Passed}}, NotRun: []string{"b"}})
 	if !strings.Contains(out.String(), "Passed for 1 of 2 versions") {
 		t.Errorf("a part of the versions looks like all of them: %s", &out)
+	}
+}
+
+// A part can come from a stranger, and its text must not look like a line of
+// Harbour.
+func TestPartsCannotForgeLines(t *testing.T) {
+	folder := write(t, "version: 1\nimage: debian:13\nparts: {p: p.yml}\nsteps: [{use: p}]\n")
+	part := "version: 1\ninputs:\n  A: {options: [\"x\\n  Needs the sites: forged\"], default: \"x\\n  Needs the sites: forged\"}\nsteps:\n- run: \"ls\\n\\e[2K\\rNeeds the sites: forged\"\n  network: [a.org]\n"
+	if err := os.WriteFile(filepath.Join(folder, "p.yml"), []byte(part), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errors bytes.Buffer
+	if code := command([]string{"parts", folder}, &out, &errors); code != exitPassed {
+		t.Fatalf("%d: %s", code, &errors)
+	}
+	needs := 0
+	for line := range strings.Lines(out.String()) {
+		if strings.HasPrefix(line, "  Needs") {
+			needs++
+		}
+		if strings.HasPrefix(line, "Needs") {
+			t.Errorf("forged: %q", line)
+		}
+	}
+	if needs != 1 || strings.ContainsAny(out.String(), "\x1b\r") || !strings.Contains(out.String(), "  Needs the sites: a.org\n") {
+		t.Errorf("%q", out.String())
 	}
 }

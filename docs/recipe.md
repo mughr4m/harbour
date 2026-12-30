@@ -30,7 +30,7 @@ steps:
 | `exclude` | no | Combinations of listed values to leave out. See [Several versions](#several-versions) |
 | `network` | no | Sites for every step that does not have its own list |
 | `schedule` | no | A suggestion for when to run by itself. See [Suggested schedule](#suggested-schedule) |
-| `parts` | no | Files with steps that this recipe uses. See [Parts](#parts) |
+| `parts` | no | Files with steps that this recipe uses, from the project or from a Git repository. See [Parts](#parts) |
 | `steps` | yes | The steps. They run in this order, unless a step has `needs` |
 
 ## Keys of a step
@@ -128,12 +128,33 @@ steps:
     with: {SCRIPT: lint, LEVEL: 2}
 ```
 
-This recipe has four steps: `Web: Install`, `Web: Run`, `Server: Install` and `Server: Run`. `harbour check --plan` shows them with all their values.
+This recipe has four steps: `Web: Install`, `Web: Run`, `Server: Install` and `Server: Run`. `harbour check --plan` shows them with all their values, and `harbour parts` shows the inputs, sites and commands of each part.
 
 - A step with `use` can also have `name`, `with`, `needs`, `dir`, `network` and `root`. The paths of the part start in `dir`.
 - `needs: [Web]` waits for all steps of the part. The names inside a part cannot be used outside it.
 - A part has only `version`, `name`, `inputs` and `steps`. It cannot choose the image or the limits, and it cannot use another part.
 - The variables of the recipe's `env` reach the steps of a part too. An input with the same name wins. A part cannot set a variable for which the recipe lists several values.
+
+### Parts from a Git repository
+
+Several projects can share a part that is in a public Git repository:
+
+```yaml
+parts:
+  node:
+    git: https://github.com/owner/name
+    commit: 0123456789abcdef0123456789abcdef01234567
+    file: ci/node.yml
+```
+
+`commit` is the full number of a commit, with 40 characters. The number is a checksum of the content, so the part cannot change unless you change the recipe. A tag or a branch can move to other content, so Harbour does not accept one.
+
+`harbour parts` downloads the part and shows what it needs and which commands it has. Read them before the first run. `harbour run` also downloads a part that is missing. Harbour saves the file, and later runs need no network for it. `harbour check` never downloads anything.
+
+- A branch or a tag of the repository must contain the commit. GitHub also answers with commits from other people's copies of a repository, and Harbour refuses those.
+- The address must start with `https://`. Harbour sends no user name or password, so private repositories do not work yet.
+- Harbour reads the one file and never runs or unpacks the rest of the repository. It refuses links, files over 256 KB, addresses in a private network, and a repository that sends more than 50 MB or takes longer than 2 minutes.
+- For a commit in the middle of the history, Harbour has to download the list of all commits first. In a repository with a very long history that can go over the limit. The newest commit of a branch, or one with a tag, avoids it.
 
 ### Inputs
 
@@ -152,7 +173,7 @@ A command gets an input as a variable. Harbour never puts the value into the tex
 
 A part cannot give itself more access than the recipe allows. Every site that one of its steps names must also be in the `network` of the step that uses it, or in that of the recipe. Otherwise the recipe is refused, and the message names the missing sites. Each step of the part still reaches only the sites that it names itself. In the same way, a part with a `root: true` step needs `root: true` in the step that uses it.
 
-Harbour reads the recipe and its parts on your Mac. It refuses a file that is a link out of the project.
+These rules are the same for every part, wherever it comes from. Harbour reads the recipe and its parts on your Mac. It refuses a file that is a link out of the project.
 
 ## Several versions
 
