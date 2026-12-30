@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"net"
 	"os"
 	"os/exec"
@@ -147,6 +148,18 @@ func (a *Apple) Capacity(ctx context.Context) (Capacity, error) {
 	}
 	memory, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
 	return Capacity{CPUs: runtime.NumCPU(), Memory: memory}, err
+}
+
+func (a *Apple) Room(context.Context) (Room, error) {
+	room := Room{Disk: math.MaxInt64, LowMemory: lowMemory()}
+	for _, folder := range []string{a.data, a.sockets} {
+		var stat syscall.Statfs_t
+		if err := syscall.Statfs(folder, &stat); err != nil {
+			return Room{}, fmt.Errorf("%s: %w", folder, err)
+		}
+		room.Disk = min(room.Disk, int64(stat.Bavail)*int64(stat.Bsize))
+	}
+	return room, nil
 }
 
 func (a *Apple) Image(ctx context.Context, name string, download func()) (string, error) {

@@ -503,3 +503,127 @@ func TestVMCrash(t *testing.T) {
 		t.Errorf("channels were left behind: %v", left)
 	}
 }
+
+// Another program fills the disk during a run. Its data is on a small disk of its
+// own, so the disk of the computer stays as it is.
+func TestVMFullDisk(t *testing.T) {
+	if os.Getenv("HARBOUR_VM_TESTS") == "" {
+		t.Skip("set HARBOUR_VM_TESTS=1 to start real virtual machines")
+	}
+	base, err := os.MkdirTemp("/tmp", "hb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(base) })
+	image, data := filepath.Join(base, "d.sparseimage"), filepath.Join(base, "d")
+	system := func(args ...string) error {
+		out, err := exec.Command(args[0], args[1:]...).CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("%v: %w: %s", args, err, out)
+		}
+		return nil
+	}
+	if err := system("hdiutil", "create", "-quiet", "-size", "2800m", "-type", "SPARSE", "-fs", "APFS", "-volname", "harbour-test", image); err != nil {
+		t.Fatal(err)
+	}
+	if err := system("hdiutil", "attach", "-quiet", "-nobrowse", "-mountpoint", data, image); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := system("hdiutil", "detach", "-quiet", "-force", data); err != nil {
+			t.Error(err)
+		}
+	})
+	apple, err := engine.NewApple(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder := t.TempDir()
+	recipe := "version: 1\nimage: " + testImage + "\nlimits: {memory: 512MB, disk: 256MB}\nsteps: [{name: A, run: echo here}, {name: B, run: \"[ ! -e long ] || sleep 60\"}]"
+	if err := os.WriteFile(filepath.Join(folder, "harbour.yml"), []byte(recipe), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	filler := filepath.Join(data, "filler")
+	fill := func(megabytes int) { // Without a size, until nothing fits any more.
+		args := []string{"dd", "if=/dev/random", "of=" + filler, "bs=1m"}
+		if megabytes > 0 {
+			args = append(args, fmt.Sprintf("count=%d", megabytes))
+		}
+		if err := system(args...); (err != nil) != (megabytes == 0) {
+			t.Errorf("filling the disk: %v", err)
+		}
+	}
+	empty := func() { // The system gives the space back a moment later.
+		if err := os.Remove(filler); err != nil {
+			t.Fatal(err)
+		}
+		until(t, "the disk has space again", func() bool {
+			room, err := apple.Room(t.Context())
+			return err == nil && room.Disk > reserve+256<<20
+		})
+	}
+	start := func(emit func(Event)) *Result {
+		return Run(t.Context(), Options{Folder: folder, Data: data, Engine: apple, Emit: emit})
+	}
+	atB := func(do func()) func(Event) {
+		return func(e Event) {
+			if e.Source == Begin && e.Text == "B" {
+				go do()
+			}
+		}
+	}
+
+	first := start(nil)
+	if first.Status != Passed {
+		t.Fatalf("%s: %s", first.Status, first.Reason)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "long"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	second := start(atB(func() { fill(1900) }))
+	if second.Status != Broken || !strings.Contains(second.Reason, "almost full") {
+		t.Errorf("%s: %s", second.Status, second.Reason)
+	}
+	if saved, err := Find(data, second.ID); err != nil || saved.Status != Broken || saved.Steps[0].Status != Passed {
+		t.Errorf("the saved result is %+v, %v", saved, err)
+	}
+	third := start(nil)
+	if third.Status != Refused {
+		t.Errorf("with little space: %s: %s", third.Status, third.Reason)
+	}
+
+	// The disk is full before anyone can react.
+	empty()
+	filled := make(chan struct{})
+	fourth := start(atB(func() { fill(0); close(filled) }))
+	select {
+	case <-filled:
+	case <-time.After(20 * time.Second):
+		t.Fatalf("step B did not start: %s: %s", fourth.Status, fourth.Reason)
+	}
+	if fourth.Status == Passed || fourth.Status == Failed {
+		t.Errorf("%s: %s", fourth.Status, fourth.Reason)
+	}
+	if fifth := start(nil); fifth.Status == Passed || len(fifth.Steps) != 0 {
+		t.Errorf("on a full disk: %s: %s", fifth.Status, fifth.Reason)
+	}
+	for _, id := range []string{first.ID, second.ID} {
+		if saved, err := Find(data, id); err != nil || saved.ID != id {
+			t.Errorf("the history is not readable: %v", err)
+		}
+	}
+	empty()
+	if _, err := Recover(data); err != nil {
+		t.Error(err)
+	}
+	saved, err := Find(data, fourth.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Fprintf(t.Output(), "second: %s\nthird: %s\nfourth: %s, saved as %s: %s\n", second.Reason, third.Reason, fourth.Reason, saved.Status, saved.Reason)
+	for _, one := range []*Result{first, second, third, fourth} {
+		if exists, err := apple.Exists(t.Context(), one.ID); err != nil || exists {
+			t.Errorf("a machine is left: %v", err)
+		}
+	}
+}
