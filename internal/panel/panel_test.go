@@ -578,6 +578,15 @@ func TestRunThatNeverStarted(t *testing.T) {
 	}
 }
 
+func TestRunThatWasCutOff(t *testing.T) {
+	data := t.TempDir()
+	save(t, data, 1, "x", nil, &run.Result{Status: run.Interrupted, Reason: run.ErrInterrupted.Error(), Steps: []run.StepResult{{Name: "Build", Status: run.Interrupted}}})
+	m := newModel(Options{Data: data})
+	refresh(t, m)
+	m.width, m.height = 100, 30
+	has(t, m, "LOST", "Cut off.", "computer was stopped before")
+}
+
 func TestLongLog(t *testing.T) {
 	l := newLog(&run.Overview{Plan: run.Plan{Steps: []string{"A"}}, State: run.Running})
 	var events []run.Event

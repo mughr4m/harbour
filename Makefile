@@ -4,7 +4,7 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo unknown)
 HELPERS = internal/guest/bin/harbour-guest-linux-arm64 internal/guest/bin/harbour-guest-linux-amd64
 
-.PHONY: build helpers test test-vm check readme-logo clean
+.PHONY: build helpers test test-vm test-service check readme-logo clean
 
 build: helpers
 	go build -trimpath -ldflags '-X main.version=$(VERSION)' -o bin/harbour ./cmd/harbour
@@ -21,6 +21,11 @@ test: helpers
 # connection for the first download.
 test-vm: helpers
 	HARBOUR_VM_TESTS=1 go test -count=1 ./internal/run -run VM -v
+
+# These tests set up real background services on this Mac, with names and folders
+# of their own, and remove them again.
+test-service: helpers
+	HARBOUR_SERVICE_TESTS=1 go test -count=1 ./cmd/harbour -run 'System|StopEnds' -v
 
 check: helpers
 	test -z "$$(gofmt -l cmd internal)"

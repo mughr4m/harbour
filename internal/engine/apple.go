@@ -120,6 +120,21 @@ func (a *Apple) status(ctx context.Context) (data string, err error) {
 	return status.Paths.AppRoot, nil
 }
 
+// Running reports whether the engine's own service runs. It does not start it.
+func (a *Apple) Running(ctx context.Context) bool {
+	_, err := a.status(ctx)
+	return err == nil
+}
+
+// Supported reports whether this computer can run virtual machines.
+func (a *Apple) Supported(ctx context.Context) error {
+	out, err := exec.CommandContext(ctx, "/usr/sbin/sysctl", "-n", "kern.hv_support").Output()
+	if err != nil || strings.TrimSpace(string(out)) != "1" {
+		return errors.New("this computer cannot run virtual machines")
+	}
+	return nil
+}
+
 func (a *Apple) Capacity(ctx context.Context) (Capacity, error) {
 	out, err := exec.CommandContext(ctx, "/usr/sbin/sysctl", "-n", "hw.memsize").Output()
 	if err != nil {

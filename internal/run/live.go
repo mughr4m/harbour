@@ -19,10 +19,19 @@ import (
 	"time"
 )
 
-// States of a run that has no result.
+// States of a run that has no result. An interrupted run can have one.
 const (
 	Running     Status = "running"
-	Interrupted Status = "interrupted" // Its process ended without a result.
+	Interrupted Status = "interrupted" // It was cut off, and nobody asked for the end of this run.
+)
+
+// The reasons to end a run from outside. The context of the run ends with one of
+// them. A process that ended without a result also leaves an interrupted run.
+var (
+	canceled = &stopped{Canceled, "the run was stopped"}
+
+	ErrCanceled    error = canceled
+	ErrInterrupted error = &stopped{Interrupted, "the run was cut off, because Harbour or the computer was stopped"}
 )
 
 // Plan describes a run from its start, so that other programs can show it.
@@ -155,7 +164,7 @@ func (r *runner) takeRoom() (bool, error) {
 	if used > r.most {
 		return false, nil
 	}
-	return true, writeWhole(filepath.Join(r.result.Folder, roomFile), []byte(strconv.FormatInt(r.recipe.Limits.Memory, 10)))
+	return true, WriteWhole(filepath.Join(r.result.Folder, roomFile), []byte(strconv.FormatInt(r.recipe.Limits.Memory, 10)))
 }
 
 // Overview is a run as another program sees it.
@@ -168,11 +177,13 @@ type Overview struct {
 }
 
 // Stop asks the process of a run to end it.
-func (o *Overview) Stop() error {
+func (o *Overview) Stop() error { return o.signal(syscall.SIGINT) }
+
+func (o *Overview) signal(signal syscall.Signal) error {
 	if o.Process <= 1 || !locked(o.Folder) {
 		return errors.New("the run has already ended")
 	}
-	return syscall.Kill(o.Process, syscall.SIGINT)
+	return syscall.Kill(o.Process, signal)
 }
 
 // Watcher lists the runs. It reads the result of an ended run only once.
@@ -248,8 +259,8 @@ func readJSON(name string, value any) error {
 	return json.Unmarshal(data, value)
 }
 
-// writeWhole replaces a file in one step, so that nobody reads half of it.
-func writeWhole(name string, data []byte) error {
+// WriteWhole replaces a file in one step, so that nobody reads half of it.
+func WriteWhole(name string, data []byte) error {
 	file, err := os.CreateTemp(filepath.Dir(name), ".new-*")
 	if err != nil {
 		return err

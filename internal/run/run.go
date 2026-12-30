@@ -194,7 +194,10 @@ func (r *runner) conclude(ctx context.Context, err error) {
 	case errors.As(err, &outcome):
 		r.result.Status, r.result.Reason = outcome.status, outcome.reason
 	case ctx.Err() != nil:
-		r.result.Status, r.result.Reason = Canceled, "the run was stopped"
+		if !errors.As(context.Cause(ctx), &outcome) {
+			outcome = canceled
+		}
+		r.result.Status, r.result.Reason = outcome.status, outcome.reason
 	default:
 		r.result.Status, r.result.Reason = Broken, err.Error()
 	}
@@ -208,7 +211,7 @@ func (r *runner) start(ctx context.Context) error {
 	if err := r.allowed(ctx); err != nil {
 		return err
 	}
-	if removed, err := r.Engine.Clean(ctx); err != nil {
+	if removed, err := Clean(ctx, r.Data, r.Engine); err != nil {
 		return fmt.Errorf("machines of earlier runs could not be removed: %w", err)
 	} else if removed > 0 {
 		r.log.say("", "Removed %d virtual %s that an interrupted run left behind.", removed, plural(removed, "machine", "machines"))

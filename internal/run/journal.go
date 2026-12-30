@@ -176,7 +176,7 @@ func (r *runner) save() error {
 		if err != nil {
 			return err
 		}
-		if err := writeWhole(filepath.Join(r.result.Folder, "tests.json"), append(tests, '\n')); err != nil {
+		if err := WriteWhole(filepath.Join(r.result.Folder, "tests.json"), append(tests, '\n')); err != nil {
 			return err
 		}
 	}
@@ -184,7 +184,7 @@ func (r *runner) save() error {
 	if err != nil {
 		return err
 	}
-	if err := writeWhole(filepath.Join(r.result.Folder, "result.json"), append(data, '\n')); err != nil {
+	if err := WriteWhole(filepath.Join(r.result.Folder, "result.json"), append(data, '\n')); err != nil {
 		return err
 	}
 	return prune(filepath.Dir(r.result.Folder), keepRuns, keepBytes)
