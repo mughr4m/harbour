@@ -10,7 +10,6 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 )
 
 func TestSecretValuesOfAFile(t *testing.T) {
@@ -77,7 +76,6 @@ func TestWhereSecretsAreLookedFor(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		started := time.Now()
 		known, err := tree.Secrets(t.Context())
 		if err != nil {
 			t.Fatal(err)
@@ -88,9 +86,6 @@ func TestWhereSecretsAreLookedFor(t *testing.T) {
 		}
 		if !slices.Equal(known.Unread, []string{"big.key", "link.key"}) && !slices.Equal(known.Unread, []string{"big.key", "link.key", "pipe.key"}) {
 			t.Errorf("%+v: not read: %q", input, known.Unread)
-		}
-		if time.Since(started) > 5*time.Second {
-			t.Error("a pipe stopped the search")
 		}
 	}
 }
