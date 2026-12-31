@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mughr4m/harbour/internal/awake"
 	"github.com/mughr4m/harbour/internal/engine"
 	"github.com/mughr4m/harbour/internal/phrase"
 	"github.com/mughr4m/harbour/internal/recipe"
@@ -53,6 +54,7 @@ Usage:
   harbour start                            Install and start the background service
   harbour stop [--wait time]               End the background service and all runs
   harbour status [--json]                  Show the service and the active runs
+  harbour awake [on or off]                Show or change whether runs keep the computer awake
   harbour trigger                          List all triggers
   harbour trigger add [--schedule times] [options] [folder]
                                            Add a schedule for a project
@@ -92,6 +94,11 @@ The options take a path or a pattern, such as dist, "*.log" or . for all files.
 
 In a terminal, harbour run opens the live panel. A run goes on when the panel is
 closed. With --plain, or when a program reads the output, it prints lines.
+
+The computer does not go to sleep on its own while a run is active or waits for its
+turn. The display can still turn off, and closing the lid still causes sleep. A run
+that does not pass because of that ends as interrupted. harbour awake off allows
+sleep during runs.
 
 harbour start sets up a service that starts when you sign in, and lists what it
 added. A run does not need it. harbour stop removes all of that. It gives active
@@ -165,6 +172,8 @@ func command(args []string, stdout, stderr io.Writer) int {
 		return stopCommand(args[1:], stdout, stderr)
 	case "status":
 		return statusCommand(args[1:], stdout, stderr)
+	case "awake":
+		return awakeCommand(args[1:], stdout, stderr)
 	case "trigger":
 		return triggerCommand(args[1:], stdout, stderr)
 	case "service": // Used by the system, for the background service itself.
@@ -275,7 +284,8 @@ func runCommand(args []string, stdout, stderr io.Writer) int {
 	if *background != "" {
 		emit = nil
 	}
-	result := run.Run(ctx, run.Options{ID: *background, Folder: project, Input: input, Only: *only, Failed: *failed, Step: *step, All: *all, Trigger: *trigger, Data: data, Engine: apple, Emit: emit})
+	result := run.Run(ctx, run.Options{ID: *background, Folder: project, Input: input, Only: *only, Failed: *failed, Step: *step, All: *all, Trigger: *trigger, Data: data, Engine: apple, Emit: emit,
+		Awake: func() (func(), error) { return keepAwake(data) }, Slept: awake.Slept})
 	if *background == "" || result.Folder == "" && len(result.Versions) == 0 {
 		show.result(result)
 	}

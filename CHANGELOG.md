@@ -8,6 +8,7 @@ This file lists the changes that users will notice. The format follows [Keep a C
 
 - `harbour run` tests a project, with its uncommitted changes, in a new virtual machine on a Mac with Apple silicon. The machine has no network, except for the sites that a step names, and is removed after the run
 - `harbour init` drafts a recipe from the files of a project, for Go, Python and Node.js. `harbour run` offers the same draft if a project has no recipe
+- The computer does not go to sleep on its own while a run is active. `harbour awake off` turns this off. A run that does not pass because the computer slept anyway ends as `interrupted`
 - `harbour run --staged` tests only the staged changes, and `harbour run --commit` tests a commit, a branch or a tag, with the recipe from the same place
 - The result lists the sites that each step reached, with the number of connections and the data sent and received
 - A step whose network access stops ends with the status `error`, separate from a failed test

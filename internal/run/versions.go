@@ -246,6 +246,7 @@ func join(results []*Result) *Result {
 	order := []Status{Failed, Broken, Exceeded, Refused, Invalid, Interrupted, Canceled, Passed}
 	for _, one := range results {
 		whole.Waited = min(whole.Waited, one.Waited)
+		whole.Slept = whole.Slept || one.Slept
 		if end := one.Started.Add(time.Duration(one.Waited+one.Milliseconds) * time.Millisecond); end.After(ended) {
 			ended = end
 		}
@@ -272,7 +273,8 @@ func join(results []*Result) *Result {
 	case whole.Status == Canceled && len(bad) == len(results):
 		whole.Reason, whole.Canceled = first.Reason, first.Canceled
 	case whole.Status == Interrupted:
-		whole.Reason = ErrInterrupted.Error()
+		at := slices.IndexFunc(results, func(one *Result) bool { return one.Status == Interrupted })
+		whole.Reason = results[at].Reason
 	case len(bad) > 0:
 		whole.Reason = fmt.Sprintf("%d of %d versions did not pass: %s", len(bad), first.SetSize, strings.Join(bad, "; "))
 		if len(halted) > 0 {
