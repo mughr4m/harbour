@@ -73,7 +73,7 @@ func TestCommandsOpenNoConnection(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		{"version"}, {"help"}, {"check", project}, {"check", "--plan", project}, {"parts", project}, {"init", "--print", project},
-		{"show"}, {"show", "--log"}, {"show", "--json"}, {"files"}, {"status"}, {"wait"}, {"trigger"}, {"awake"}, {"export", filepath.Join(t.TempDir(), "all")},
+		{"show"}, {"show", "--log"}, {"show", "--json"}, {"files"}, {"status"}, {"wait"}, {"trigger"}, {"awake"}, {"connections", project}, {"connections", "--runs"}, {"export", filepath.Join(t.TempDir(), "all")},
 	} {
 		if out, code, killed := run(program, args...); killed || code < 0 || code == exitMistake {
 			t.Errorf("harbour %s: exit code %d, killed %t\n%s", strings.Join(args, " "), code, killed, out)
