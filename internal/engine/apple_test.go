@@ -8,9 +8,12 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -88,5 +91,50 @@ func TestCanceledStartFinishes(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(folder, "created")); err == nil {
 		t.Error("a machine was started after the cancel")
+	}
+}
+
+// A machine that is about to die refuses new programs while the engine still
+// lists it as running. The step must not count as failed.
+func TestExitCodeOfADyingMachine(t *testing.T) {
+	const refusal = `Error: failed to start process 1 in container harbour-a (cause: "container must be running")`
+	for name, test := range map[string]struct {
+		says  string
+		code  int // Of the command. The third look at the list shows a stopped machine.
+		looks int
+		want  string
+	}{
+		"refused":                  {refusal, 1, 3, "the virtual machine stopped"},
+		"refused after other text": {"some text" + refusal, 1, 3, "the virtual machine stopped"},
+		"killed":                   {"", 137, 3, "the virtual machine stopped"},
+		"failed step":              {"Error: a test failed", 1, 1, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			folder := t.TempDir()
+			script := fmt.Sprintf(`#!/bin/sh
+cd '%s'
+if [ "$1" = exec ]; then
+	cat says >&2
+	exit %d
+fi
+echo >> looks
+state=running
+[ "$(wc -l < looks)" -lt 3 ] || state=stopped
+echo '[{"configuration": {"id": "harbour-a"}, "status": {"state": "'$state'"}}]'
+`, folder, test.code)
+			program := filepath.Join(folder, "container")
+			if err := errors.Join(os.WriteFile(program, []byte(script), 0o755), os.WriteFile(filepath.Join(folder, "says"), []byte(test.says+"\n"), 0o644)); err != nil {
+				t.Fatal(err)
+			}
+			m := &appleMachine{engine: &Apple{program: program}, name: "harbour-a"}
+			code, err := m.Exec(t.Context(), Command{Args: []string{"true"}, Stdout: io.Discard})
+			if test.want == "" && (err != nil || code != test.code) || test.want != "" && (err == nil || !strings.Contains(err.Error(), test.want)) {
+				t.Errorf("exit code %d and %v", code, err)
+			}
+			looks, _ := os.ReadFile(filepath.Join(folder, "looks"))
+			if len(looks) != test.looks {
+				t.Errorf("%d looks at the list", len(looks))
+			}
+		})
 	}
 }

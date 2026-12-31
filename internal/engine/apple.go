@@ -441,15 +441,25 @@ func (m *appleMachine) Exec(ctx context.Context, c Command) (int, error) {
 	}
 	// The engine uses ordinary exit codes for its own failures. The result
 	// counts only if the machine is still there. A machine that dies ends its
-	// programs with a signal, and the engine can notice it a moment later.
+	// programs with a signal or refuses new ones, and the engine can list it as
+	// running for a moment longer.
+	doubtful := exit.ExitCode() > signaled || m.refused(string(problems.data))
 	for began := time.Now(); ; time.Sleep(100 * time.Millisecond) {
 		if !m.running(ctx) {
 			return 0, fmt.Errorf("the virtual machine stopped: %s", lastError(string(problems.data)))
 		}
-		if exit.ExitCode() <= signaled || time.Since(began) >= noticeTime {
+		if !doubtful || time.Since(began) >= noticeTime {
 			return exit.ExitCode(), nil
 		}
 	}
+}
+
+// refused reports whether a command ended with an error of the engine, which
+// names the machine. A program can print the same, and then only waits longer.
+func (m *appleMachine) refused(problems string) bool {
+	lines := strings.Split(strings.TrimSpace(problems), "\n")
+	last := lines[len(lines)-1]
+	return strings.Contains(last, "Error: ") && strings.Contains(last, m.name)
 }
 
 func (m *appleMachine) running(ctx context.Context) bool {
