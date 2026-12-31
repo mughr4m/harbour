@@ -214,7 +214,7 @@ func (t *Tree) Read(ctx context.Context, name string) ([]byte, error) {
 	name = path.Clean(filepath.ToSlash(name))
 	at, found := slices.BinarySearchFunc(t.files, name, func(file entry, name string) int { return strings.Compare(file.name, name) })
 	if !found {
-		return nil, fmt.Errorf("it is not in %s", t)
+		return nil, &missing{"it is not in " + t.String()}
 	}
 	if !strings.HasPrefix(t.files[at].mode, "100") {
 		return nil, fmt.Errorf("it is not a file in %s", t)
@@ -230,6 +230,12 @@ func (t *Tree) Read(ctx context.Context, name string) ([]byte, error) {
 	})
 	return content, err
 }
+
+// missing is the error for a file that the chosen state does not have.
+type missing struct{ text string }
+
+func (m *missing) Error() string        { return m.text }
+func (m *missing) Is(target error) bool { return target == fs.ErrNotExist }
 
 // String names the state for people.
 func (t *Tree) String() string {

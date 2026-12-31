@@ -192,7 +192,7 @@ const twoVersions = "version: 1\ntools: {python: [\"3.12\", \"3.13\"]}\nsteps: [
 func TestCheckNamesTheVersions(t *testing.T) {
 	var out, errors bytes.Buffer
 	code := command([]string{"check", write(t, twoVersions)}, &out, &errors)
-	want := "It runs 1 step for each of 2 versions:\n  python 3.12, with docker.io/library/python:3.12\n  python 3.13, with docker.io/library/python:3.13\n"
+	want := "It runs 1 step for each of 2 versions:\n  python 3.12, with docker.io/library/python:3.12\n  python 3.13, with docker.io/library/python:3.13\nThe content of 2 images can change later. To fix it: harbour lock\n"
 	if code != exitPassed || !strings.HasSuffix(out.String(), want) {
 		t.Errorf("%d %s %s", code, &out, &errors)
 	}

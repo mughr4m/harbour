@@ -33,6 +33,9 @@ type Recipe struct {
 	// Image gives the rest of the system.
 	MoreImages []string `json:"more_images,omitempty"`
 
+	// Locked holds the checksums from the lock file, by the name of the image.
+	Locked map[string]string `json:"locked,omitempty"`
+
 	Limits  Limits `json:"limits"`
 	History bool   `json:"history,omitempty"` // Copy the Git history as well.
 	Steps   []Step `json:"steps"`

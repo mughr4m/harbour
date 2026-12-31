@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -42,6 +43,7 @@ Usage:
   harbour init [--print] [--replace] [folder]
                                            Draft a recipe from the files of a project
   harbour check [--json] [--plan] [folder] Check the recipe without running it
+  harbour lock [folder]                    Fix the images of a recipe by their checksums
   harbour parts [--json] [folder]          Show the parts of a recipe and what they need
   harbour show [--json] [--log] [run]      Show a finished run, or its whole log
   harbour wait [--json] [run]              Wait for a run, show it and end with its exit code
@@ -72,6 +74,9 @@ number of a version, such as 20261230-101500-a1b2c3-02, stops only this version.
 harbour init reads files such as package.json and go.mod, and writes harbour.yml
 in the folder. It starts nothing from the project and needs no network. With
 --print, it only shows the draft. With --replace, it replaces a recipe.
+
+harbour lock writes harbour.lock next to the recipe, with the present checksum of
+each image. Later runs use exactly these images, until harbour lock runs again.
 
 A run tests the files of the project as they are, with uncommitted changes. With
 --staged it leaves out changes that are not staged, and with --commit it tests a
@@ -156,6 +161,8 @@ func command(args []string, stdout, stderr io.Writer) int {
 		return initCommand(args[1:], stdout, stderr)
 	case "check":
 		return checkCommand(args[1:], stdout, stderr)
+	case "lock":
+		return lockCommand(args[1:], stdout, stderr)
 	case "parts":
 		return partsCommand(args[1:], stdout, stderr)
 	case "show":
@@ -284,7 +291,7 @@ func runCommand(args []string, stdout, stderr io.Writer) int {
 	if *background != "" {
 		emit = nil
 	}
-	result := run.Run(ctx, run.Options{ID: *background, Folder: project, Input: input, Only: *only, Failed: *failed, Step: *step, All: *all, Trigger: *trigger, Data: data, Engine: apple, Emit: emit,
+	result := run.Run(ctx, run.Options{ID: *background, Folder: project, Input: input, Only: *only, Failed: *failed, Step: *step, All: *all, Trigger: *trigger, Data: data, Version: version, Engine: apple, Emit: emit,
 		Awake: func() (func(), error) { return keepAwake(data) }, Slept: awake.Slept})
 	if *background == "" || result.Folder == "" && len(result.Versions) == 0 {
 		show.result(result)
@@ -419,6 +426,12 @@ func checkCommand(args []string, stdout, stderr io.Writer) int {
 		}
 		if shared > 0 {
 			fmt.Fprintf(stdout, "%s from shared parts. To see them: harbour check --plan\n", phrase.Count(shared, "step"))
+		}
+		open := slices.DeleteFunc(read.Images(), func(name string) bool { return recipe.HasChecksum(read.Exact(name)) })
+		if len(open) == 0 {
+			fmt.Fprintln(stdout, "Every image is fixed by its checksum.")
+		} else {
+			fmt.Fprintf(stdout, "The content of %s can change later. To fix it: harbour lock\n", phrase.Count(len(open), "image"))
 		}
 		if read.Schedule != "" {
 			fmt.Fprintf(stdout, "It suggests the schedule %q, which starts nothing by itself. To accept it: harbour trigger add\n", read.Schedule)

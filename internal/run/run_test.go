@@ -43,6 +43,9 @@ type fake struct {
 	written   map[string]string            // What a script writes as its outputs.
 	outputs   map[string]string            // Of each file.
 	cut       chan struct{}                // Closed when the relay of the running step dies.
+	images    map[string]engine.Image      // On this computer. Without a value, every image is there.
+	registry  map[string]engine.Image      // What can be downloaded.
+	downloads []string
 }
 
 func (f *fake) Prepare(context.Context) error { return nil }
@@ -57,8 +60,31 @@ func (f *fake) Room(context.Context) (engine.Room, error) {
 	}
 	return f.room, nil
 }
-func (f *fake) Download(context.Context, string) error { return errors.New("no internet") }
+func (f *fake) Download(_ context.Context, name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.downloads = append(f.downloads, name)
+	image, ok := f.registry[name]
+	if !ok {
+		return errors.New("no internet")
+	}
+	f.images[name] = image
+	return nil
+}
 func (f *fake) Image(_ context.Context, name string) (engine.Image, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.images != nil {
+		image, ok := f.images[name]
+		if !ok {
+			return image, engine.ErrNoImage
+		}
+		if image.Part == "" {
+			wrong := &engine.ProcessorError{Image: name, Needed: "arm64", Has: []string{"amd64"}}
+			return image, fmt.Errorf("%w: %w", engine.ErrNoImage, wrong)
+		}
+		return image, nil
+	}
 	image := engine.Image{Checksum: "sha256:test", Env: map[string]string{"PATH": "/usr/local/bin:/bin", "LANG": "C"}}
 	if strings.Contains(name, "golang") {
 		image = engine.Image{Checksum: "sha256:go", Env: map[string]string{"PATH": "/go/bin:/usr/local/bin:/bin", "LANG": "D", "GOPATH": "/go"}}

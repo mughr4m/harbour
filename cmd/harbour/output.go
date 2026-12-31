@@ -198,9 +198,28 @@ func (p *printer) one(result *run.Result) {
 		fmt.Fprintf(p.out, "Kept %s (%s). To copy them: harbour files --to <folder> %s\n\n", phrase.Count(len(left), "file"), phrase.Size(size), result.ID)
 	}
 	p.outcome(result)
+	if result.Environment != nil {
+		fmt.Fprintln(p.out, p.paint("2", "Environment: "+environment(result)))
+	}
 	if result.Folder != "" {
 		fmt.Fprintln(p.out, p.paint("2", "Log: "+result.Folder+"/log.jsonl"))
 	}
+}
+
+// environment names the tools of a run, or its image if they are not known.
+func environment(result *run.Result) string {
+	var names []string
+	for _, tool := range result.Environment.Tools {
+		names = append(names, tool.Name+" "+tool.Version)
+	}
+	if len(names) == 0 {
+		names = []string{result.Image}
+	}
+	text := strings.Join(names, ", ") + " on " + result.Environment.Processor
+	if result.Environment.Fixed {
+		text += ", with images fixed by their checksums"
+	}
+	return text
 }
 
 // outcome is the last word on a run.

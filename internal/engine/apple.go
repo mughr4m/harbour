@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -180,7 +181,7 @@ func (a *Apple) Image(ctx context.Context, name string) (Image, error) {
 	out, err := a.run(ctx, "image", "inspect", name)
 	if err == nil {
 		var image Image
-		if image, err = readImage(name, out); err == nil {
+		if image, err = readImage(name, runtime.GOARCH, out); err == nil {
 			return image, nil
 		}
 	}
@@ -191,18 +192,20 @@ func (a *Apple) Image(ctx context.Context, name string) (Image, error) {
 }
 
 func (a *Apple) Download(ctx context.Context, name string) error {
-	if _, err := a.run(ctx, "image", "pull", "--progress", "none", "--platform", "linux/arm64", name); err != nil {
+	if _, err := a.run(ctx, "image", "pull", "--progress", "none", "--platform", "linux/"+runtime.GOARCH, name); err != nil {
 		return fmt.Errorf("the image %s could not be downloaded: %w", name, err)
 	}
 	return nil
 }
 
-func readImage(name string, text []byte) (Image, error) {
+func readImage(name, processor string, text []byte) (Image, error) {
 	var images []struct {
 		Configuration struct{ Descriptor struct{ Digest string } }
 		Variants      []struct {
+			Digest string
 			Config struct {
 				Architecture string
+				OS           string
 				Config       struct{ Env []string }
 			}
 		}
@@ -213,14 +216,28 @@ func readImage(name string, text []byte) (Image, error) {
 	if len(images) == 0 || images[0].Configuration.Descriptor.Digest == "" {
 		return Image{}, fmt.Errorf("the image %s has no checksum", name)
 	}
-	image := Image{Checksum: images[0].Configuration.Descriptor.Digest, Env: map[string]string{}}
+	image := Image{Checksum: images[0].Configuration.Descriptor.Digest, Processor: processor, Env: map[string]string{}}
+	wrong := &ProcessorError{Image: name, Needed: processor}
+	found := false
 	for _, variant := range images[0].Variants {
-		if variant.Config.Architecture == "arm64" {
-			for _, variable := range variant.Config.Config.Env {
-				name, value, _ := strings.Cut(variable, "=")
-				image.Env[name] = value
-			}
+		config := variant.Config
+		if config.OS != "linux" {
+			continue // Such as notes about how the image was built.
 		}
+		if config.Architecture != processor {
+			if !slices.Contains(wrong.Has, config.Architecture) {
+				wrong.Has = append(wrong.Has, config.Architecture)
+			}
+			continue
+		}
+		found, image.Part = true, variant.Digest
+		for _, variable := range config.Config.Env {
+			name, value, _ := strings.Cut(variable, "=")
+			image.Env[name] = value
+		}
+	}
+	if !found {
+		return Image{}, wrong
 	}
 	return image, nil
 }

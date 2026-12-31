@@ -44,6 +44,15 @@ func (r *Recipe) For(v Version) *Recipe {
 		}
 		one.Steps[i].Env = env
 	}
+	one.Locked = nil
+	for _, name := range one.Images() {
+		if checksum := r.Locked[name]; checksum != "" {
+			if one.Locked == nil {
+				one.Locked = map[string]string{}
+			}
+			one.Locked[name] = checksum
+		}
+	}
 	return &one
 }
 
