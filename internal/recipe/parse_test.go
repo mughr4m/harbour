@@ -282,6 +282,8 @@ func TestWidth(t *testing.T) {
 	}
 }
 
+// Reading stops soon after the last mistake that is shown. The number of
+// allocations shows this on every computer, also on a busy one.
 func TestManyWrongNeedsAreFast(t *testing.T) {
 	var text strings.Builder
 	text.WriteString("version: 1\nimage: debian:13\nsteps:\n")
@@ -295,12 +297,11 @@ func TestManyWrongNeedsAreFast(t *testing.T) {
 	if text.Len() > maxSize {
 		t.Fatalf("the recipe has %d bytes, so it was not read", text.Len())
 	}
-	start := time.Now()
 	if _, err := Parse([]byte(text.String()), nil); err == nil {
 		t.Fatal("wrong needs were accepted")
 	}
-	if took := time.Since(start); took > time.Second {
-		t.Errorf("it took %v", took)
+	if got := testing.AllocsPerRun(1, func() { _, _ = Parse([]byte(text.String()), nil) }); got > 50_000 {
+		t.Errorf("%.0f allocations", got)
 	}
 }
 

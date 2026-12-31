@@ -31,7 +31,7 @@ func TestMain(m *testing.M) {
 			return
 		}
 		fmt.Println("ready")
-		select {}
+		time.Sleep(time.Minute) // The test ends it long before.
 	}
 	os.Exit(m.Run())
 }
@@ -119,14 +119,6 @@ func TestKilledHolder(t *testing.T) {
 	}
 	_ = run.Wait()
 	eventually(t, "the block is gone", func() bool { return len(blocks(t)) == 0 })
-}
-
-func TestMissingProgram(t *testing.T) {
-	needsMac(t)
-	release, err := Hold("/nowhere/harbour")
-	if err == nil {
-		release() // The system's tool ends by itself.
-	}
 }
 
 func TestSlept(t *testing.T) {

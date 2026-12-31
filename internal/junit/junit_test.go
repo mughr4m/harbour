@@ -8,7 +8,6 @@ import (
 	"io"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/mughr4m/harbour/internal/logsafe"
 )
@@ -71,16 +70,27 @@ func TestRefusedReports(t *testing.T) {
 		"endless element": {io.MultiReader(strings.NewReader("<testsuite "), endless{}), "larger than"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			started := time.Now()
-			_, err := Parse(test.in, nil)
+			in := &counted{Reader: test.in}
+			_, err := Parse(in, nil)
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Errorf("%v", err)
 			}
-			if took := time.Since(started); took > 10*time.Second {
-				t.Errorf("it took %s", took)
+			if in.bytes > MaxSize+1 {
+				t.Errorf("%d bytes were read", in.bytes)
 			}
 		})
 	}
+}
+
+type counted struct {
+	io.Reader
+	bytes int
+}
+
+func (c *counted) Read(data []byte) (int, error) {
+	n, err := c.Reader.Read(data)
+	c.bytes += n
+	return n, err
 }
 
 type endless struct{}

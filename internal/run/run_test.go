@@ -222,6 +222,10 @@ func (f *fake) Exec(ctx context.Context, c engine.Command) (int, error) {
 	return 0, nil
 }
 
+// numbered makes the number of a run that sorts by its place in a test. Runs that
+// start in the same second would otherwise have no order.
+func numbered(place int) string { return NewID(time.Date(2026, 1, 1, 0, 0, place, 0, time.UTC)) }
+
 func project(t *testing.T, recipe string) string {
 	t.Helper()
 	folder := t.TempDir()
@@ -232,6 +236,7 @@ func project(t *testing.T, recipe string) string {
 }
 
 func TestOutcomes(t *testing.T) {
+	t.Parallel()
 	for name, test := range map[string]struct {
 		recipe string
 		want   Status
@@ -262,6 +267,7 @@ func TestOutcomes(t *testing.T) {
 		"many computer": {"limits: {cpus: 64}\nsteps: [{run: a}]", Refused, nil, "this computer has 8"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := &fake{}
 			result := Run(t.Context(), Options{Folder: project(t, test.recipe), Data: t.TempDir(), Engine: f})
 			if result.Status != test.want || !strings.Contains(result.Reason, test.reason) {

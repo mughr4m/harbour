@@ -25,7 +25,7 @@ type queued struct {
 func queue(t *testing.T, data string, second int, room engine.Room, recipe string) *queued {
 	t.Helper()
 	ctx, end := context.WithCancel(t.Context())
-	id := NewID(time.Date(2026, 1, 1, 0, 0, second, 0, time.UTC))
+	id := numbered(second)
 	q := &queued{&fake{room: room}, filepath.Join(data, "runs", id), end, make(chan *Result, 1)}
 	folder := project(t, recipe)
 	go func() { q.result <- Run(ctx, Options{ID: id, Folder: folder, Data: data, Engine: q.fake}) }()

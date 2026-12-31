@@ -103,7 +103,7 @@ func TestCancelAWaitingRun(t *testing.T) {
 func TestCancelAFrozenRun(t *testing.T) {
 	data := t.TempDir()
 	begin := func(second int, recipe string) string {
-		id := NewID(time.Date(2026, 1, 1, 0, 0, second, 0, time.UTC))
+		id := numbered(second)
 		command := inProcess(t, data, id, project(t, recipe))
 		done := make(chan struct{})
 		go func() { _ = command.Wait(); close(done) }()
