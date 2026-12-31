@@ -117,3 +117,12 @@ func BenchmarkOutput(b *testing.B) {
 		_, _ = s.Write(text)
 	}
 }
+
+// Projects print a lot, so an ordinary line may cost one allocation: its text.
+func TestLineCost(t *testing.T) {
+	text := []byte(strings.Repeat("an ordinary line with a\ttab\n", 100))
+	s := NewSplitter(NewSecrets([]string{"a-long-secret-value"}), func(string) {})
+	if got := testing.AllocsPerRun(10, func() { _, _ = s.Write(text) }); got > 100 {
+		t.Errorf("%.0f allocations for 100 lines", got)
+	}
+}

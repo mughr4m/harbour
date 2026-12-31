@@ -197,7 +197,7 @@ steps:
 
 ## Contributing
 
-Anyone can [open an issue](https://github.com/mughr4m/harbour/issues) or [start a discussion](https://github.com/mughr4m/harbour/discussions). Comments on the [design issues](https://github.com/mughr4m/harbour/issues?q=is%3Aissue+is%3Aopen+label%3Adesign) are especially useful now, while the code is new. Code changes are by invitation, as explained in [CONTRIBUTING.md](CONTRIBUTING.md).
+Anyone can [open an issue](https://github.com/mughr4m/harbour/issues) or [start a discussion](https://github.com/mughr4m/harbour/discussions). Comments on the [design issues](https://github.com/mughr4m/harbour/issues?q=is%3Aissue+is%3Aopen+label%3Adesign) are especially useful now, while the code is new. Code changes are by invitation, as explained in [CONTRIBUTING.md](CONTRIBUTING.md). Every change follows the [performance rules](docs/performance.md), which set budgets for the time that Harbour adds to a run.
 
 Report security problems privately by following [SECURITY.md](SECURITY.md).
 
