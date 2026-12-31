@@ -105,6 +105,25 @@ Commands with the option `--json` print one JSON object per line. [output.schema
 
 The `tests` of a result contain the number of passed, failed and skipped tests, and the first 50 failed tests with their message, file and duration.
 
+## Runs without a connection
+
+```sh
+harbour fetch
+harbour run --offline
+```
+
+`harbour fetch` downloads the images and the [shared parts](recipe.md#parts) of a recipe. It is the only step that needs a connection. If the project has a [lock file](recipe.md#fixed-images), it downloads exactly the listed content.
+
+With `--offline`, Harbour downloads nothing and opens no connection:
+
+- Before a virtual machine starts, Harbour lists every image and part that this computer does not have, and refuses the run.
+- The steps reach no site, not even those that the recipe names. The log says so, and the result lists what a step tried to reach. A step that must download packages fails.
+- The result has `"offline": true`.
+
+The option applies to one run. Runs that a schedule starts do not have it.
+
+Apple's container program runs as a service of its own. Harbour asks it for no download during such a run. If that program has never started on this computer, `harbour fetch` must run first, because the program also downloads a Linux kernel.
+
 ## Environment of a run
 
 The `environment` of a result says what the run used beside the files of the project:

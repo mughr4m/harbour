@@ -38,11 +38,12 @@ type background struct {
 type choice struct {
 	only, step  string
 	failed, all bool
+	offline     bool
 }
 
 func launch(folder string, chosen choice, input source.Input) (*background, error) {
 	id, ended := run.NewID(time.Now()), make(chan struct{})
-	command, reason, err := detach("run", "--background", id, "--only", chosen.only, "--step", chosen.step, fmt.Sprintf("--failed=%t", chosen.failed), fmt.Sprintf("--all=%t", chosen.all), "--commit", input.Commit, fmt.Sprintf("--staged=%t", input.Staged), folder)
+	command, reason, err := detach("run", "--background", id, "--only", chosen.only, "--step", chosen.step, fmt.Sprintf("--failed=%t", chosen.failed), fmt.Sprintf("--all=%t", chosen.all), fmt.Sprintf("--offline=%t", chosen.offline), "--commit", input.Commit, fmt.Sprintf("--staged=%t", input.Staged), folder)
 	if err != nil {
 		return nil, err
 	}

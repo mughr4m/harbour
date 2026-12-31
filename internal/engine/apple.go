@@ -43,6 +43,8 @@ const (
 // Apple uses Apple's container program, which runs each container in its own
 // virtual machine.
 type Apple struct {
+	Offline bool // Download nothing, also not what the engine itself needs.
+
 	program string
 	data    string // Where the engine keeps its machines.
 	sockets string // A private folder for the channels into the machines.
@@ -112,7 +114,11 @@ func (a *Apple) Prepare(ctx context.Context) error {
 	defer func() { a.listed.Store(<-listing) }()
 	status, err := a.status(ctx)
 	if err != nil {
-		if _, err := a.run(ctx, "system", "start", "--enable-kernel-install", "--timeout", "60"); err != nil {
+		kernel := "--enable-kernel-install"
+		if a.Offline {
+			kernel = "--disable-kernel-install"
+		}
+		if _, err := a.run(ctx, "system", "start", kernel, "--timeout", "60"); err != nil {
 			return fmt.Errorf("the virtual machine service did not start: %w", err)
 		}
 		if status, err = a.status(ctx); err != nil {

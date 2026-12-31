@@ -44,6 +44,9 @@ const (
 // NotNamed is the reason for a site that the recipe does not name.
 const NotNamed = "not named in the recipe"
 
+// Offline is the reason for every site of a run without a connection.
+const Offline = "this run is offline"
+
 // Blocked is a site that a step tried to reach without being allowed to.
 type Blocked struct {
 	Site   string `json:"site"`
@@ -61,7 +64,8 @@ type Traffic struct {
 
 // Gate lets one step reach the sites that its recipe names.
 type Gate struct {
-	sites []recipe.Site
+	sites   []recipe.Site
+	offline bool
 
 	// Tests replace these two.
 	lookup func(ctx context.Context, host string) ([]netip.Addr, error)
@@ -87,6 +91,13 @@ func New(sites []recipe.Site, onBlock func(Blocked)) *Gate {
 			return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 		},
 	}
+}
+
+// NewOffline makes a gate that lets nothing through.
+func NewOffline(onBlock func(Blocked)) *Gate {
+	g := New(nil, onBlock)
+	g.offline = true
+	return g
 }
 
 // Blocked lists the sites that were refused.
@@ -258,8 +269,16 @@ func (g *Gate) answer(ctx context.Context, conn net.Conn) {
 	site := net.JoinHostPort(host, strconv.Itoa(port))
 	allowed := slices.IndexFunc(g.sites, func(s recipe.Site) bool { return s.Allows(host, port) })
 	if allowed < 0 {
-		g.block(host, port, NotNamed)
-		reply(conn, http.StatusForbidden, fmt.Sprintf("Harbour blocked %s. The recipe does not name it for this step.", site))
+		reason := NotNamed
+		if g.offline {
+			reason = Offline
+		}
+		g.block(host, port, reason)
+		explain := "The recipe does not name it for this step."
+		if g.offline {
+			explain = "This run is offline."
+		}
+		reply(conn, http.StatusForbidden, fmt.Sprintf("Harbour blocked %s. %s", site, explain))
 		return
 	}
 	upstream, err := g.connect(ctx, host, port)

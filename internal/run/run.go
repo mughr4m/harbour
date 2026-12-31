@@ -62,6 +62,7 @@ type Result struct {
 	Environment   *Environment    `json:"environment,omitempty"`
 	Source        *source.Copy    `json:"source,omitempty"`
 	Started       time.Time       `json:"started"`
+	Offline       bool            `json:"offline,omitempty"`             // It opened no connection.
 	Partial       bool            `json:"partial,omitempty"`             // Only one step was chosen, with those that it needs.
 	Step          string          `json:"only_step,omitempty"`           // That step.
 	Trigger       int             `json:"trigger,omitempty"`             // The one that started it. A person started the others.
@@ -105,6 +106,7 @@ type Options struct {
 	Failed  bool         // Only the versions that did not pass the last time.
 	Step    string       // The name of the only step to run, with those that it needs. Empty for all.
 	All     bool         // Also the steps whose condition is not true.
+	Offline bool         // Open no connection. What is missing on this computer is listed before the start.
 	Trigger int          // The number of the trigger that starts it, if there is one.
 	Data    string       // Harbour's own folder.
 	Version string       // Of Harbour.
@@ -198,6 +200,7 @@ func Run(ctx context.Context, options Options) *Result {
 	}
 	defer r.common.close()
 	if err == nil {
+		r.common.needed = r.needed(r.recipe)
 		err = r.start(ctx)
 	}
 	if err == nil {
@@ -211,7 +214,7 @@ func newRunner(options Options) *runner {
 	return &runner{
 		Options: options, log: newJournal(options.Emit), common: &common{}, began: began,
 		asked:  func() {},
-		result: &Result{ID: options.ID, Started: began.UTC(), Trigger: options.Trigger, Partial: options.Step != "", Step: options.Step},
+		result: &Result{ID: options.ID, Started: began.UTC(), Trigger: options.Trigger, Partial: options.Step != "", Step: options.Step, Offline: options.Offline},
 	}
 }
 
@@ -279,6 +282,9 @@ func (c *common) prepare(ctx context.Context, r *runner) error {
 		return nil
 	}
 	if err := r.Engine.Prepare(ctx); err != nil {
+		return err
+	}
+	if err := c.present(ctx, r); err != nil {
 		return err
 	}
 	return both(ctx, func(ctx context.Context) error {
@@ -432,8 +438,11 @@ func (r *runner) load(ctx context.Context) error {
 		return err
 	}
 	r.common.tree = tree
-	found, err := prepare(ctx, project, r.Data, tree, say, withLock)
+	found, err := ready(ctx, project, r.Data, tree, r.Offline, say)
 	var problems recipe.Problems
+	if missing := new(stopped); errors.As(err, &missing) {
+		return err
+	}
 	if errors.As(err, &problems) {
 		r.result.Problems = problems
 		return stop(Invalid, "the recipe has %d %s", len(problems), phrase.Plural(len(problems), "mistake", "mistakes"))
@@ -478,12 +487,12 @@ func Load(project, data string) (*recipe.Recipe, error) {
 
 // Prepare is Load, and also downloads the parts that are missing. It does this
 // only for a recipe without mistakes.
-func Prepare(ctx context.Context, project, data string, input source.Input, say func(format string, args ...any)) (*recipe.Recipe, error) {
+func Prepare(ctx context.Context, project, data string, input source.Input, offline bool, say func(format string, args ...any)) (*recipe.Recipe, error) {
 	tree, err := source.Open(ctx, project, input)
 	if err != nil {
 		return nil, err
 	}
-	return prepare(ctx, project, data, tree, say, withLock)
+	return ready(ctx, project, data, tree, offline, say)
 }
 
 // Parts reads the parts that a recipe names, and downloads what is missing.

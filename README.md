@@ -48,6 +48,8 @@ A recipe can name [several tools](docs/recipe.md#several-tools), such as Python 
 
 `harbour lock` [fixes the images](docs/recipe.md#fixed-images) of a recipe by their checksums, so that every run uses the same tools.
 
+`harbour fetch` downloads what a recipe needs, and `harbour run --offline` then [opens no connection](docs/runs.md#runs-without-a-connection).
+
 A step can depend on [a condition](docs/recipe.md#steps-with-a-condition), so that slow tests run only after a change of their files. `harbour run --step Test` runs one step and those that it needs.
 
 The computer [stays awake](docs/runs.md#sleep-of-the-computer) while a run is active, and its display can turn off. `harbour awake off` changes that.
