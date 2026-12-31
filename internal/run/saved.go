@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -88,17 +87,7 @@ func Export(result *Result, target string) error {
 	if left == 0 {
 		return errors.New("no kept file is left, because they expired or were deleted")
 	}
-	entries, err := os.ReadDir(target)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	if len(entries) > 0 {
-		return fmt.Errorf("the folder %s is not empty. Name a new one", target)
-	}
-	if err := os.MkdirAll(target, 0o755); err != nil {
-		return err
-	}
-	root, err := os.OpenRoot(target)
+	root, err := emptyFolder(target, 0o755)
 	if err != nil {
 		return err
 	}

@@ -139,6 +139,29 @@ The `environment` of a result says what the run used beside the files of the pro
 
 The files of the project have a checksum of their own, in `source`. It covers the lockfiles of package managers too. A run that ends before its images are known has no `environment`.
 
+## Export of all data
+
+```sh
+harbour export ~/harbour-export
+```
+
+The command copies everything that Harbour has saved into a new folder, and changes nothing in Harbour itself. The export can contain private code and text from logs. Known secret values were already hidden when the logs were saved, as described in [Secret values in the log](#secret-values-in-the-log). Kept files are copied as the steps wrote them.
+
+| File | Content |
+|---|---|
+| `README.txt` | An explanation of the files. It is written last, so an export without it is not complete |
+| `runs.csv` | One line for each run, for a spreadsheet |
+| `runs/<run>/result.json` | The result, with the same fields as `harbour show --json` |
+| `runs/<run>/log.jsonl` | The log, one JSON object in each line |
+| `runs/<run>/tests.json` | The test results, if there are any |
+| `runs/<run>/files/` | The kept files that have not expired, under their own names |
+| `triggers.json`, `trigger-log.jsonl` | The schedules, and what they started or skipped |
+| `settings.json`, `colors` | The settings, if they were changed |
+
+Every kept file is compared with its checksum. If something is damaged, the command copies the rest, lists the problem and ends with an error. A run that is still active is left out. In `runs.csv`, a text that a spreadsheet would run as a formula begins with an apostrophe.
+
+Harbour has no database. The same files are in its own folder, `~/Library/Application Support/Harbour`, where kept files have their checksum as the name. That folder also holds locks, the state of the service, downloaded parts and prepared tools. All of them can be made again, so they are not exported.
+
 ## Files of a run
 
 Each run has a folder in `~/Library/Application Support/Harbour/runs`. The process of the run holds a lock on `run.json` while it is alive, and the system releases the lock even after a crash. This is how Harbour knows that a run without a result was cut off. The format of these files can still change before the first release, so scripts should use the `--json` options.
