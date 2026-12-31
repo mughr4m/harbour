@@ -134,6 +134,9 @@ func (r *runner) one(ctx context.Context, machine engine.Machine, at place) (res
 	result = StepResult{Name: r.recipe.Steps[at.at].Name, Status: Passed, Inputs: r.result.Steps[at.at].Inputs}
 	result.Began = started.Sub(r.result.Started).Milliseconds() - r.result.Waited
 	err = r.step(ctx, machine, at, &result)
+	if cut := r.cutBySleep(started, err); cut != nil {
+		err = stop(Interrupted, "the computer went to sleep during %q, and the step did not pass after that: %v", result.Name, cut)
+	}
 	result.Milliseconds = time.Since(started).Milliseconds()
 	if err != nil {
 		var outcome *stopped

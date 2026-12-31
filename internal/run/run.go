@@ -66,6 +66,7 @@ type Result struct {
 	Trigger       int             `json:"trigger,omitempty"`             // The one that started it. A person started the others.
 	Waited        int64           `json:"waited_milliseconds,omitempty"` // For other runs to end.
 	Milliseconds  int64           `json:"milliseconds"`                  // Without the time it waited.
+	Slept         bool            `json:"slept,omitempty"`               // The computer went to sleep during the run.
 	Steps         []StepResult    `json:"steps,omitempty"`
 	Tests         *Tests          `json:"tests,omitempty"`
 	Files         []File          `json:"files,omitempty"`
@@ -107,6 +108,12 @@ type Options struct {
 	Data    string       // Harbour's own folder.
 	Engine  engine.Engine
 	Emit    func(Event)
+
+	// Awake keeps the computer awake until the returned function is called. Slept
+	// reports whether it went to sleep after a time. Without them, a run does not
+	// care about sleep.
+	Awake func() (release func(), err error)
+	Slept func(after time.Time) bool
 }
 
 const (
@@ -148,6 +155,7 @@ type runner struct {
 	recipe *recipe.Recipe
 	common *common
 	began  time.Time           // Unlike the time in the result, it is safe against changes of the clock.
+	turn   time.Time           // When the wait for other runs was over.
 	helper string              // The folder of the helper program.
 	doors  int                 // The most steps that run at the same time.
 	tools  []string            // The files with the other tools.
@@ -170,6 +178,13 @@ func Run(ctx context.Context, options Options) *Result {
 	}
 	r := newRunner(options)
 	err := r.load(ctx)
+	if err == nil && r.Awake != nil {
+		if release, err := r.Awake(); err != nil {
+			r.log.say("", "The computer can go to sleep during this run: %v", err)
+		} else {
+			defer release()
+		}
+	}
 	if err == nil && (len(r.recipe.Versions) > 0 || r.Only != "" || r.Failed) {
 		return r.versions(ctx)
 	}
@@ -193,7 +208,7 @@ func newRunner(options Options) *runner {
 
 // end notes the outcome and saves the result.
 func (r *runner) end(ctx context.Context, err error) *Result {
-	r.conclude(ctx, err)
+	r.conclude(ctx, r.asleep(err))
 	r.result.Milliseconds = time.Since(r.began).Milliseconds() - r.result.Waited
 	if err := r.save(); err != nil && r.result.Status == Passed {
 		r.result.Status, r.result.Reason = Broken, "the result could not be saved: "+err.Error()
@@ -269,6 +284,7 @@ func (r *runner) finish(ctx context.Context) error {
 	defer func() { end(nil); listening.Wait() }()
 	err := r.waitOrHalt(ctx)
 	if err == nil {
+		r.turn = time.Now()
 		go r.watchRoom(ctx, end)
 		err = r.work(ctx)
 	}

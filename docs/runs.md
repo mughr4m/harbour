@@ -21,7 +21,7 @@ A run with a result:
 | `exceeded` | LIMIT | 4 | The run went over its time, memory or disk limit |
 | `error` | ERROR | 5 | Harbour, the virtual machine or its network access had a problem, or the disk of the computer was almost full |
 | `canceled` | STOPPED | 130 | Someone stopped the run |
-| `interrupted` | LOST | 130 | The run was cut off by a crash, a restart, a loss of power or `harbour stop` |
+| `interrupted` | LOST | 130 | The run was cut off by a crash, a restart, a loss of power, [sleep](#sleep-of-the-computer) or `harbour stop` |
 
 A step can also be `skipped`. It did not run, because an earlier step ended the run, its [condition](recipe.md#steps-with-a-condition) was not true, or `--step` chose another one. In the last two cases, the step has a `reason`.
 
@@ -47,6 +47,16 @@ A run tests one fixed copy of the project. Later changes do not reach it.
 - The log warns about names that differ only in the case of their letters, and about files that a sparse checkout leaves out.
 
 The result names the commit, the branch or tag, and a checksum of all copied files. The same files have the same checksum, whether they come from the folder or from a commit.
+
+## Sleep of the computer
+
+The computer does not go to sleep on its own while a run is active or waits for its turn. The display can still turn off. After the last run, the computer sleeps on its usual schedule.
+
+- `harbour awake off` allows sleep during runs, and `harbour awake on` prevents it again. The choice applies to all projects and to runs that start after it. `harbour awake` shows it.
+- Harbour uses `caffeinate`, a program of macOS, and needs no administrator rights. `pmset -g assertions` lists it with the name of the `harbour` program. The entry also disappears if a run is killed.
+- Closing the lid or choosing Sleep in the Apple menu still puts the computer to sleep. The machine stands still, and the run goes on after the computer wakes.
+- If a step does not pass and the computer slept during it, the run ends as `interrupted` and not as `failed`, because connections can break during sleep. A step that failed before the sleep still counts as failed.
+- The result has `slept: true` if the computer slept during the run, also if the run passed.
 
 ## Secret values in the log
 

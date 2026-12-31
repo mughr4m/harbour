@@ -48,6 +48,8 @@ A recipe can name [several tools](docs/recipe.md#several-tools), such as Python 
 
 A step can depend on [a condition](docs/recipe.md#steps-with-a-condition), so that slow tests run only after a change of their files. `harbour run --step Test` runs one step and those that it needs.
 
+The computer [stays awake](docs/runs.md#sleep-of-the-computer) while a run is active, and its display can turn off. `harbour awake off` changes that.
+
 In a terminal, `harbour run` shows all of this live. When a program reads the output, or with `--plain`, it prints lines.
 
 A step can hand [small values](docs/recipe.md#outputs), such as a version number, to later steps.

@@ -112,6 +112,7 @@
         "only_step": { "description": "The step that was chosen.", "type": "string" },
         "trigger": { "description": "The number of the trigger that started the run. It is missing if a person started it.", "type": "integer", "minimum": 0 },
         "waited_milliseconds": { "description": "How long the run waited for other runs.", "type": "integer", "minimum": 0 },
+        "slept": { "description": "Whether the computer went to sleep during the run.", "type": "boolean" },
         "milliseconds": { "description": "How long the run took, without the time that it waited.", "type": "integer", "minimum": 0 },
         "steps": { "description": "The steps in the order of the recipe.", "type": "array", "items": {"$ref": "#/definitions/step_result"} },
         "tests": { "description": "The test results of all steps together.", "allOf": [{"$ref": "#/definitions/tests"}] },
