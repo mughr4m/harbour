@@ -77,6 +77,7 @@ func choose(t *testing.T, folder string, input Input) (*Copy, map[string]string)
 }
 
 func TestUncommittedChanges(t *testing.T) {
+	t.Parallel()
 	folder := t.TempDir()
 	run(t, folder, "init", "-q", "-b", "main")
 	put(t, folder, map[string]string{".gitignore": "ignored/\n", "a.txt": "old", "gone.txt": "x", "sub/b.txt": "b"})
@@ -118,6 +119,7 @@ func TestUncommittedChanges(t *testing.T) {
 }
 
 func TestPlainFolderAndWorktree(t *testing.T) {
+	t.Parallel()
 	plain := t.TempDir()
 	put(t, plain, map[string]string{"a.txt": "a", "sub/.env.local": "x"})
 	result, files := write(t, plain)
@@ -139,6 +141,7 @@ func TestPlainFolderAndWorktree(t *testing.T) {
 }
 
 func TestLinksOutsideAreRefused(t *testing.T) {
+	t.Parallel()
 	for _, target := range []string{"/etc/hosts", "../secret", "sub/../../secret"} {
 		folder := t.TempDir()
 		if err := os.Symlink(target, filepath.Join(folder, "link")); err != nil {
@@ -153,6 +156,7 @@ func TestLinksOutsideAreRefused(t *testing.T) {
 
 // A repository must not be able to start a program on the host.
 func TestHostileRepository(t *testing.T) {
+	t.Parallel()
 	folder := t.TempDir()
 	mark := filepath.Join(t.TempDir(), "started")
 	script := filepath.Join(folder, "evil.sh")
@@ -182,6 +186,7 @@ func TestHostileRepository(t *testing.T) {
 }
 
 func TestFindRoot(t *testing.T) {
+	t.Parallel()
 	folder := t.TempDir()
 	put(t, folder, map[string]string{"harbour.yml": "", "a/b/c.txt": ""})
 	if root, err := FindRoot(filepath.Join(folder, "a/b"), "harbour.yml"); err != nil || root != folder {

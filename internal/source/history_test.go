@@ -81,6 +81,7 @@ func commit(t *testing.T, folder, name, text string) string {
 }
 
 func TestHistory(t *testing.T) {
+	t.Parallel()
 	folder := t.TempDir()
 	run(t, folder, "init", "-q", "-b", "main")
 	commit(t, folder, "old.pem", "a private key")
@@ -142,6 +143,7 @@ func TestHistory(t *testing.T) {
 }
 
 func TestHistoryOfUnusualRepositories(t *testing.T) {
+	t.Parallel()
 	main := t.TempDir()
 	run(t, main, "init", "-q", "-b", "main")
 	commit(t, main, "a.txt", "1")
@@ -182,6 +184,7 @@ func TestHistoryOfUnusualRepositories(t *testing.T) {
 }
 
 func TestHistoryIsRefused(t *testing.T) {
+	t.Parallel()
 	victim := t.TempDir()
 	run(t, victim, "init", "-q", "-b", "main")
 	secret := commit(t, victim, "secret.txt", "secret")
@@ -288,7 +291,7 @@ func TestHistoryIsRefused(t *testing.T) {
 	}
 }
 
-func TestHistoryLimit(t *testing.T) {
+func TestHistoryLimit(t *testing.T) { // It changes a limit, so no other test may run beside it.
 	folder := t.TempDir()
 	run(t, folder, "init", "-q", "-b", "main")
 	commit(t, folder, "a.txt", "a")
@@ -300,6 +303,7 @@ func TestHistoryLimit(t *testing.T) {
 }
 
 func TestBranchNames(t *testing.T) {
+	t.Parallel()
 	for name, want := range map[string]bool{
 		"refs/heads/main": true, "refs/heads/feature/ü-1": true,
 		"refs/heads/../../config": false, "refs/heads/../../../escape": false, "refs/heads//x": false, "refs/heads/": false,
@@ -313,6 +317,7 @@ func TestBranchNames(t *testing.T) {
 
 // The history must be copied without starting anything, too.
 func TestHistoryOfHostileRepository(t *testing.T) {
+	t.Parallel()
 	folder := t.TempDir()
 	mark := filepath.Join(t.TempDir(), "started")
 	put(t, folder, map[string]string{"evil.sh": "#!/bin/sh\ntouch '" + mark + "'\ncat\n", ".gitattributes": "* filter=evil diff=evil merge=evil\n"})
