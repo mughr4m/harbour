@@ -39,10 +39,12 @@ Usage:
   harbour run --failed [folder]            Run only the versions that did not pass last time
   harbour run --step <name> [folder]       Run one step and those that it needs
   harbour run --all [folder]               Run also the steps without changes
+  harbour run --offline [folder]           Open no connection, and list what is missing
   harbour run --staged or --commit <name>  Run only the staged changes, or a commit
   harbour init [--print] [--replace] [folder]
                                            Draft a recipe from the files of a project
   harbour check [--json] [--plan] [folder] Check the recipe without running it
+  harbour fetch [folder]                   Download what a run of the project needs
   harbour lock [folder]                    Fix the images of a recipe by their checksums
   harbour parts [--json] [folder]          Show the parts of a recipe and what they need
   harbour show [--json] [--log] [run]      Show a finished run, or its whole log
@@ -77,6 +79,10 @@ in the folder. It starts nothing from the project and needs no network. With
 
 harbour lock writes harbour.lock next to the recipe, with the present checksum of
 each image. Later runs use exactly these images, until harbour lock runs again.
+
+harbour fetch downloads the images and the shared parts of a recipe. A run with
+--offline then opens no connection. It lists what is missing before it starts, and
+its steps reach no site.
 
 A run tests the files of the project as they are, with uncommitted changes. With
 --staged it leaves out changes that are not staged, and with --commit it tests a
@@ -161,6 +167,8 @@ func command(args []string, stdout, stderr io.Writer) int {
 		return initCommand(args[1:], stdout, stderr)
 	case "check":
 		return checkCommand(args[1:], stdout, stderr)
+	case "fetch":
+		return fetchCommand(args[1:], stdout, stderr)
 	case "lock":
 		return lockCommand(args[1:], stdout, stderr)
 	case "parts":
@@ -226,6 +234,7 @@ func runCommand(args []string, stdout, stderr io.Writer) int {
 	failed := flags.Bool("failed", false, "")
 	step := flags.String("step", "", "")
 	all := flags.Bool("all", false, "")
+	offline := flags.Bool("offline", false, "")
 	staged := flags.Bool("staged", false, "")
 	commit := flags.String("commit", "", "")
 	trigger := flags.Int("trigger", 0, "") // Used by the background service.
@@ -248,7 +257,7 @@ func runCommand(args []string, stdout, stderr io.Writer) int {
 	if *background == "" && !*asJSON && !*plain && interactive(stdout) {
 		// A mistake is easier to read as plain lines.
 		if root, err := source.FindRoot(project, recipe.FileName); err == nil {
-			read, err := prepare(root, input, stdout)
+			read, err := prepare(root, input, *offline, stdout)
 			var problems recipe.Problems
 			switch {
 			case errors.Is(err, context.Canceled):
@@ -261,11 +270,13 @@ func runCommand(args []string, stdout, stderr io.Writer) int {
 					err = run.HasStep(read, *step)
 				}
 				if err == nil {
-					return openPanel(root, choice{*only, *step, *failed, *all}, input, stdout, stderr)
+					return openPanel(root, choice{*only, *step, *failed, *all, *offline}, input, stdout, stderr)
 				}
 			case errors.Is(err, source.ErrInput):
 				fmt.Fprintln(stderr, "harbour:", err)
 				return exitMistake
+			case *offline:
+				// The run says what is missing.
 			case !errors.As(err, &problems):
 				return problem(stderr, err)
 			}
@@ -287,11 +298,12 @@ func runCommand(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return show.problem(stderr, err)
 	}
+	apple.Offline = *offline
 	emit := show.event
 	if *background != "" {
 		emit = nil
 	}
-	result := run.Run(ctx, run.Options{ID: *background, Folder: project, Input: input, Only: *only, Failed: *failed, Step: *step, All: *all, Trigger: *trigger, Data: data, Version: version, Engine: apple, Emit: emit,
+	result := run.Run(ctx, run.Options{ID: *background, Folder: project, Input: input, Only: *only, Failed: *failed, Step: *step, All: *all, Offline: *offline, Trigger: *trigger, Data: data, Version: version, Engine: apple, Emit: emit,
 		Awake: func() (func(), error) { return keepAwake(data) }, Slept: awake.Slept})
 	if *background == "" || result.Folder == "" && len(result.Versions) == 0 {
 		show.result(result)
@@ -309,14 +321,14 @@ func canRepeat(project string, read *recipe.Recipe) error {
 }
 
 // prepare reads a recipe, and downloads its missing parts before the panel opens.
-func prepare(project string, input source.Input, stdout io.Writer) (*recipe.Recipe, error) {
+func prepare(project string, input source.Input, offline bool, stdout io.Writer) (*recipe.Recipe, error) {
 	data, err := dataFolder()
 	if err != nil {
 		return nil, err
 	}
 	ctx, release := stoppable()
 	defer release()
-	return run.Prepare(ctx, project, data, input, sayTo(stdout))
+	return run.Prepare(ctx, project, data, input, offline, sayTo(stdout))
 }
 
 func sayTo(out io.Writer) func(string, ...any) {

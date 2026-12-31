@@ -77,7 +77,7 @@ func (r *runner) environmentOf(images []engine.Image) *Environment {
 		for name := range step.Values {
 			variables[name] = true
 		}
-		if len(step.Network) > 0 {
+		if len(step.Network) > 0 && !r.Offline {
 			found.NotFixed = append(found.NotFixed, fmt.Sprintf("what the step %q gets from the internet", step.Name))
 		}
 	}

@@ -55,7 +55,11 @@ func (r *runner) versions(ctx context.Context) *Result {
 	for i, version := range r.recipe.Versions {
 		all[i] = version.Name
 	}
-	shared := &common{tree: r.common.tree}
+	recipes := make([]*recipe.Recipe, len(chosen))
+	for i, version := range chosen {
+		recipes[i] = r.recipe.For(version)
+	}
+	shared := &common{tree: r.common.tree, needed: r.needed(recipes...)}
 	if r.recipe.FailFast {
 		var halt context.CancelCauseFunc
 		shared.halted, halt = context.WithCancelCause(ctx)
@@ -84,7 +88,7 @@ func (r *runner) versions(ctx context.Context) *Result {
 		one.after, one.asked, before = before, sync.OnceFunc(func() { close(asked) }), asked
 		one.result.Project = r.result.Project
 		one.result.Member = Member{Set: r.ID, VersionName: version.Name, SetSize: len(chosen), AllVersions: all, Earlier: earlier}
-		one.use(r.recipe.For(version))
+		one.use(recipes[i])
 		// They start in the order of the recipe, and so they wait in this order.
 		err := one.start(ctx)
 		if err != nil && i == 0 {
@@ -208,6 +212,7 @@ func lastSet(data, project string) (*Result, error) {
 // common is what the versions of one set share.
 type common struct {
 	helper  string     // The folder of the helper program. With it, everything is prepared.
+	needed  []string   // The images that must be on this computer before the start.
 	images  sync.Mutex // One download at a time.
 	packing sync.Mutex
 	copying sync.Mutex
@@ -243,7 +248,7 @@ func join(results []*Result) *Result {
 	first := results[0]
 	whole := &Result{
 		ID: first.Set, Status: Passed, Project: first.Project, Source: first.Source,
-		Started: first.Started, Trigger: first.Trigger, Partial: first.Partial, Step: first.Step, Waited: first.Waited, Versions: results,
+		Started: first.Started, Trigger: first.Trigger, Partial: first.Partial, Offline: first.Offline, Step: first.Step, Waited: first.Waited, Versions: results,
 	}
 	whole.Earlier = first.Earlier
 	var ended time.Time

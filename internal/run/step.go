@@ -174,7 +174,7 @@ func (r *runner) step(run context.Context, machine engine.Machine, at place, res
 	out := logsafe.NewSplitter(secrets, func(line string) { r.log.line(step.Name, Stdout, line) })
 	problems := logsafe.NewSplitter(secrets, func(line string) { r.log.line(step.Name, Stderr, line) })
 
-	door := gate.New(step.Network, func(blocked gate.Blocked) {
+	blocked := func(blocked gate.Blocked) {
 		if _, err := recipe.ParseSite(blocked.Site); err != nil {
 			r.log.say(step.Name, "Blocked %s. A step cannot reach this computer, its network or an address made of numbers.", blocked.Site)
 		} else if blocked.Reason == gate.NotNamed {
@@ -182,7 +182,11 @@ func (r *runner) step(run context.Context, machine engine.Machine, at place, res
 		} else {
 			r.log.say(step.Name, "Blocked %s: %s.", blocked.Site, blocked.Reason)
 		}
-	})
+	}
+	door := gate.New(step.Network, blocked)
+	if r.Offline {
+		door = gate.NewOffline(blocked)
+	}
 	env, err := r.environment(step, at)
 	if err != nil {
 		return err

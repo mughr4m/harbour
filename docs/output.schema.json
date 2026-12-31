@@ -133,6 +133,7 @@
         },
         "source": { "description": "The copy of the project that was tested.", "allOf": [{"$ref": "#/definitions/source"}] },
         "started": { "description": "When the run started.", "type": "string", "format": "date-time" },
+        "offline": { "description": "Whether the run was started with --offline, so that it opened no connection.", "type": "boolean" },
         "partial": { "description": "Whether only one step was chosen, with those that it needs. Such a run is no full pass.", "type": "boolean" },
         "only_step": { "description": "The step that was chosen.", "type": "string" },
         "trigger": { "description": "The number of the trigger that started the run. It is missing if a person started it.", "type": "integer", "minimum": 0 },

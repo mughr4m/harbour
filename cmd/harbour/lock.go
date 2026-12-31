@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -21,7 +22,29 @@ import (
 
 // lockCommand is the only command that writes or changes a lock file.
 func lockCommand(args []string, stdout, stderr io.Writer) int {
-	flags := flag.NewFlagSet("lock", flag.ContinueOnError)
+	return withImages("lock", args, stdout, stderr, func(ctx context.Context, project, data string, apple engine.Engine) (int, error) {
+		lock, err := run.Lock(ctx, project, data, apple, sayTo(stdout))
+		if err != nil {
+			return 0, err
+		}
+		return writeLock(filepath.Join(project, recipe.LockName), lock, stdout, stderr), nil
+	})
+}
+
+// fetchCommand downloads what an offline run needs.
+func fetchCommand(args []string, stdout, stderr io.Writer) int {
+	return withImages("fetch", args, stdout, stderr, func(ctx context.Context, project, data string, apple engine.Engine) (int, error) {
+		if err := run.Fetch(ctx, project, data, apple, sayTo(stdout)); err != nil {
+			return 0, err
+		}
+		fmt.Fprintln(stdout, "This computer has every image and part of the recipe. To run without a connection: harbour run --offline")
+		return exitPassed, nil
+	})
+}
+
+// withImages does the work of a command that downloads images for a project.
+func withImages(name string, args []string, stdout, stderr io.Writer, do func(ctx context.Context, project, data string, apple engine.Engine) (int, error)) int {
+	flags := flag.NewFlagSet(name, flag.ContinueOnError)
 	start, code, ok := argument(flags, args, stdout, stderr)
 	if !ok {
 		return code
@@ -41,7 +64,7 @@ func lockCommand(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, release := stoppable()
 	defer release()
-	lock, err := run.Lock(ctx, project, data, apple, sayTo(stdout))
+	code, err = do(ctx, project, data, apple)
 	var problems recipe.Problems
 	var wrong *engine.ProcessorError
 	switch {
@@ -56,7 +79,7 @@ func lockCommand(args []string, stdout, stderr io.Writer) int {
 	case err != nil:
 		return problem(stderr, err)
 	}
-	return writeLock(filepath.Join(project, recipe.LockName), lock, stdout, stderr)
+	return code
 }
 
 // writeLock saves the file and lists what is different from the old one.

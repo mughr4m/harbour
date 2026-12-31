@@ -102,11 +102,11 @@ func TestPrepareDownloadsOnlyWhatIsNeeded(t *testing.T) {
 		t.Errorf("load: %v", err)
 	}
 	write("wrong: x\n")
-	if _, err := Prepare(t.Context(), project, data, source.Input{}, say); said != 0 || err == nil || !strings.Contains(err.Error(), "unknown-key") {
+	if _, err := Prepare(t.Context(), project, data, source.Input{}, false, say); said != 0 || err == nil || !strings.Contains(err.Error(), "unknown-key") {
 		t.Errorf("with a mistake: %v, %d messages", err, said)
 	}
 	write("")
-	if _, err := Prepare(t.Context(), project, data, source.Input{}, say); said != 1 || err == nil || !strings.Contains(err.Error(), "could not be downloaded") {
+	if _, err := Prepare(t.Context(), project, data, source.Input{}, false, say); said != 1 || err == nil || !strings.Contains(err.Error(), "could not be downloaded") {
 		t.Errorf("without a server: %v, %d messages", err, said)
 	}
 }

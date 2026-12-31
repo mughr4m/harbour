@@ -386,6 +386,24 @@ func TestListen(t *testing.T) {
 	if _, g, err := get(t.Context(), true, 1<<20, "www.example.com"); err == nil || len(g.Blocked()) != 1 || g.Blocked()[0].Reason != NotNamed {
 		t.Errorf("another site: %v, %v", err, g.Blocked())
 	}
+	offline := NewOffline(nil)
+	offline.lookup = func(context.Context, string) ([]netip.Addr, error) {
+		t.Error("an offline gate asked for an address")
+		return nil, errors.New("no")
+	}
+	mine, theirs := net.Pipe()
+	go offline.answer(t.Context(), theirs)
+	if _, err := io.WriteString(mine, "CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	response, err := http.ReadResponse(bufio.NewReader(mine), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, _ := io.ReadAll(response.Body)
+	if response.StatusCode != http.StatusForbidden || !strings.Contains(string(text), "offline") || len(offline.Blocked()) != 1 || offline.Blocked()[0].Reason != Offline {
+		t.Errorf("offline: %d %s %v", response.StatusCode, text, offline.Blocked())
+	}
 	ended, end := context.WithCancel(t.Context())
 	end()
 	if _, _, err := get(ended, true, 1<<20, "example.com"); err == nil {

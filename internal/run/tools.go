@@ -77,6 +77,9 @@ func (r *runner) image(ctx context.Context, name string) (engine.Image, error) {
 		defer r.common.images.Unlock()
 		image, err = r.Engine.Image(ctx, exact)
 	}
+	if errors.Is(err, engine.ErrNoImage) && r.Offline {
+		return image, absent([]string{"the image " + name}) // It was removed after the start.
+	}
 	if errors.Is(err, engine.ErrNoImage) {
 		r.log.say("", "Downloading %s. This happens once.", name)
 		image, err = download(ctx, r.Engine, exact)
