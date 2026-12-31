@@ -46,6 +46,8 @@ make
 
 A recipe can name [several tools](docs/recipe.md#several-tools), such as Python and Node.js, and several versions of each. Harbour then does all of this once for each combination of versions, and `harbour run --only 3.13` tests one of them. `harbour run --failed` repeats those that did not pass.
 
+`harbour lock` [fixes the images](docs/recipe.md#fixed-images) of a recipe by their checksums, so that every run uses the same tools.
+
 A step can depend on [a condition](docs/recipe.md#steps-with-a-condition), so that slow tests run only after a change of their files. `harbour run --step Test` runs one step and those that it needs.
 
 The computer [stays awake](docs/runs.md#sleep-of-the-computer) while a run is active, and its display can turn off. `harbour awake off` changes that.

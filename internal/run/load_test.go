@@ -135,6 +135,15 @@ func TestLoadUsesASavedPart(t *testing.T) {
 }
 
 // The recipe and its parts come from the chosen state, like all other files.
+func git(t *testing.T, folder string, args ...string) {
+	t.Helper()
+	command := exec.Command("git", append([]string{"-C", folder, "-c", "user.name=a", "-c", "user.email=a@example.org"}, args...)...)
+	command.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+	if out, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+}
+
 func TestRunOfAChosenState(t *testing.T) {
 	folder := project(t, "parts: {p: part.yml}\nsteps: [{name: Committed, use: p}]\n")
 	part := filepath.Join(folder, "part.yml")
@@ -143,13 +152,7 @@ func TestRunOfAChosenState(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	git := func(args ...string) {
-		command := exec.Command("git", append([]string{"-C", folder, "-c", "user.name=a", "-c", "user.email=a@example.org"}, args...)...)
-		command.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
-		if out, err := command.CombinedOutput(); err != nil {
-			t.Fatalf("%v: %s", err, out)
-		}
-	}
+	git := func(args ...string) { git(t, folder, args...) }
 	write(part, "version: 1\nsteps: [{name: old, run: ls}]\n")
 	git("init", "-q", "-b", "main")
 	git("add", "part.yml")

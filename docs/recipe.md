@@ -308,6 +308,32 @@ steps:
 - The first run prepares each additional tool once and saves it on your Mac. Every run then copies it into its machine, where it counts toward the `disk` limit. A saved tool is removed when no run has used it for 30 days.
 - Every tool can have a list of versions. Two versions of Python and two of Node.js make four [versions](#several-versions).
 
+## Fixed images
+
+The name of an image, such as `python:3.13`, gets new content from time to time. A run can then pass or fail differently although nothing in the project changed. A lock file prevents that:
+
+```sh
+harbour lock
+```
+
+The command downloads each image of the recipe and writes its present checksum into `harbour.lock`, next to `harbour.yml`. Commit both files.
+
+```yaml
+version: 1
+images:
+  docker.io/library/python:3.13: sha256:c755b9da2bbf247d2ee0b9ea65436657f28b6e16fe086a8f5a3db99eea1d46de
+```
+
+- Every run then uses exactly this content. Harbour never changes the file by itself. To get newer images, run `harbour lock` again. It lists what changed.
+- If the recipe names a tool, a version or an image that is not in the file, the recipe is refused until `harbour lock` runs again.
+- An image with another checksum is refused before a virtual machine starts.
+- With `--staged` and `--commit`, the lock file comes from the same place as the recipe.
+- The checksum stands for the whole image with its parts for all processors, so the same file works on computers of different types. If an image has no part for the processor of your computer, the run is refused with a message that says so.
+- A name in the recipe can also contain the checksum itself, such as `debian:13@sha256:...`. It needs no entry in the lock file.
+- An image is downloaded once. Later runs use the saved copy and need no connection to the registry.
+
+Without a lock file, Harbour uses the content that it downloaded first, and another computer can have a different one. `harbour check` says whether the images are fixed. The lock file covers only images, so use the lockfile of your package manager for packages that a step installs. [The result of a run](runs.md#environment-of-a-run) lists what is not fixed.
+
 ## Several versions
 
 A project can be tested with several versions of a tool from one recipe. Write a list where one value would be, and Harbour runs all steps once for each value.
@@ -450,4 +476,5 @@ The tested code writes the report, so a report shows what the tests said and doe
 - The project is in `/work`, without its `.git` folder unless the recipe asks for the [Git history](#git-history). The next step sees the files that a step changes there. Your own copy does not change.
 - Steps run as the user `harbour`, or as the image's own user with the ID 1000. The home folder is `/home/harbour`.
 - The proxies for the network use the ports from 3128 on, one for each step that can run at the same time.
+- The time zone is UTC and the language setting `LANG` is `C.UTF-8`, unless the image or the recipe sets `TZ` or `LANG`.
 - `CI` and `HARBOUR` are set to `true`. No variable of your own computer is passed on.

@@ -59,6 +59,7 @@ type Result struct {
 	Image         string          `json:"image,omitempty"`
 	ImageChecksum string          `json:"image_checksum,omitempty"`
 	MoreImages    []UsedImage     `json:"more_images,omitempty"` // Of the other tools in the machine.
+	Environment   *Environment    `json:"environment,omitempty"`
 	Source        *source.Copy    `json:"source,omitempty"`
 	Started       time.Time       `json:"started"`
 	Partial       bool            `json:"partial,omitempty"`             // Only one step was chosen, with those that it needs.
@@ -106,6 +107,7 @@ type Options struct {
 	All     bool         // Also the steps whose condition is not true.
 	Trigger int          // The number of the trigger that starts it, if there is one.
 	Data    string       // Harbour's own folder.
+	Version string       // Of Harbour.
 	Engine  engine.Engine
 	Emit    func(Event)
 
@@ -284,7 +286,7 @@ func (c *common) prepare(ctx context.Context, r *runner) error {
 	}, func(ctx context.Context) error {
 		// Most runs do not wait, and then this is still true when they begin. A
 		// problem shows up again when the image is needed.
-		if image, err := r.Engine.Image(ctx, r.recipe.Image); err == nil {
+		if image, err := r.Engine.Image(ctx, r.recipe.Exact(r.recipe.Image)); err == nil {
 			r.seen = &image
 		}
 		return nil
@@ -430,7 +432,7 @@ func (r *runner) load(ctx context.Context) error {
 		return err
 	}
 	r.common.tree = tree
-	found, err := prepare(ctx, project, r.Data, tree, say, recipe.Parse)
+	found, err := prepare(ctx, project, r.Data, tree, say, withLock)
 	var problems recipe.Problems
 	if errors.As(err, &problems) {
 		r.result.Problems = problems
@@ -471,7 +473,7 @@ func (r *runner) use(recipe *recipe.Recipe) {
 // Load reads the recipe in a project's root folder, with the parts that it uses.
 // It reads only files of the project and parts that were downloaded before.
 func Load(project, data string) (*recipe.Recipe, error) {
-	return read(context.Background(), project, data, nil, recipe.Parse)
+	return read(context.Background(), project, data, nil, withLock)
 }
 
 // Prepare is Load, and also downloads the parts that are missing. It does this
@@ -481,7 +483,7 @@ func Prepare(ctx context.Context, project, data string, input source.Input, say 
 	if err != nil {
 		return nil, err
 	}
-	return prepare(ctx, project, data, tree, say, recipe.Parse)
+	return prepare(ctx, project, data, tree, say, withLock)
 }
 
 // Parts reads the parts that a recipe names, and downloads what is missing.
@@ -694,7 +696,7 @@ func (r *runner) boot(ctx context.Context) (*booted, error) {
 	defer cancel()
 	machine, err := r.Engine.Start(ctx, engine.Spec{
 		ID:     r.result.ID,
-		Image:  r.recipe.Image,
+		Image:  r.recipe.Exact(r.recipe.Image),
 		CPUs:   limits.CPUs,
 		Memory: limits.Memory,
 		Time:   limits.Time + graceTime,

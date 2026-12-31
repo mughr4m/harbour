@@ -54,29 +54,42 @@ func (r *runner) images(ctx context.Context) error {
 		r.tools = append(r.tools, file)
 	}
 	r.env = joinEnv(found[0], found[1:])
+	// Without these, the image decides how dates and sorted names look.
+	for name, value := range map[string]string{"TZ": "UTC", "LANG": "C.UTF-8"} {
+		if _, set := found[0].Env[name]; !set && r.env[name] == "" {
+			r.env[name] = value
+		}
+	}
+	r.result.Environment = r.environmentOf(found)
 	return nil
 }
 
 // image describes an image, and downloads it if it is missing. There is one
 // download at a time, because the versions of a set often need the same one.
 func (r *runner) image(ctx context.Context, name string) (engine.Image, error) {
+	exact := r.recipe.Exact(name)
 	if r.seen != nil && name == r.recipe.Image && r.result.Waited == 0 {
-		return *r.seen, nil
+		return *r.seen, sameContent(exact, *r.seen)
 	}
-	image, err := r.Engine.Image(ctx, name)
-	if !errors.Is(err, engine.ErrNoImage) {
+	image, err := r.Engine.Image(ctx, exact)
+	if errors.Is(err, engine.ErrNoImage) {
+		r.common.images.Lock()
+		defer r.common.images.Unlock()
+		image, err = r.Engine.Image(ctx, exact)
+	}
+	if errors.Is(err, engine.ErrNoImage) {
+		r.log.say("", "Downloading %s. This happens once.", name)
+		image, err = download(ctx, r.Engine, exact)
+		var wrong *engine.ProcessorError
+		if errors.As(err, &wrong) {
+			return image, stop(Refused, "%v", wrong)
+		}
 		return image, err
 	}
-	r.common.images.Lock()
-	defer r.common.images.Unlock()
-	if image, err = r.Engine.Image(ctx, name); !errors.Is(err, engine.ErrNoImage) {
+	if err != nil {
 		return image, err
 	}
-	r.log.say("", "Downloading %s. This happens once.", name)
-	if err := r.Engine.Download(ctx, name); err != nil {
-		return engine.Image{}, err
-	}
-	return r.Engine.Image(ctx, name)
+	return image, sameContent(exact, image)
 }
 
 // joinEnv returns the variables that a machine needs for the tools of other
@@ -134,7 +147,7 @@ func (r *runner) pack(ctx context.Context, name, checksum string) (string, error
 	defer cancel()
 	// It has the number of the run, so the usual cleanup finds it.
 	machine, err := r.Engine.Start(ctx, engine.Spec{
-		ID: r.result.ID, Image: name, CPUs: limits.CPUs, Memory: limits.Memory, Time: graceTime, Helper: r.common.helper,
+		ID: r.result.ID, Image: r.recipe.Exact(name), CPUs: limits.CPUs, Memory: limits.Memory, Time: graceTime, Helper: r.common.helper,
 	})
 	if err != nil {
 		return "", cause(ctx, err)

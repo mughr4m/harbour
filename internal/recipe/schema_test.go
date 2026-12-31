@@ -470,7 +470,7 @@ func TestSchemaFields(t *testing.T) {
 
 var fencedYAML = regexp.MustCompile("(?ms)^```yaml\n(version: 1\n.*?)^```$")
 
-// The complete recipes in the documents, and Harbour's own one.
+// The complete recipes and the lock file in the documents, and Harbour's own recipe.
 func TestSchemaDocuments(t *testing.T) {
 	recipeSchema, partSchema := schemas(t)
 	page, err := os.ReadFile("../../docs/recipe.md")
@@ -488,7 +488,15 @@ func TestSchemaDocuments(t *testing.T) {
 	if len(texts) < 5 {
 		t.Fatalf("only %d recipes were found", len(texts))
 	}
+	locks := 0
 	for _, text := range texts {
+		if strings.Contains(text, "\nimages:") {
+			locks++
+			if _, err := ParseLock([]byte(text)); err != nil {
+				t.Errorf("the reader refuses this lock file: %v\n%s", err, text)
+			}
+			continue
+		}
 		schema := recipeSchema
 		if strings.Contains(text, "\ninputs:") {
 			schema = partSchema
@@ -499,6 +507,9 @@ func TestSchemaDocuments(t *testing.T) {
 		if err := accepts(schema, text); err != nil {
 			t.Errorf("the schema refuses this: %v\n%s", err, text)
 		}
+	}
+	if locks != 1 {
+		t.Errorf("%d examples of a lock file", locks)
 	}
 }
 

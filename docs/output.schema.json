@@ -106,6 +106,31 @@
             }
           }
         },
+        "environment": {
+          "description": "What the run used beside the files of the project. It is missing if the run ended before its images were known.",
+          "type": "object",
+          "required": ["checksum", "processor", "images_fixed"],
+          "properties": {
+            "checksum": { "description": "The same for two runs with the same images, tool versions, limits, names of variables, processor type and version of Harbour. It is not made from the values of variables.", "type": "string" },
+            "harbour_version": { "description": "The version of Harbour.", "type": "string" },
+            "processor": { "description": "The processor type of the virtual machine, such as arm64.", "type": "string" },
+            "tools": {
+              "description": "The tools with their exact versions, as their official images name them.",
+              "type": "array",
+              "items": {
+                "description": "One tool.",
+                "type": "object",
+                "required": ["name", "version"],
+                "properties": {
+                  "name": { "description": "The name, as in a recipe.", "type": "string" },
+                  "version": { "description": "The version.", "type": "string" }
+                }
+              }
+            },
+            "images_fixed": { "description": "Whether the lock file or the recipe has the checksum of every image.", "type": "boolean" },
+            "not_fixed": { "description": "What can differ in the next run, as texts for people.", "type": "array", "items": {"type": "string"} }
+          }
+        },
         "source": { "description": "The copy of the project that was tested.", "allOf": [{"$ref": "#/definitions/source"}] },
         "started": { "description": "When the run started.", "type": "string", "format": "date-time" },
         "partial": { "description": "Whether only one step was chosen, with those that it needs. Such a run is no full pass.", "type": "boolean" },
@@ -318,6 +343,7 @@
         "name": { "description": "The name of the project.", "type": "string" },
         "image": { "description": "The image. It is missing if the recipe has several versions.", "type": "string" },
         "more_images": { "description": "The images of the other tools.", "type": "array", "items": {"type": "string"} },
+        "locked": { "description": "The checksums from the lock file, by the name of the image.", "type": "object", "additionalProperties": {"type": "string"} },
         "limits": {
           "description": "The most that one run may use.",
           "type": "object",

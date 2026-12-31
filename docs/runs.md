@@ -105,6 +105,21 @@ Commands with the option `--json` print one JSON object per line. [output.schema
 
 The `tests` of a result contain the number of passed, failed and skipped tests, and the first 50 failed tests with their message, file and duration.
 
+## Environment of a run
+
+The `environment` of a result says what the run used beside the files of the project:
+
+```json
+{"checksum": "sha256:d58df1465b0d5e8cf18b12db5171d6804329acbddd91cad83e43a8fee0f6c2b8", "harbour_version": "v0.1.0", "processor": "arm64", "tools": [{"name": "python", "version": "3.13.18"}], "images_fixed": true, "not_fixed": ["what the step \"Install\" gets from the internet", "the clock"]}
+```
+
+- `tools` has the exact versions, as the official image of each tool names them. An image that Harbour does not know has no entry.
+- `checksum` is the same for two runs with the same images, tool versions, limits, names of variables, processor type and version of Harbour. It is not made from the values of variables, so it reveals nothing about them.
+- `images_fixed` is true if a [lock file](recipe.md#fixed-images) or the recipe has the checksum of every image.
+- `not_fixed` lists what can be different the next time.
+
+The files of the project have a checksum of their own, in `source`. It covers the lockfiles of package managers too. A run that ends before its images are known has no `environment`.
+
 ## Files of a run
 
 Each run has a folder in `~/Library/Application Support/Harbour/runs`. The process of the run holds a lock on `run.json` while it is alive, and the system releases the lock even after a crash. This is how Harbour knows that a run without a result was cut off. The format of these files can still change before the first release, so scripts should use the `--json` options.
