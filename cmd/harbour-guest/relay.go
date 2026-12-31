@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"time"
 )
 
@@ -51,14 +52,8 @@ func relay(args []string) error {
 		}
 	}
 	socket, address := args[0], args[1]
-	if err := os.Remove(socket); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	fromHost, err := net.Listen("unix", socket)
+	fromHost, err := listen(socket)
 	if err != nil {
-		return err
-	}
-	if err := os.Chmod(socket, 0o600); err != nil {
 		return err
 	}
 	fromPrograms, err := net.Listen("tcp", address)
@@ -128,4 +123,24 @@ func join(a, b net.Conn) {
 	case <-done:
 	case <-time.After(halfCloseWait):
 	}
+}
+
+// listen opens the socket for the host. Small images such as busybox do not have
+// the folder /run.
+func listen(socket string) (net.Listener, error) {
+	if err := os.MkdirAll(filepath.Dir(socket), 0o755); err != nil {
+		return nil, err
+	}
+	if err := os.Remove(socket); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(socket, 0o600); err != nil {
+		listener.Close()
+		return nil, err
+	}
+	return listener, nil
 }

@@ -7,6 +7,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"maps"
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -136,5 +137,25 @@ func TestLastValues(t *testing.T) {
 	want := map[string]string{"PATH": "/mine:/bin", "A": "1=2", "B": ""}
 	if !maps.Equal(got, want) {
 		t.Errorf("%v", got)
+	}
+}
+
+func TestListenWithoutFolder(t *testing.T) {
+	base, err := os.MkdirTemp("/tmp", "hb") // Short enough for the path of a socket.
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(base)
+	socket := filepath.Join(base, "run", "a.sock")
+	for range 2 { // The second time, the folder and an old socket are there.
+		listener, err := listen(socket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info, err := os.Stat(socket); err != nil || info.Mode().Perm() != 0o600 {
+			t.Errorf("%v %v", info, err)
+		}
+		listener.(*net.UnixListener).SetUnlinkOnClose(false)
+		listener.Close()
 	}
 }
