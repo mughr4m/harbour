@@ -17,8 +17,18 @@ import (
 // collect writes the files that match the patterns to a tar stream. The host
 // checks everything that it receives, so the limits are not repeated here.
 func collect(args []string, out io.Writer) error {
+	// Nothing may change the files while they are read.
+	alone := len(args) > 0 && args[0] == "-sweep"
+	if alone {
+		args = args[1:]
+	}
 	if len(args) < 2 {
-		return errors.New("usage: collect <folder> <patterns>")
+		return errors.New("usage: collect [-sweep] <folder> <patterns>")
+	}
+	if alone {
+		if err := sweep(nil); err != nil {
+			return err
+		}
 	}
 	root, err := os.OpenRoot(args[0])
 	if err != nil {
@@ -64,17 +74,14 @@ func send(root *os.Root, name string, archive *tar.Writer) error {
 
 // discard removes files that match the patterns, so that an old report cannot
 // pass for the report of the step that starts now.
-func discard(args []string) error {
-	if len(args) < 2 {
-		return errors.New("usage: discard <folder> <patterns>")
-	}
-	root, err := os.OpenRoot(args[0])
+func discard(folder string, patterns []string) error {
+	root, err := os.OpenRoot(folder)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
 	var names []string
-	err = find(root, args[1:], func(name string, _ fs.DirEntry) error {
+	err = find(root, patterns, func(name string, _ fs.DirEntry) error {
 		names = append(names, name)
 		return nil
 	})

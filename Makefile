@@ -12,7 +12,7 @@ build: helpers
 
 helpers: $(HELPERS)
 
-internal/guest/bin/harbour-guest-linux-%: $(wildcard cmd/harbour-guest/*.go) go.mod
+internal/guest/bin/harbour-guest-linux-%: $(wildcard cmd/harbour-guest/*.go internal/nearby/*.go internal/pick/*.go) go.mod
 	CGO_ENABLED=0 GOOS=linux GOARCH=$* go build -trimpath -ldflags '-s -w' -o $@ ./cmd/harbour-guest
 
 test: helpers

@@ -7,6 +7,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -21,15 +22,20 @@ type Engine interface {
 	Capacity(ctx context.Context) (Capacity, error)
 	// Room returns what is free now. It is called often, so it must be quick.
 	Room(ctx context.Context) (Room, error)
-	// Image makes an image available. It calls download before it uses the
-	// internet.
-	Image(ctx context.Context, name string, download func()) (Image, error)
+	// Image describes an image that is on this computer. The error is ErrNoImage if
+	// it is not.
+	Image(ctx context.Context, name string) (Image, error)
+	// Download gets an image from the internet.
+	Download(ctx context.Context, name string) error
 	// Start starts a machine without a network card.
 	Start(ctx context.Context, spec Spec) (Machine, error)
 	// Clean removes the machines of runs that have ended, with everything that
 	// belongs to them. It leaves the machines of other programs alone.
 	Clean(ctx context.Context, alive func(run string) bool) (removed int, err error)
 }
+
+// ErrNoImage means that an image has to be downloaded first.
+var ErrNoImage = errors.New("the image is not on this computer")
 
 // Image is what the engine knows about an image.
 type Image struct {

@@ -87,13 +87,13 @@ type delivery struct {
 func (r *runner) collect(ctx context.Context, machine engine.Machine, step recipe.Step, shared bool) (*delivery, error) {
 	r.collecting.Lock()
 	defer r.collecting.Unlock()
+	args := []string{engine.HelperPath, "collect"}
 	if !shared {
 		// Nothing may change the files while they are read. If other steps go
 		// on, that is up to the project.
-		if err := r.inside(ctx, machine, nil, "sweep"); err != nil {
-			return nil, err
-		}
+		args = append(args, "-sweep")
 	}
+	args = slices.Concat(args, []string{work}, step.Keep, step.Reports)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	from, to := io.Pipe()
@@ -101,7 +101,7 @@ func (r *runner) collect(ctx context.Context, machine engine.Machine, step recip
 	ended := make(chan error, 1)
 	go func() {
 		code, err := machine.Exec(ctx, engine.Command{
-			Args:   append([]string{engine.HelperPath, "collect", work}, slices.Concat(step.Keep, step.Reports)...),
+			Args:   args,
 			Stdout: to,
 			Stderr: &limitedWriter{to: &problems, left: 4 << 10},
 		})

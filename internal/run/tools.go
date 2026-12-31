@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mughr4m/harbour/internal/engine"
@@ -21,7 +22,7 @@ import (
 const (
 	toolsFolder = "tools"
 	toolsFormat = "1-"                // Changes when the helper packs a tool in another way.
-	toolsAge    = 30 * 24 * time.Hour // A packed tool that no run used for this time is removed.
+	toolsAge    = 30 * 24 * time.Hour // A packed tool or helper that no run used for this time is removed.
 	toolsEnd    = ".tar"
 )
 
@@ -33,34 +34,49 @@ type UsedImage struct {
 
 // images makes the image of the machine and those of the other tools available.
 func (r *runner) images(ctx context.Context) error {
-	r.common.images.Lock()
-	defer r.common.images.Unlock()
-	base, err := r.image(ctx, r.recipe.Image)
-	if err != nil {
+	names := append([]string{r.recipe.Image}, r.recipe.MoreImages...)
+	found, problems := make([]engine.Image, len(names)), make([]error, len(names))
+	var group sync.WaitGroup
+	for i, name := range names {
+		group.Go(func() { found[i], problems[i] = r.image(ctx, name) })
+	}
+	group.Wait()
+	if err := errors.Join(problems...); err != nil {
 		return err
 	}
-	r.result.ImageChecksum = base.Checksum
-	var others []engine.Image
+	r.result.ImageChecksum = found[0].Checksum
 	for i, name := range r.recipe.MoreImages {
-		other, err := r.image(ctx, name)
-		if err != nil {
-			return err
-		}
-		file, err := r.pack(ctx, name, other.Checksum)
+		file, err := r.pack(ctx, name, found[i+1].Checksum)
 		if err != nil {
 			return fmt.Errorf("the tool of %s could not be prepared: %w", name, err)
 		}
-		r.result.MoreImages[i].Checksum = other.Checksum
-		r.tools, others = append(r.tools, file), append(others, other)
+		r.result.MoreImages[i].Checksum = found[i+1].Checksum
+		r.tools = append(r.tools, file)
 	}
-	r.env = joinEnv(base, others)
+	r.env = joinEnv(found[0], found[1:])
 	return nil
 }
 
+// image describes an image, and downloads it if it is missing. There is one
+// download at a time, because the versions of a set often need the same one.
 func (r *runner) image(ctx context.Context, name string) (engine.Image, error) {
-	return r.Engine.Image(ctx, name, func() {
-		r.log.say("", "Downloading %s. This happens once.", name)
-	})
+	if r.seen != nil && name == r.recipe.Image && r.result.Waited == 0 {
+		return *r.seen, nil
+	}
+	image, err := r.Engine.Image(ctx, name)
+	if !errors.Is(err, engine.ErrNoImage) {
+		return image, err
+	}
+	r.common.images.Lock()
+	defer r.common.images.Unlock()
+	if image, err = r.Engine.Image(ctx, name); !errors.Is(err, engine.ErrNoImage) {
+		return image, err
+	}
+	r.log.say("", "Downloading %s. This happens once.", name)
+	if err := r.Engine.Download(ctx, name); err != nil {
+		return engine.Image{}, err
+	}
+	return r.Engine.Image(ctx, name)
 }
 
 // joinEnv returns the variables that a machine needs for the tools of other
@@ -94,6 +110,9 @@ func joinEnv(base engine.Image, others []engine.Image) map[string]string {
 func (r *runner) pack(ctx context.Context, name, checksum string) (string, error) {
 	folder := filepath.Join(r.Data, toolsFolder)
 	file := filepath.Join(folder, toolsFormat+unusual.ReplaceAllString(checksum, "-")+toolsEnd)
+	// Another version of the set can be busy with the same tool.
+	r.common.packing.Lock()
+	defer r.common.packing.Unlock()
 	now := time.Now()
 	if err := os.Chtimes(file, now, now); err == nil {
 		return file, nil
@@ -115,7 +134,7 @@ func (r *runner) pack(ctx context.Context, name, checksum string) (string, error
 	defer cancel()
 	// It has the number of the run, so the usual cleanup finds it.
 	machine, err := r.Engine.Start(ctx, engine.Spec{
-		ID: r.result.ID, Image: name, CPUs: limits.CPUs, Memory: limits.Memory, Time: graceTime, Helper: r.helper,
+		ID: r.result.ID, Image: name, CPUs: limits.CPUs, Memory: limits.Memory, Time: graceTime, Helper: r.common.helper,
 	})
 	if err != nil {
 		return "", cause(ctx, err)

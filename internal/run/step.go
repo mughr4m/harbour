@@ -30,7 +30,7 @@ const killedCode = 128 + 9
 // steps starts each step as soon as the steps that it needs have passed. A step
 // that the run leaves out holds nobody up. After a failure no other step starts,
 // and those that go on may finish, so that one run finds more than one mistake.
-func (r *runner) steps(ctx context.Context, machine engine.Machine) error {
+func (r *runner) steps(ctx context.Context, machine engine.Machine, early *relay) error {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	r.values = make([]map[string]string, len(r.recipe.Steps))
@@ -49,6 +49,7 @@ func (r *runner) steps(ctx context.Context, machine engine.Machine) error {
 	running, first := 0, true
 	var problems []error
 	for {
+		var next []place
 		for i, waits := range order {
 			door := slices.Index(open, false)
 			if len(problems) > 0 || door < 0 {
@@ -57,21 +58,30 @@ func (r *runner) steps(ctx context.Context, machine engine.Machine) error {
 			if started[i] || r.leftOut(i) || slices.ContainsFunc(waits, func(at int) bool { return !passed(at) }) {
 				continue
 			}
-			if running == 0 && !first {
-				// A process that an earlier step left behind must not use the
-				// network access of this one. Steps with other sites never
-				// overlap, so there is such a pause before each change of sites.
-				if err := r.inside(ctx, machine, nil, "sweep"); err != nil {
-					return err
-				}
+			started[i], open[door] = true, true
+			next = append(next, place{at: i, door: door, shared: r.doors > 1 && slices.Contains(together[i], true)})
+		}
+		if running == 0 && !first && len(next) > 0 {
+			// A process that an earlier step left behind must not use the network
+			// access of this one. Steps with other sites never overlap, so there is
+			// such a pause before each change of sites. A single step does this in
+			// its own relay. With several, one of them would end the others.
+			if len(next) == 1 {
+				next[0].sweep = true
+			} else if err := r.inside(ctx, machine, nil, "sweep"); err != nil {
+				return err
 			}
-			started[i], open[door], first = true, true, false
+		}
+		if first && len(next) > 0 {
+			next[0].relay = early
+		}
+		for _, at := range next {
+			first = false
 			running++
-			at := place{i, door, r.doors > 1 && slices.Contains(together[i], true)}
-			r.log.begin(r.recipe.Steps[i].Name)
+			r.log.begin(r.recipe.Steps[at.at].Name)
 			go func() {
 				result, err := r.one(ctx, machine, at)
-				ended <- end{i, door, result, err}
+				ended <- end{at.at, at.door, result, err}
 			}()
 		}
 		if running == 0 {
@@ -116,9 +126,11 @@ func joined(problems []error) error {
 
 // place is where a step runs.
 type place struct {
-	at     int  // In the recipe.
-	door   int  // Its own way to the network gate.
-	shared bool // Other steps can run at the same time.
+	at     int    // In the recipe.
+	door   int    // Its own way to the network gate.
+	shared bool   // Other steps can run at the same time.
+	sweep  bool   // It first ends what earlier steps left behind.
+	relay  *relay // The one that was started before the first step.
 }
 
 func (p place) proxy() string { return fmt.Sprintf("127.0.0.1:%d", firstPort+p.door) }
@@ -175,18 +187,20 @@ func (r *runner) step(run context.Context, machine engine.Machine, at place, res
 	if err != nil {
 		return err
 	}
-	if len(step.Reports) > 0 {
-		if err := r.inside(ctx, machine, nil, append([]string{"discard", work}, step.Reports...)...); err != nil {
-			return err
-		}
+	relay, limit := at.relay, relayTime
+	if relay == nil {
+		relay = startRelay(ctx, machine, at, step.Reports)
 	}
-	killed, ended, closeDoor, err := openDoor(ctx, machine, at, door)
+	if len(step.Reports) > 0 {
+		limit = setupTime // It can have to look through many folders.
+	}
+	killed, err := relay.open(ctx, machine, door, limit)
 	if err != nil {
 		return cause(ctx, err)
 	}
 	ctx, lose := context.WithCancelCause(ctx)
 	defer lose(nil)
-	lost := watchDoor(ended, lose)
+	lost := watchDoor(relay.ended, lose)
 	user := stepUser
 	if step.Root {
 		user = 0
@@ -203,7 +217,7 @@ func (r *runner) step(run context.Context, machine engine.Machine, at place, res
 		Stderr: problems,
 	})
 	problem := lost()
-	closeDoor()
+	relay.close()
 	_ = out.Close()
 	_ = problems.Close()
 	result.Blocked = door.Blocked()
@@ -343,48 +357,75 @@ func watchDoor(ended <-chan error, lose context.CancelCauseFunc) func() error {
 	}
 }
 
-// openDoor starts the relay inside the machine and the gate outside it. The
-// returned channel tells when one of them stops. The returned function closes
-// both and every connection between them. The relay also tells how many programs
-// a full memory has ended so far.
-func openDoor(ctx context.Context, machine engine.Machine, at place, door *gate.Gate) (killed int, stopped <-chan error, closeDoor func(), err error) {
+// relay is the front door of the network inside the machine.
+type relay struct {
+	place  place
+	ready  *signal
+	ended  chan error // When the relay or the gate stops.
+	cancel context.CancelFunc
+	group  sync.WaitGroup
+}
+
+// startRelay starts the relay of a place. Before anything listens, it ends what
+// earlier steps left behind, if the place says so, and removes old reports.
+func startRelay(ctx context.Context, machine engine.Machine, at place, reports []string) *relay {
 	ctx, cancel := context.WithCancel(ctx)
-	var group sync.WaitGroup
-	closeDoor = func() {
-		cancel()
-		group.Wait()
+	r := &relay{place: at, ready: &signal{done: make(chan struct{})}, ended: make(chan error, 2), cancel: cancel}
+	args := []string{engine.HelperPath, "relay"}
+	if at.sweep {
+		args = append(args, "-sweep")
 	}
-	ready := &signal{done: make(chan struct{})}
-	ended := make(chan error, 2)
-	group.Go(func() {
+	if len(reports) > 0 {
+		args = append(args, "-discard", work)
+	}
+	args = append(append(args, engine.RelayPath(at.door), at.proxy()), reports...)
+	r.group.Go(func() {
 		var problems bytes.Buffer
 		code, err := machine.Exec(ctx, engine.Command{
-			Args:   []string{engine.HelperPath, "relay", engine.RelayPath(at.door), at.proxy()},
+			Args:   args,
 			Env:    map[string]string{doorMark: fmt.Sprint(at.door)},
-			Stdout: ready,
+			Stdout: r.ready,
 			Stderr: &limitedWriter{to: &problems, left: 4 << 10},
 		})
 		if err == nil {
 			err = fmt.Errorf("the network relay ended with code %d: %s", code, bytes.TrimSpace(problems.Bytes()))
 		}
-		ended <- err
+		r.ended <- err
 	})
+	return r
+}
+
+// close ends the relay, the gate and every connection between them.
+func (r *relay) close() {
+	r.cancel()
+	r.group.Wait()
+}
+
+// open waits for the relay and starts the gate outside the machine. The relay
+// also tells how many programs a full memory has ended so far.
+func (r *relay) open(ctx context.Context, machine engine.Machine, door *gate.Gate, limit time.Duration) (killed int, err error) {
 	select {
-	case <-ready.done:
-	case err := <-ended:
-		closeDoor()
-		return 0, nil, nil, err
-	case <-time.After(relayTime):
-		closeDoor()
-		return 0, nil, nil, errors.New("the network relay did not start")
+	case <-r.ready.done:
+	case err := <-r.ended:
+		r.close()
+		return 0, err
+	case <-ctx.Done():
+		r.close()
+		return 0, ctx.Err()
+	case <-time.After(limit):
+		r.close()
+		return 0, errors.New("the network relay did not start")
 	}
-	group.Go(func() {
-		if err := door.Serve(ctx, func(ctx context.Context) (net.Conn, error) { return machine.Dial(ctx, at.door) }); err != nil {
-			ended <- err
+	serving, cancel := context.WithCancel(ctx)
+	end := r.cancel
+	r.cancel = func() { cancel(); end() }
+	r.group.Go(func() {
+		if err := door.Serve(serving, func(ctx context.Context) (net.Conn, error) { return machine.Dial(ctx, r.place.door) }); err != nil {
+			r.ended <- err
 		}
 	})
-	_, _ = fmt.Sscanf(ready.line.String(), "ready %d", &killed)
-	return killed, ended, closeDoor, nil
+	_, _ = fmt.Sscanf(r.ready.line.String(), "ready %d", &killed)
+	return killed, nil
 }
 
 // signal closes a channel at the end of the first line, and keeps that line.

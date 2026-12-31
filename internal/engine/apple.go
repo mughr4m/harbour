@@ -21,6 +21,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -44,6 +45,13 @@ type Apple struct {
 	program string
 	data    string // Where the engine keeps its machines.
 	sockets string // A private folder for the channels into the machines.
+
+	listed atomic.Pointer[processes] // From Prepare, for the first cleanup after it.
+}
+
+type processes struct {
+	text string
+	err  error
 }
 
 // NewApple finds the container program. The sockets folder must exist, and its
@@ -96,6 +104,11 @@ func lastError(text string) string {
 }
 
 func (a *Apple) Prepare(ctx context.Context) error {
+	// A cleanup usually follows. It needs the processes from before it asks for the
+	// machines, so they are listed while the service answers.
+	listing := make(chan *processes, 1)
+	go func() { listing <- list(ctx) }()
+	defer func() { a.listed.Store(<-listing) }()
 	status, err := a.status(ctx)
 	if err != nil {
 		if _, err := a.run(ctx, "system", "start", "--enable-kernel-install", "--timeout", "60"); err != nil {
@@ -134,21 +147,19 @@ func (a *Apple) Running(ctx context.Context) bool {
 }
 
 // Supported reports whether this computer can run virtual machines.
-func (a *Apple) Supported(ctx context.Context) error {
-	out, err := exec.CommandContext(ctx, "/usr/sbin/sysctl", "-n", "kern.hv_support").Output()
-	if err != nil || strings.TrimSpace(string(out)) != "1" {
+func (a *Apple) Supported(context.Context) error {
+	if !virtual() {
 		return errors.New("this computer cannot run virtual machines")
 	}
 	return nil
 }
 
-func (a *Apple) Capacity(ctx context.Context) (Capacity, error) {
-	out, err := exec.CommandContext(ctx, "/usr/sbin/sysctl", "-n", "hw.memsize").Output()
+func (a *Apple) Capacity(context.Context) (Capacity, error) {
+	memory, err := memorySize()
 	if err != nil {
 		return Capacity{}, fmt.Errorf("the size of the memory is unknown: %w", err)
 	}
-	memory, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
-	return Capacity{CPUs: runtime.NumCPU(), Memory: memory}, err
+	return Capacity{CPUs: runtime.NumCPU(), Memory: memory}, nil
 }
 
 func (a *Apple) Room(context.Context) (Room, error) {
@@ -163,25 +174,27 @@ func (a *Apple) Room(context.Context) (Room, error) {
 	return room, nil
 }
 
-func (a *Apple) Image(ctx context.Context, name string, download func()) (Image, error) {
-	if image, err := a.inspect(ctx, name); err == nil {
-		return image, nil
-	} else if ctx.Err() != nil {
+// Image does not tell why an image cannot be described, because a download also
+// repairs a damaged one.
+func (a *Apple) Image(ctx context.Context, name string) (Image, error) {
+	out, err := a.run(ctx, "image", "inspect", name)
+	if err == nil {
+		var image Image
+		if image, err = readImage(name, out); err == nil {
+			return image, nil
+		}
+	}
+	if ctx.Err() != nil {
 		return Image{}, ctx.Err()
 	}
-	download()
-	if _, err := a.run(ctx, "image", "pull", "--progress", "none", "--platform", "linux/arm64", name); err != nil {
-		return Image{}, fmt.Errorf("the image %s could not be downloaded: %w", name, err)
-	}
-	return a.inspect(ctx, name)
+	return Image{}, fmt.Errorf("%w: %w", ErrNoImage, err)
 }
 
-func (a *Apple) inspect(ctx context.Context, name string) (Image, error) {
-	out, err := a.run(ctx, "image", "inspect", name)
-	if err != nil {
-		return Image{}, err
+func (a *Apple) Download(ctx context.Context, name string) error {
+	if _, err := a.run(ctx, "image", "pull", "--progress", "none", "--platform", "linux/arm64", name); err != nil {
+		return fmt.Errorf("the image %s could not be downloaded: %w", name, err)
 	}
-	return readImage(name, out)
+	return nil
 }
 
 func readImage(name string, text []byte) (Image, error) {
@@ -343,12 +356,15 @@ func (a *Apple) Clean(ctx context.Context, alive func(string) bool) (int, error)
 // was starting. Otherwise the machine could appear after the cleanup.
 func (a *Apple) endStarts(ctx context.Context, alive func(string) bool) error {
 	for began := time.Now(); ; {
-		out, err := exec.CommandContext(ctx, "/bin/ps", "-axww", "-o", "pid=,command=").Output()
-		if err != nil {
-			return fmt.Errorf("the processes could not be listed: %w", err)
+		now := a.listed.Swap(nil)
+		if now == nil {
+			now = list(ctx)
+		}
+		if now.err != nil {
+			return fmt.Errorf("the processes could not be listed: %w", now.err)
 		}
 		var left []int
-		for line := range strings.Lines(string(out)) {
+		for line := range strings.Lines(now.text) {
 			number, command, _ := strings.Cut(strings.TrimSpace(line), " ")
 			id, mine := a.starts(strings.TrimSpace(command))
 			if process, err := strconv.Atoi(number); err == nil && mine && !alive(id) {
@@ -370,6 +386,11 @@ func (a *Apple) endStarts(ctx context.Context, alive func(string) bool) error {
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
+}
+
+func list(ctx context.Context) *processes {
+	out, err := exec.CommandContext(ctx, "/bin/ps", "-axww", "-o", "pid=,command=").Output()
+	return &processes{string(out), err}
 }
 
 // starts reports whether a command starts a machine of this copy of Harbour.

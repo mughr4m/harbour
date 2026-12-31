@@ -82,3 +82,38 @@ func FuzzClean(f *testing.F) {
 		}
 	})
 }
+
+// The size of the pieces in which a program writes must not change its lines.
+func FuzzPieces(f *testing.F) {
+	f.Add("a\r\nb\rc\n\x1b[31mé\r\r\nlast", 3)
+	f.Add(strings.Repeat("é", MaxLine)+"\r"+strings.Repeat("x", MaxLine+5)+"\ny", 1000)
+	f.Fuzz(func(t *testing.T, text string, size int) {
+		secrets := NewSecrets([]string{"a-long-secret-value"})
+		split := func(size int) (lines []string) {
+			s := NewSplitter(secrets, func(line string) { lines = append(lines, line) })
+			for rest := []byte(text); len(rest) > 0; {
+				n := min(size, len(rest))
+				if written, err := s.Write(rest[:n]); written != n || err != nil {
+					t.Fatalf("%d of %d bytes, %v", written, n, err)
+				}
+				rest = rest[n:]
+			}
+			_ = s.Close()
+			return lines
+		}
+		if one, other := split(1), split(max(1, size)); !slices.Equal(one, other) {
+			t.Fatalf("%q in single bytes, %q in pieces of %d", one, other, size)
+		}
+	})
+}
+
+func BenchmarkOutput(b *testing.B) {
+	text := []byte(strings.Repeat("this is a usual line of a build log with some text\n", 1000))
+	secrets := NewSecrets([]string{"password-one-abc", "another-long-secret"})
+	s := NewSplitter(secrets, func(string) {})
+	b.SetBytes(int64(len(text)))
+	b.ReportAllocs()
+	for b.Loop() {
+		_, _ = s.Write(text)
+	}
+}
