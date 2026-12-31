@@ -27,6 +27,8 @@ Pull requests are squashed into one commit, and the branch is deleted after the 
 
 `make check`, `make lint` and `make test` run the same code checks as GitHub. `make lint` downloads [Staticcheck](https://staticcheck.dev/) the first time. `make test-vm` starts real virtual machines, so it needs a Mac. Run it after a change to the engine, the gate, the helper or the steps. `make test-service` sets up real background services on a Mac for about a minute and removes them. Run it after a change to the service. `make test-parts` runs the [maintained parts](docs/parts.md) and the example projects of `harbour init` in virtual machines, and downloads more than 1 GB. Run it after a change to one of them.
 
+Every change follows the [performance rules](docs/performance.md). `make speed OLD=main` compares its speed with the last version, in real virtual machines on a Mac.
+
 The rules of `harbour init` are the files in `internal/draft/rules`, and each kind of project has an example in `internal/draft/testdata`. After a change to a rule, `go test ./internal/draft -update` writes the drafts of the examples again.
 
 Start each new source file with these two lines, written as comments:
