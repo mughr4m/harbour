@@ -49,6 +49,8 @@ This file lists the changes that users will notice. The format follows [Keep a C
 
 ### Changed
 
+- Runs are faster. The virtual machine starts while the project is copied, large projects are copied several times faster, and each further step begins sooner
+- Harbour removes its helper programs of older builds after 30 days without use
 - Planned design: the first versions have no approval system. A step reaches only the sites that its recipe names, and approval rules are planned for after the first stable release
 - Roadmap: the first release also covers parallel steps, several versions, shared recipe parts and schedules
 - Roadmap: Windows is planned before Linux as a host system
