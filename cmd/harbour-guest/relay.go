@@ -5,6 +5,7 @@ package main
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net"
@@ -24,9 +25,30 @@ const (
 	halfCloseWait = 30 * time.Second
 )
 
+// relay can first do two things for the step that comes next, which saves two more
+// starts of a program in the machine: end what earlier steps left behind, and
+// remove old reports. Nothing listens until both are done.
 func relay(args []string) error {
-	if len(args) != 2 {
-		return errors.New("usage: relay <socket> <address>")
+	flags := flag.NewFlagSet("relay", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	alone := flags.Bool("sweep", false, "")
+	folder := flags.String("discard", "", "")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	args = flags.Args()
+	if len(args) < 2 || (*folder == "") != (len(args) == 2) {
+		return errors.New("usage: relay [-sweep] [-discard <folder>] <socket> <address> [patterns]")
+	}
+	if *alone {
+		if err := sweep(nil); err != nil {
+			return err
+		}
+	}
+	if *folder != "" {
+		if err := discard(*folder, args[2:]); err != nil {
+			return err
+		}
 	}
 	socket, address := args[0], args[1]
 	if err := os.Remove(socket); err != nil && !errors.Is(err, os.ErrNotExist) {

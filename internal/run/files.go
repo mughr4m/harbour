@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mughr4m/harbour/internal/guest"
 	"github.com/mughr4m/harbour/internal/pick"
 )
 
@@ -195,7 +196,7 @@ func Delete(data string, result *Result, pattern string) (int, error) {
 // Expire removes the kept files that are too old and not pinned. The result and
 // the log of their run stay. It also removes packed tools that are not in use.
 func Expire(data string, now time.Time) (removed int, err error) {
-	if err := expireTools(data, now); err != nil {
+	if err := errors.Join(expireTools(data, now), guest.Expire(filepath.Join(data, "helper"), now.Add(-toolsAge))); err != nil {
 		return 0, err
 	}
 	runs := filepath.Join(data, "runs")

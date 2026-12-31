@@ -45,6 +45,7 @@ type Event struct {
 const (
 	maxLog     = 50 << 20
 	flushEvery = 100 * time.Millisecond // How far a saved log can be behind.
+	logBuffer  = 64 << 10
 )
 
 // journal gives the lines of all sources one order, and shows and saves them.
@@ -75,7 +76,7 @@ func (j *journal) saveTo(name string) error {
 	if err != nil {
 		return err
 	}
-	j.file, j.out = file, bufio.NewWriter(file)
+	j.file, j.out = file, bufio.NewWriterSize(file, logBuffer)
 	return nil
 }
 

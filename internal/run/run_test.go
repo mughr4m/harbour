@@ -57,7 +57,8 @@ func (f *fake) Room(context.Context) (engine.Room, error) {
 	}
 	return f.room, nil
 }
-func (f *fake) Image(_ context.Context, name string, _ func()) (engine.Image, error) {
+func (f *fake) Download(context.Context, string) error { return errors.New("no internet") }
+func (f *fake) Image(_ context.Context, name string) (engine.Image, error) {
 	image := engine.Image{Checksum: "sha256:test", Env: map[string]string{"PATH": "/usr/local/bin:/bin", "LANG": "C"}}
 	if strings.Contains(name, "golang") {
 		image = engine.Image{Checksum: "sha256:go", Env: map[string]string{"PATH": "/go/bin:/usr/local/bin:/bin", "LANG": "D", "GOPATH": "/go"}}
@@ -346,11 +347,12 @@ func TestLogAndSweep(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(result.Folder, "result.json")); err != nil {
 		t.Error(err)
 	}
+	// The first relay starts beside "unpack", so these two have no order.
 	var order []string
-	for _, args := range f.commands {
-		order = append(order, args[1])
+	for _, args := range f.commands[2:] {
+		order = append(order, strings.Join(args[1:min(3, len(args))], " "))
 	}
-	if got := strings.Join(order, " "); got != "user unpack relay step sweep relay step" {
+	if got := strings.Join(order, ", "); got != "step /work, relay -sweep, step /work" {
 		t.Errorf("order: %s", got)
 	}
 }

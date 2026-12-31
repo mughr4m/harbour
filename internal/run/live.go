@@ -230,12 +230,19 @@ func WriteJSON(name string, value any) error {
 
 // WriteWhole replaces a file in one step, so that nobody reads half of it, also
 // after a loss of power.
-func WriteWhole(name string, data []byte) error {
+func WriteWhole(name string, data []byte) error { return replace(name, data, true) }
+
+// writeState is WriteWhole for a file that only counts while its run is alive.
+// Such a file does not have to survive a loss of power, and waiting for the disk
+// takes several milliseconds.
+func writeState(name string, data []byte) error { return replace(name, data, false) }
+
+func replace(name string, data []byte, lasting bool) error {
 	file, err := os.CreateTemp(filepath.Dir(name), ".new-*")
 	if err != nil {
 		return err
 	}
-	if _, err = file.Write(data); err == nil {
+	if _, err = file.Write(data); err == nil && lasting {
 		err = file.Sync()
 	}
 	if closing := file.Close(); err == nil {

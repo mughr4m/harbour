@@ -19,10 +19,11 @@ import (
 )
 
 const (
-	roomFile  = "room"         // The memory that a run has taken, in bytes.
-	diskFile  = "disk"         // The disk space that its machine may still fill, in bytes.
-	waitFile  = "waiting.json" // Why a run waits.
-	waitEvery = 500 * time.Millisecond
+	roomFile  = "room"                 // The memory that a run has taken, in bytes.
+	diskFile  = "disk"                 // The disk space that its machine may still fill, in bytes.
+	waitFile  = "waiting.json"         // Why a run waits.
+	waitFirst = 10 * time.Millisecond  // Until a run looks again. Each time takes twice as long,
+	waitEvery = 500 * time.Millisecond // up to this one.
 
 	reserve  = 2 << 30   // Disk space that no run may count on, so that results can always be saved.
 	lowest   = 1 << 30   // Runs end when less is left, whoever used it.
@@ -51,7 +52,16 @@ func (r *runner) wait(ctx context.Context) error {
 		return err
 	}
 	defer door.Close()
-	started := time.Now()
+	if r.after != nil {
+		// Otherwise a version could ask first, and wait for an earlier one that is
+		// about to begin.
+		select {
+		case <-r.after:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	started, pause := time.Now(), waitFirst
 	last := Wait{}
 	for {
 		if err := syscall.Flock(int(door.Fd()), syscall.LOCK_EX); err != nil {
@@ -59,6 +69,7 @@ func (r *runner) wait(ctx context.Context) error {
 		}
 		why, err := r.takeRoom(ctx)
 		_ = syscall.Flock(int(door.Fd()), syscall.LOCK_UN)
+		r.asked()
 		if last.For != "" {
 			r.result.Waited = time.Since(started).Milliseconds()
 		}
@@ -70,7 +81,7 @@ func (r *runner) wait(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			if err := WriteWhole(filepath.Join(r.result.Folder, waitFile), append(data, '\n')); err != nil {
+			if err := writeState(filepath.Join(r.result.Folder, waitFile), append(data, '\n')); err != nil {
 				return err
 			}
 			if why.For != last.For {
@@ -82,7 +93,8 @@ func (r *runner) wait(ctx context.Context) error {
 		case <-ctx.Done():
 			r.result.Waited = time.Since(started).Milliseconds()
 			return ctx.Err()
-		case <-time.After(waitEvery):
+		case <-time.After(pause):
+			pause = min(2*pause, waitEvery)
 		}
 	}
 }
@@ -145,12 +157,12 @@ func (r *runner) takeRoom(ctx context.Context) (*Wait, error) {
 	if err := r.promise(limits.Disk); err != nil {
 		return nil, err
 	}
-	return nil, WriteWhole(filepath.Join(r.result.Folder, roomFile), []byte(strconv.FormatInt(limits.Memory, 10)))
+	return nil, writeState(filepath.Join(r.result.Folder, roomFile), []byte(strconv.FormatInt(limits.Memory, 10)))
 }
 
 // promise notes how much disk space the machine may still fill.
 func (r *runner) promise(bytes int64) error {
-	return WriteWhole(filepath.Join(r.result.Folder, diskFile), []byte(strconv.FormatInt(max(0, bytes), 10)))
+	return writeState(filepath.Join(r.result.Folder, diskFile), []byte(strconv.FormatInt(max(0, bytes), 10)))
 }
 
 func readNumber(name string) (int64, error) {

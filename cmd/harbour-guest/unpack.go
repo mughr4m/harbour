@@ -12,16 +12,22 @@ import (
 	"path"
 	"path/filepath"
 	"strconv"
+
+	"github.com/mughr4m/harbour/internal/nearby"
 )
 
-// unpack writes a tar stream into a new folder and gives it to one user.
+// unpack writes a tar stream into a new folder and gives it to the user of the
+// steps. It also makes this user, with a home folder.
 func unpack(args []string, in io.Reader) error {
-	if len(args) != 2 {
-		return errors.New("usage: unpack <folder> <uid>")
+	if len(args) != 3 {
+		return errors.New("usage: unpack <folder> <uid> <home>")
 	}
 	folder := args[0]
 	uid, err := strconv.Atoi(args[1])
 	if err != nil {
+		return err
+	}
+	if err := addUser(uid, args[2]); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(folder, 0o755); err != nil {
@@ -41,6 +47,9 @@ func extract(folder string, in io.Reader, own func(root *os.Root, name string) e
 	}
 	defer root.Close()
 
+	near := nearby.In(root)
+	defer near.Close()
+
 	made := map[string]bool{".": true}
 	var makeParents func(dir string) error
 	makeParents = func(dir string) error {
@@ -50,11 +59,15 @@ func extract(folder string, in io.Reader, own func(root *os.Root, name string) e
 		if err := makeParents(path.Dir(dir)); err != nil {
 			return err
 		}
-		if err := root.Mkdir(dir, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
+		above, err := near.At(path.Dir(dir))
+		if err != nil {
+			return err
+		}
+		if err := above.Mkdir(path.Base(dir), 0o755); err != nil && !errors.Is(err, os.ErrExist) {
 			return err
 		}
 		made[dir] = true
-		return own(root, dir)
+		return own(above, path.Base(dir))
 	}
 
 	reader := tar.NewReader(in)
@@ -79,18 +92,23 @@ func extract(folder string, in io.Reader, own func(root *os.Root, name string) e
 		if err := makeParents(path.Dir(name)); err != nil {
 			return err
 		}
+		at, err := near.At(path.Dir(name))
+		if err != nil {
+			return err
+		}
+		base := path.Base(name)
 		switch header.Typeflag {
 		case tar.TypeReg:
-			err = writeFile(root, name, header, reader)
+			err = writeFile(at, base, header, reader)
 		case tar.TypeSymlink:
-			err = root.Symlink(header.Linkname, name)
+			err = at.Symlink(header.Linkname, base)
 		default:
 			err = fmt.Errorf("unexpected entry %q", name)
 		}
 		if err != nil {
 			return err
 		}
-		if err := own(root, name); err != nil {
+		if err := own(at, base); err != nil {
 			return err
 		}
 	}

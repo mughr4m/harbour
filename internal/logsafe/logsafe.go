@@ -6,6 +6,7 @@
 package logsafe
 
 import (
+	"bytes"
 	"strings"
 	"unicode/utf8"
 )
@@ -28,7 +29,16 @@ func NewSplitter(secrets *Secrets, emit func(string)) *Splitter {
 }
 
 func (s *Splitter) Write(data []byte) (int, error) {
-	for _, b := range data {
+	whole := len(data)
+	for len(data) > 0 {
+		// Most of the output is ordinary text, which is added in one piece.
+		if n := ordinary(data[:min(len(data), MaxLine-1-len(s.line))]); n > 0 && !s.returned {
+			s.line = append(s.line, data[:n]...)
+			data = data[n:]
+			continue
+		}
+		b := data[0]
+		data = data[1:]
 		if s.returned && b != '\n' && b != '\r' {
 			s.line = s.line[:0]
 		}
@@ -48,7 +58,18 @@ func (s *Splitter) Write(data []byte) (int, error) {
 			}
 		}
 	}
-	return len(data), nil
+	return whole, nil
+}
+
+// ordinary counts the bytes before the next line break or carriage return.
+func ordinary(data []byte) int {
+	if at := bytes.IndexByte(data, '\n'); at >= 0 {
+		data = data[:at]
+	}
+	if at := bytes.IndexByte(data, '\r'); at >= 0 {
+		return at
+	}
+	return len(data)
 }
 
 // Close emits a last line that had no line break.
@@ -84,6 +105,9 @@ const escape = '\x1b'
 // as the ones that move the cursor, change the window title or fill the
 // clipboard, and characters that reorder the text around them.
 func Clean(line string) string {
+	if isPlain(line) {
+		return line
+	}
 	var out strings.Builder
 	colored := false
 	for i := 0; i < len(line); {
@@ -112,6 +136,17 @@ func Clean(line string) string {
 		out.WriteString("\x1b[0m")
 	}
 	return out.String()
+}
+
+// isPlain reports whether a line has only printable ASCII characters and tabs, so
+// that nothing in it can need a change. This is true for most lines.
+func isPlain(line string) bool {
+	for i := range len(line) {
+		if b := line[i]; (b < ' ' || b > '~') && b != '\t' {
+			return false
+		}
+	}
+	return true
 }
 
 // Plain removes the colors from a cleaned line.

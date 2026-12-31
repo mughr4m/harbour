@@ -66,6 +66,7 @@ func (r *runner) versions(ctx context.Context) *Result {
 	var showing sync.Mutex
 	var group sync.WaitGroup
 	results := make([]*Result, len(chosen))
+	var before <-chan struct{}
 	for i, version := range chosen {
 		options := r.Options
 		options.ID = fmt.Sprintf("%s-%02d", r.ID, i+1)
@@ -79,6 +80,8 @@ func (r *runner) versions(ctx context.Context) *Result {
 		}
 		one := newRunner(options)
 		one.common = shared
+		asked := make(chan struct{})
+		one.after, one.asked, before = before, sync.OnceFunc(func() { close(asked) }), asked
 		one.result.Project = r.result.Project
 		one.result.Member = Member{Set: r.ID, VersionName: version.Name, SetSize: len(chosen), AllVersions: all, Earlier: earlier}
 		one.use(r.recipe.For(version))
@@ -90,6 +93,7 @@ func (r *runner) versions(ctx context.Context) *Result {
 			return one.end(ctx, err)
 		}
 		group.Go(func() {
+			defer one.asked()
 			if err == nil {
 				err = one.finish(ctx)
 			}
@@ -203,7 +207,9 @@ func lastSet(data, project string) (*Result, error) {
 
 // common is what the versions of one set share.
 type common struct {
-	images  sync.Mutex // One download at a time, because it is often the same image.
+	helper  string     // The folder of the helper program. With it, everything is prepared.
+	images  sync.Mutex // One download at a time.
+	packing sync.Mutex
 	copying sync.Mutex
 	tree    *source.Tree // What is copied.
 	archive *os.File

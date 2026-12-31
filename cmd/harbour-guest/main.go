@@ -31,14 +31,10 @@ func main() {
 		err = collect(args, os.Stdout)
 	case "output":
 		err = output(args, os.Stdout)
-	case "discard":
-		err = discard(args)
 	case "relay":
 		err = relay(args)
 	case "step":
 		err = step(args)
-	case "user":
-		err = user(args)
 	case "sweep":
 		err = sweep(args)
 	case "killed":

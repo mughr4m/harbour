@@ -254,7 +254,8 @@ func (t *Tree) Write(ctx context.Context, out io.Writer, history bool) (*Copy, e
 		return Write(ctx, t.folder, out, history)
 	}
 	result := &Copy{Commit: t.Commit, Branch: t.Branch, Tag: t.Tag, Staged: t.Input.Staged}
-	archive, sum := tar.NewWriter(out), sha256.New()
+	buffered := bufio.NewWriterSize(out, copyFrom)
+	archive, sum := tar.NewWriter(buffered), sha256.New()
 	var files []entry
 	var names []string
 	for _, file := range t.files {
@@ -300,7 +301,7 @@ func (t *Tree) Write(ctx context.Context, out io.Writer, history bool) (*Copy, e
 		}
 	}
 	result.Checksum = "sha256:" + hex.EncodeToString(sum.Sum(nil))
-	return result, archive.Close()
+	return result, errors.Join(archive.Close(), buffered.Flush())
 }
 
 // contents reads the files from the repository, without the filters that a
@@ -381,16 +382,34 @@ func tooLarge() error {
 }
 
 func addFile(header *tar.Header, in io.Reader, archive *tar.Writer, sum io.Writer) error {
-	header.Typeflag, header.Format = tar.TypeReg, tar.FormatPAX
-	if err := archive.WriteHeader(header); err != nil {
+	if err := begin(header, archive); err != nil {
 		return err
 	}
 	content := sha256.New()
 	if _, err := io.CopyN(io.MultiWriter(archive, content), in, header.Size); err != nil {
 		return err
 	}
-	fmt.Fprintf(sum, "file\x00%s\x00%o\x00%x\n", header.Name, header.Mode, content.Sum(nil))
+	note(header, content.Sum(nil), sum)
 	return nil
+}
+
+// addContent is addFile for a file that was read before.
+func addContent(header *tar.Header, content []byte, checksum [sha256.Size]byte, archive *tar.Writer, sum io.Writer) error {
+	if err := begin(header, archive); err != nil {
+		return err
+	}
+	note(header, checksum[:], sum)
+	_, err := archive.Write(content)
+	return err
+}
+
+func begin(header *tar.Header, archive *tar.Writer) error {
+	header.Typeflag, header.Format = tar.TypeReg, tar.FormatPAX
+	return archive.WriteHeader(header)
+}
+
+func note(header *tar.Header, checksum []byte, sum io.Writer) {
+	fmt.Fprintf(sum, "file\x00%s\x00%o\x00%x\n", header.Name, header.Mode, checksum)
 }
 
 func addLink(name, target string, archive *tar.Writer, sum io.Writer) error {

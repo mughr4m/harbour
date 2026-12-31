@@ -47,17 +47,9 @@ func hold(args []string) error {
 	}
 }
 
-// user gives the steps' user a home folder and a name, because some programs
+// addUser gives the steps' user a home folder and a name, because some programs
 // refuse to run for a user without them.
-func user(args []string) error {
-	if len(args) != 2 {
-		return errors.New("usage: user <uid> <home>")
-	}
-	uid, err := strconv.Atoi(args[0])
-	if err != nil {
-		return err
-	}
-	home := args[1]
+func addUser(uid int, home string) error {
 	if err := os.MkdirAll(home, 0o755); err != nil {
 		return err
 	}
@@ -72,7 +64,7 @@ func user(args []string) error {
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		if hasID(string(present), args[0]) {
+		if hasID(string(present), strconv.Itoa(uid)) {
 			continue
 		}
 		if len(present) > 0 && present[len(present)-1] != '\n' {

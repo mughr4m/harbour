@@ -11,9 +11,11 @@ import (
 	"embed"
 	"encoding/hex"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+	"time"
 )
 
 //go:embed bin
@@ -31,6 +33,8 @@ func Install(base string) (string, error) {
 	sum := sha256.Sum256(program)
 	folder := filepath.Join(base, hex.EncodeToString(sum[:8]))
 	target := filepath.Join(folder, name)
+	now := time.Now()
+	_ = os.Chtimes(folder, now, now) // Its last use, for Expire.
 	if present, err := os.ReadFile(target); err == nil && bytes.Equal(present, program) {
 		return folder, nil
 	}
@@ -53,4 +57,26 @@ func Install(base string) (string, error) {
 		return "", err
 	}
 	return folder, os.Rename(temporary.Name(), target)
+}
+
+// Expire removes the helpers of other builds that no run has used for a while. A
+// machine reads its helper until it ends, so the time must be much longer than a
+// run.
+func Expire(base string, before time.Time) error {
+	entries, err := os.ReadDir(base)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var problems []error
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if err != nil || !info.ModTime().Before(before) {
+			continue
+		}
+		problems = append(problems, os.RemoveAll(filepath.Join(base, entry.Name())))
+	}
+	return errors.Join(problems...)
 }

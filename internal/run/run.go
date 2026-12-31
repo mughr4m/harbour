@@ -131,9 +131,13 @@ const (
 	relayTime  = 20 * time.Second
 	doorGrace  = 2 * time.Second
 
-	// The machine ends itself this long after the run should have ended.
+	// The machine ends itself this long after the run should have ended. It can
+	// spend a part of this time waiting for the copy of the project.
 	graceTime = setupTime + 2*time.Minute
+	maxIdle   = time.Minute
 )
+
+var errLateMachine = errors.New("the virtual machine was not ready in time")
 
 // stopped is an outcome that is not a problem of Harbour itself.
 type stopped struct {
@@ -156,7 +160,9 @@ type runner struct {
 	common *common
 	began  time.Time           // Unlike the time in the result, it is safe against changes of the clock.
 	turn   time.Time           // When the wait for other runs was over.
-	helper string              // The folder of the helper program.
+	after  <-chan struct{}     // Closed when the version before this one has asked for its room.
+	asked  func()              // Lets the next version ask.
+	seen   *engine.Image       // The image of the machine, from the time before the wait.
 	doors  int                 // The most steps that run at the same time.
 	tools  []string            // The files with the other tools.
 	env    map[string]string   // The variables that these tools need.
@@ -202,6 +208,7 @@ func newRunner(options Options) *runner {
 	began := time.Now()
 	return &runner{
 		Options: options, log: newJournal(options.Emit), common: &common{}, began: began,
+		asked:  func() {},
 		result: &Result{ID: options.ID, Started: began.UTC(), Trigger: options.Trigger, Partial: options.Step != "", Step: options.Step},
 	}
 }
@@ -246,25 +253,12 @@ func (r *runner) conclude(ctx context.Context, err error) {
 
 // start prepares everything up to the point where the run is on the list.
 func (r *runner) start(ctx context.Context) error {
-	if err := r.Engine.Prepare(ctx); err != nil {
+	if err := r.common.prepare(ctx, r); err != nil {
 		return err
 	}
 	if err := r.allowed(ctx); err != nil {
 		return err
 	}
-	if _, err := Recover(r.Data); err != nil {
-		r.log.say("", "The result of an earlier run that was cut off could not be saved: %v", err)
-	}
-	if removed, err := Clean(ctx, r.Data, r.Engine); err != nil {
-		return fmt.Errorf("machines of earlier runs could not be removed: %w", err)
-	} else if removed > 0 {
-		r.log.say("", "Removed %d virtual %s that an interrupted run left behind.", removed, phrase.Plural(removed, "machine", "machines"))
-	}
-	helper, err := guest.Install(filepath.Join(r.Data, "helper"))
-	if err != nil {
-		return err
-	}
-	r.helper = helper
 	folder := filepath.Join(r.Data, "runs", r.result.ID)
 	if err := os.MkdirAll(folder, 0o700); err != nil {
 		return err
@@ -274,6 +268,42 @@ func (r *runner) start(ctx context.Context) error {
 		return err
 	}
 	return r.announce()
+}
+
+// prepare gets the engine and Harbour's own folder ready. The versions of a set
+// start one after another, and only the first one does this.
+func (c *common) prepare(ctx context.Context, r *runner) error {
+	if c.helper != "" {
+		return nil
+	}
+	if err := r.Engine.Prepare(ctx); err != nil {
+		return err
+	}
+	return both(ctx, func(ctx context.Context) error {
+		return c.clean(ctx, r)
+	}, func(ctx context.Context) error {
+		// Most runs do not wait, and then this is still true when they begin. A
+		// problem shows up again when the image is needed.
+		if image, err := r.Engine.Image(ctx, r.recipe.Image); err == nil {
+			r.seen = &image
+		}
+		return nil
+	})
+}
+
+// clean removes what earlier runs left behind, and installs the helper.
+func (c *common) clean(ctx context.Context, r *runner) error {
+	if _, err := Recover(r.Data); err != nil {
+		r.log.say("", "The result of an earlier run that was cut off could not be saved: %v", err)
+	}
+	if removed, err := Clean(ctx, r.Data, r.Engine); err != nil {
+		return fmt.Errorf("machines of earlier runs could not be removed: %w", err)
+	} else if removed > 0 {
+		r.log.say("", "Removed %d virtual %s that an interrupted run left behind.", removed, phrase.Plural(removed, "machine", "machines"))
+	}
+	helper, err := guest.Install(filepath.Join(r.Data, "helper"))
+	c.helper = helper
+	return err
 }
 
 // finish waits for its turn and runs the steps.
@@ -314,19 +344,69 @@ func (r *runner) waitOrHalt(ctx context.Context) error {
 	return nil
 }
 
-func (r *runner) work(ctx context.Context) error {
-	archive, err := r.copy(ctx)
-	if err != nil {
+// work copies the project while the machine starts, since neither needs the other.
+// A run whose conditions can leave out every step first looks at the copy, because
+// it may need no machine.
+func (r *runner) work(ctx context.Context) (err error) {
+	early := r.Step != "" || r.All || !slices.ContainsFunc(r.recipe.Steps, func(step recipe.Step) bool { return step.If != nil })
+	var archive io.Reader
+	var machine *booted
+	defer func() {
+		if problem := r.remove(ctx, machine); err == nil {
+			err = problem
+		} else if problem != nil {
+			r.log.say("", "The virtual machine could not be removed, and the next cleanup tries again: %v", problem)
+		}
+	}()
+	err = both(ctx, func(ctx context.Context) (err error) {
+		archive, err = r.copy(ctx)
 		return err
-	}
-	if err := r.images(ctx); err != nil {
+	}, func(ctx context.Context) (err error) {
+		if err = r.images(ctx); err == nil && early {
+			machine, err = r.boot(ctx)
+		}
+		return err
+	})
+	if err != nil {
 		return err
 	}
 	// Without a step to run, there is no need for a machine.
 	if any, err := r.choose(); err != nil || !any {
 		return err
 	}
-	return r.inMachine(ctx, archive)
+	if machine != nil && time.Since(machine.ready) > maxIdle {
+		// The copy took so long that the machine could end itself before the run.
+		old := machine
+		if machine = nil; r.remove(ctx, old) != nil {
+			machine = old
+			return errors.New("the virtual machine could not be replaced after a long wait for the copy of the project")
+		}
+	}
+	if machine == nil {
+		if machine, err = r.boot(ctx); err != nil {
+			return err
+		}
+	}
+	return r.inMachine(ctx, machine, archive)
+}
+
+// both does two things at the same time. When one fails, it stops the other one,
+// waits for it and returns the first problem.
+func both(ctx context.Context, one, other func(context.Context) error) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	ended := make(chan error, 2)
+	for _, do := range []func(context.Context) error{one, other} {
+		go func() { ended <- do(ctx) }()
+	}
+	first := <-ended
+	if first != nil {
+		cancel()
+	}
+	if second := <-ended; first == nil {
+		first = second
+	}
+	return first
 }
 
 // load finds and reads the recipe.
@@ -510,14 +590,21 @@ func (r *runner) copy(ctx context.Context) (io.Reader, error) {
 	c.copying.Lock()
 	defer c.copying.Unlock()
 	if c.archive == nil && c.err == nil {
-		known, err := c.tree.Secrets(ctx)
-		if err != nil {
-			err = fmt.Errorf("the files that look like secrets could not be read: %w", err)
-		}
+		var known *source.Known
 		var archive *os.File
 		var copied *source.Copy
-		if err == nil {
+		err := both(ctx, func(ctx context.Context) (err error) {
+			if known, err = c.tree.Secrets(ctx); err != nil {
+				err = fmt.Errorf("the files that look like secrets could not be read: %w", err)
+			}
+			return err
+		}, func(ctx context.Context) (err error) {
 			archive, copied, err = r.archive(ctx)
+			return err
+		})
+		if err != nil && archive != nil {
+			archive.Close()
+			archive = nil
 		}
 		if err != nil && ctx.Err() != nil {
 			return nil, err // Only this version was stopped, so another one takes the copy.
@@ -592,42 +679,64 @@ func (r *runner) archive(ctx context.Context) (*os.File, *source.Copy, error) {
 	return nil, nil, fmt.Errorf("the project could not be copied: %w", err)
 }
 
-func (r *runner) inMachine(ctx context.Context, archive io.Reader) (err error) {
-	limits := r.recipe.Limits
+// booted is a machine that has started.
+type booted struct {
+	engine.Machine
+	ready time.Time
+	left  time.Duration // For the rest of its preparation.
+}
+
+// boot starts the machine of the run.
+func (r *runner) boot(ctx context.Context) (*booted, error) {
+	limits, began := r.recipe.Limits, time.Now()
 	r.doors = min(r.recipe.Width(), limits.CPUs)
-	setup, cancelSetup := context.WithTimeoutCause(ctx, setupTime, errors.New("the virtual machine was not ready in time"))
-	defer cancelSetup()
-	machine, err := r.Engine.Start(setup, engine.Spec{
+	ctx, cancel := context.WithTimeoutCause(ctx, setupTime, errLateMachine)
+	defer cancel()
+	machine, err := r.Engine.Start(ctx, engine.Spec{
 		ID:     r.result.ID,
 		Image:  r.recipe.Image,
 		CPUs:   limits.CPUs,
 		Memory: limits.Memory,
 		Time:   limits.Time + graceTime,
-		Helper: r.helper,
+		Helper: r.common.helper,
 		Doors:  r.doors,
 	})
 	if err != nil {
-		return cause(setup, err)
+		return nil, cause(ctx, err)
 	}
-	defer func() {
-		// This must also work after a cancellation.
-		remove, cancel := context.WithTimeout(context.WithoutCancel(ctx), removeTime)
-		defer cancel()
-		if problem := machine.Destroy(remove); problem != nil {
-			if err == nil {
-				err = fmt.Errorf("the virtual machine could not be removed: %w", problem)
-			} else {
-				r.log.say("", "The virtual machine could not be removed, and the next cleanup tries again: %v", problem)
-			}
-		}
-	}()
+	return &booted{machine, time.Now(), setupTime - time.Since(began)}, nil
+}
+
+// remove ends a machine, if there is one. This must also work after a
+// cancellation.
+func (r *runner) remove(ctx context.Context, machine *booted) error {
+	if machine == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), removeTime)
+	defer cancel()
+	if err := machine.Destroy(ctx); err != nil {
+		return fmt.Errorf("the virtual machine could not be removed: %w", err)
+	}
+	return nil
+}
+
+func (r *runner) inMachine(ctx context.Context, machine *booted, archive io.Reader) error {
+	limits := r.recipe.Limits
+	setup, cancelSetup := context.WithTimeoutCause(ctx, machine.left, errLateMachine)
+	defer cancelSetup()
+	// The first step gets the first door. Unless old reports have to be removed
+	// before, this does not depend on the files, so it opens in the meantime.
+	var early *relay
+	first := slices.IndexFunc(r.result.Steps, func(step StepResult) bool { return step.Reason == "" })
+	if len(r.recipe.Steps[first].Reports) == 0 {
+		early = startRelay(ctx, machine, place{}, nil)
+		defer early.close()
+	}
 	if err := r.addTools(setup, machine); err != nil {
 		return err
 	}
-	if err := r.inside(setup, machine, nil, "user", fmt.Sprint(stepUser), home); err != nil {
-		return err
-	}
-	if err := r.inside(setup, machine, archive, "unpack", work, fmt.Sprint(stepUser)); err != nil {
+	if err := r.inside(setup, machine, archive, "unpack", work, fmt.Sprint(stepUser), home); err != nil {
 		return err
 	}
 	cancelSetup()
@@ -638,7 +747,7 @@ func (r *runner) inMachine(ctx context.Context, archive io.Reader) (err error) {
 	defer exceed(nil)
 	go r.watchDisk(limited, machine, exceed)
 
-	return r.steps(limited, machine)
+	return r.steps(limited, machine, early)
 }
 
 // watchDisk ends the run when the machine's disk grows past its limit.

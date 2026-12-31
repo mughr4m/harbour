@@ -16,6 +16,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/mughr4m/harbour/internal/nearby"
 )
 
 // toolFolders are the places where the official images install their tool.
@@ -166,6 +168,8 @@ func merge(folder string, in io.Reader, own func(root *os.Root, name string, uid
 		return err
 	}
 	defer root.Close()
+	near := nearby.In(root)
+	defer near.Close()
 	reader := tar.NewReader(in)
 	for {
 		header, err := reader.Next()
@@ -179,19 +183,27 @@ func merge(folder string, in io.Reader, own func(root *os.Root, name string, uid
 		if !filepath.IsLocal(name) {
 			return fmt.Errorf("the name %q leads outside the folder", header.Name)
 		}
-		if _, err := root.Lstat(name); err == nil {
-			continue
+		at, err := near.At(path.Dir(name))
+		if errors.Is(err, fs.ErrNotExist) {
+			if err := root.MkdirAll(path.Dir(name), 0o755); err != nil {
+				return err
+			}
+			at, err = near.At(path.Dir(name))
 		}
-		if err := root.MkdirAll(path.Dir(name), 0o755); err != nil {
+		if err != nil {
 			return err
+		}
+		base := path.Base(name)
+		if _, err := at.Lstat(base); err == nil {
+			continue
 		}
 		switch header.Typeflag {
 		case tar.TypeDir:
-			err = root.Mkdir(name, 0o755)
+			err = at.Mkdir(base, 0o755)
 		case tar.TypeReg:
-			err = writeFile(root, name, header, reader)
+			err = writeFile(at, base, header, reader)
 		case tar.TypeSymlink:
-			err = root.Symlink(header.Linkname, name)
+			err = at.Symlink(header.Linkname, base)
 		case tar.TypeLink:
 			err = root.Link(header.Linkname, name)
 		default:
@@ -200,12 +212,12 @@ func merge(folder string, in io.Reader, own func(root *os.Root, name string, uid
 		if err != nil {
 			return err
 		}
-		if err := own(root, name, header.Uid, header.Gid); err != nil {
+		if err := own(at, base, header.Uid, header.Gid); err != nil {
 			return err
 		}
 		if header.Typeflag == tar.TypeDir || header.Typeflag == tar.TypeReg {
 			// After the change of the owner, which removes some of these bits.
-			if err := root.Chmod(name, header.FileInfo().Mode()&(fs.ModePerm|fs.ModeSticky|fs.ModeSetgid|fs.ModeSetuid)); err != nil {
+			if err := at.Chmod(base, header.FileInfo().Mode()&(fs.ModePerm|fs.ModeSticky|fs.ModeSetgid|fs.ModeSetuid)); err != nil {
 				return err
 			}
 		}

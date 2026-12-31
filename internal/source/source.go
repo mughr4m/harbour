@@ -8,6 +8,7 @@ package source
 
 import (
 	"archive/tar"
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -124,41 +125,41 @@ func Write(ctx context.Context, folder string, out io.Writer, history bool) (*Co
 		result.Commit = git1(ctx, folder, "rev-parse", "--verify", "--quiet", "HEAD")
 		result.Branch = git1(ctx, folder, "symbolic-ref", "--quiet", "--short", "HEAD")
 	}
-	archive := tar.NewWriter(out)
+	buffered := bufio.NewWriterSize(out, copyFrom)
+	archive := tar.NewWriter(buffered)
 	sum := sha256.New()
-	var copied []string
+	var wanted, copied []string
 	for _, name := range names {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
 		if looksSecret(name) {
 			result.Secrets = append(result.Secrets, name)
-			continue
+		} else {
+			wanted = append(wanted, name)
 		}
-		info, err := root.Lstat(name)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue // Git still lists a file that was deleted.
+	}
+	err = inOrder(ctx, root, wanted, func(file *found, content []byte) error {
+		if file.gone {
+			return nil
 		}
-		if err != nil {
-			return nil, err
-		}
-		switch {
-		case info.Mode().IsRegular():
-			err = result.file(root, name, archive, sum)
-			copied = append(copied, name)
-		case info.Mode()&fs.ModeSymlink != 0:
-			err = result.link(root, name, archive, sum)
-		case info.IsDir():
-			result.Folders = append(result.Folders, name)
+		var err error
+		switch file.kind {
+		case 0:
+			err = result.file(root, file, content, archive, sum)
+			copied = append(copied, file.name)
+		case fs.ModeSymlink:
+			result.Files++
+			err = addLink(file.name, file.target, archive, sum)
+		case fs.ModeDir:
+			result.Folders = append(result.Folders, file.name)
 		default:
-			err = fmt.Errorf("%s is neither a file, a folder nor a link", name)
+			err = fmt.Errorf("%s is neither a file, a folder nor a link", file.name)
 		}
-		if err != nil {
-			return nil, err
+		if err == nil && (result.Files > maxFiles || result.Bytes > maxBytes) {
+			err = tooLarge()
 		}
-		if result.Files > maxFiles || result.Bytes > maxBytes {
-			return nil, tooLarge()
-		}
+		return err
+	})
+	if err != nil {
+		return nil, err
 	}
 	result.Alike = alike(copied)
 	if history {
@@ -167,42 +168,30 @@ func Write(ctx context.Context, folder string, out io.Writer, history bool) (*Co
 		}
 	}
 	result.Checksum = "sha256:" + hex.EncodeToString(sum.Sum(nil))
-	return result, archive.Close()
+	return result, errors.Join(archive.Close(), buffered.Flush())
 }
 
-func (c *Copy) file(root *os.Root, name string, archive *tar.Writer, sum io.Writer) error {
-	file, err := root.Open(name)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("%s changed while it was read", name)
-	}
-	mode := int64(0o644)
-	if info.Mode()&0o100 != 0 {
-		mode = 0o755
-	}
-	header := &tar.Header{Name: name, Mode: mode, Size: info.Size(), ModTime: info.ModTime()}
-	if err := addFile(header, file, archive, sum); err != nil {
-		return fmt.Errorf("%s changed while it was read: %w", name, err)
-	}
+// file adds a file. The content of a large one is read now.
+func (c *Copy) file(root *os.Root, file *found, content []byte, archive *tar.Writer, sum io.Writer) error {
+	header := file.header
 	c.Files++
-	c.Bytes += info.Size()
+	c.Bytes += header.Size
+	if file.small {
+		return addContent(header, content, file.sum, archive, sum)
+	}
+	open, err := root.Open(file.name)
+	if err != nil {
+		return err
+	}
+	defer open.Close()
+	if header, err = describe(open, file.name); err != nil {
+		return err
+	}
+	c.Bytes += header.Size - file.header.Size
+	if err := addFile(header, open, archive, sum); err != nil {
+		return fmt.Errorf("%s changed while it was read: %w", file.name, err)
+	}
 	return nil
-}
-
-func (c *Copy) link(root *os.Root, name string, archive *tar.Writer, sum io.Writer) error {
-	target, err := root.Readlink(name)
-	if err != nil {
-		return err
-	}
-	c.Files++
-	return addLink(name, target, archive, sum)
 }
 
 // list names the files to copy, relative to the folder, with forward slashes. It
