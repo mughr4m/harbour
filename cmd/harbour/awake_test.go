@@ -56,3 +56,12 @@ func TestAwakeSetting(t *testing.T) {
 		t.Errorf("the settings were not repaired: %d", code)
 	}
 }
+
+// A run starts its own program to keep the computer awake. In a test this is the
+// test program, which must then not run the tests again.
+func TestMain(m *testing.M) {
+	if len(os.Args) == 3 && os.Args[1] == "awake" && os.Args[2] == "hold" {
+		os.Exit(command(os.Args[1:], os.Stdout, os.Stderr))
+	}
+	os.Exit(m.Run())
+}
