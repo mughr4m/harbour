@@ -55,4 +55,4 @@ Most of the time in Harbour goes to processes, files and machines, which cycles 
 - The engine starts machines one after another, so several versions of a project begin with a delay of about 0.7 s each.
 - In about 2 of 100 runs, the engine waits 3 seconds before it deletes a machine.
 - macOS takes most of the time in the copy of a project with many small files, and an antivirus program adds to it. More than four readers were not faster.
-- A tool from another image is sent into the machine for every run, which takes about 0.8 s for 200 MB.
+- A tool from another image is sent into the machine for every run, which takes about half a second for 200 MB.
