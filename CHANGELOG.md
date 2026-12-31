@@ -8,6 +8,7 @@ This file lists the changes that users will notice. The format follows [Keep a C
 
 - `harbour run` tests a project, with its uncommitted changes, in a new virtual machine on a Mac with Apple silicon. The machine has no network, except for the sites that a step names, and is removed after the run
 - `harbour init` drafts a recipe from the files of a project, for Go, Python and Node.js. `harbour run` offers the same draft if a project has no recipe
+- `harbour export` copies all runs, logs, kept files, schedules and settings into a folder, in formats that need no Harbour
 - `harbour run --offline` opens no connection and lists missing images and parts before it starts. `harbour fetch` downloads them in advance
 - `harbour lock` writes the checksum of each image into `harbour.lock`. Later runs use exactly this content, until the command runs again. An image with other content is refused, and so is one without support for the processor of the computer
 - The result names the exact version of each tool, the processor type, a checksum of the whole environment and what is not fixed
