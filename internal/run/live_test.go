@@ -156,7 +156,7 @@ func TestRunsShareMemory(t *testing.T) {
 	data := t.TempDir() // The fake computer has 16 GB, so runs share 8.
 	start := func(ctx context.Context, second int, memory, script string) (*fake, chan *Result) {
 		f, ended := &fake{}, make(chan *Result, 1)
-		id := NewID(time.Date(2026, 1, 1, 0, 0, second, 0, time.UTC))
+		id := numbered(second)
 		folder := project(t, "limits: {memory: "+memory+"}\nsteps: [{run: "+script+"}]")
 		go func() { ended <- Run(ctx, Options{ID: id, Folder: folder, Data: data, Engine: f}) }()
 		until(t, "run "+id+" is visible", func() bool { return look(filepath.Join(data, "runs", id)) != nil })

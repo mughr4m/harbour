@@ -49,7 +49,7 @@ func TestHalt(t *testing.T) {
 	var group sync.WaitGroup
 	defer group.Wait()
 	start := func(second int, recipe string, env ...string) string {
-		id := NewID(time.Date(2026, 1, 1, 0, 0, second, 0, time.UTC))
+		id := numbered(second)
 		command := exec.Command(os.Args[0], "-test.run", "^TestRunInProcess$")
 		command.Env = append(os.Environ(), append(env, "HARBOUR_TEST_PROJECT="+project(t, recipe), "HARBOUR_TEST_DATA="+data, "HARBOUR_TEST_ID="+id)...)
 		if err := command.Start(); err != nil {

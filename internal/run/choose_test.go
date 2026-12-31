@@ -11,13 +11,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 )
 
 // chooser runs one project several times.
 type chooser struct {
 	t            *testing.T
 	folder, data string
+	runs         int
 	machines     int
 	written      map[string]string
 }
@@ -43,8 +43,9 @@ func (c *chooser) write(name, text string) {
 // run returns the steps that ran, and compares them with the commands.
 func (c *chooser) run(options Options) (*Result, string) {
 	c.t.Helper()
-	time.Sleep(1100 * time.Millisecond) // The numbers sort by second.
 	f := &fake{written: c.written}
+	c.runs++
+	options.ID = numbered(c.runs)
 	options.Folder, options.Data, options.Engine = c.folder, c.data, f
 	result := Run(c.t.Context(), options)
 	var ran []string

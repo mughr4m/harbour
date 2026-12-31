@@ -96,7 +96,7 @@ func TestRecoverSavesAResult(t *testing.T) {
 func TestStrayFolders(t *testing.T) {
 	data := t.TempDir()
 	add := func(second int, old bool, files map[string]string) string {
-		id := NewID(time.Date(2026, 1, 1, 0, 0, second, 0, time.UTC))
+		id := numbered(second)
 		folder := filepath.Join(data, "runs", id)
 		if err := os.MkdirAll(folder, 0o700); err != nil {
 			t.Fatal(err)
@@ -142,7 +142,7 @@ func TestCrashAtAnyMoment(t *testing.T) {
 	const runs = 40
 	commands := make([]*exec.Cmd, runs)
 	for i := range runs {
-		id := NewID(time.Date(2026, 1, 1, 0, 0, i, 0, time.UTC))
+		id := numbered(i)
 		// Some wait for memory, because the fake computer has 8 GB for all runs.
 		commands[i] = inProcess(t, data, id, project(t, "limits: {memory: 2GB}\nenv: {V: [a, b]}\nsteps: [{run: slow}, {run: hello}]"))
 		delay := time.Duration(rand.IntN(1200)) * time.Millisecond

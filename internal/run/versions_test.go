@@ -60,6 +60,7 @@ func TestVersions(t *testing.T) {
 }
 
 func TestVersionsOverlapIfMemoryAllows(t *testing.T) {
+	t.Parallel()
 	// The fake computer has 16 GB, and all runs together may use half of it.
 	for memory, want := range map[string]Status{"4GB": Passed, "8GB": Failed} {
 		t.Run(memory, func(t *testing.T) {
@@ -204,10 +205,12 @@ func TestFailFastLeavesRunningVersions(t *testing.T) {
 }
 
 func TestOnlyFailedVersions(t *testing.T) {
+	t.Parallel()
 	folder, data := project(t, abc+"steps: [{run: fail on b}]"), t.TempDir()
+	runs := 0
 	start := func(failed bool, folder string) *Result {
-		time.Sleep(1100 * time.Millisecond) // The numbers sort by second.
-		return Run(t.Context(), Options{Folder: folder, Failed: failed, Data: data, Engine: &fake{}})
+		runs++
+		return Run(t.Context(), Options{ID: numbered(runs), Folder: folder, Failed: failed, Data: data, Engine: &fake{}})
 	}
 	if result := start(true, folder); result.Status != Invalid || !strings.Contains(result.Reason, "no saved run of several versions") {
 		t.Errorf("%s: %s", result.Status, result.Reason)
