@@ -24,7 +24,8 @@ test-vm: helpers
 	HARBOUR_VM_TESTS=1 go test -count=1 -p 1 ./internal/engine ./internal/run ./cmd/harbour -run VM -v
 
 # These tests set up real background services on this Mac, with names and folders
-# of their own, and remove them again.
+# of their own, and remove them again. One of them downloads a small image and
+# records which sites the service contacts.
 test-service: helpers
 	HARBOUR_SERVICE_TESTS=1 go test -count=1 ./cmd/harbour -run 'System|StopEnds' -v
 

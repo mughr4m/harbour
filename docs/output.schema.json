@@ -13,7 +13,9 @@
     { "$ref": "#/definitions/status" },
     { "$ref": "#/definitions/triggers" },
     { "$ref": "#/definitions/trigger_times" },
-    { "$ref": "#/definitions/trigger_log" }
+    { "$ref": "#/definitions/trigger_log" },
+    { "$ref": "#/definitions/connections" },
+    { "$ref": "#/definitions/reached" }
   ],
   "definitions": {
     "state": {
@@ -111,7 +113,10 @@
           "type": "object",
           "required": ["checksum", "processor", "images_fixed"],
           "properties": {
-            "checksum": { "description": "The same for two runs with the same images, tool versions, limits, names of variables, processor type and version of Harbour. It is not made from the values of variables.", "type": "string" },
+            "checksum": {
+              "description": "The same for two runs with the same images, tool versions, limits, names of variables, processor type and version of Harbour. It is not made from the values of variables.",
+              "type": "string"
+            },
             "harbour_version": { "description": "The version of Harbour.", "type": "string" },
             "processor": { "description": "The processor type of the virtual machine, such as arm64.", "type": "string" },
             "tools": {
@@ -121,10 +126,7 @@
                 "description": "One tool.",
                 "type": "object",
                 "required": ["name", "version"],
-                "properties": {
-                  "name": { "description": "The name, as in a recipe.", "type": "string" },
-                  "version": { "description": "The version.", "type": "string" }
-                }
+                "properties": { "name": {"description": "The name, as in a recipe.", "type": "string"}, "version": {"description": "The version.", "type": "string"} }
               }
             },
             "images_fixed": { "description": "Whether the lock file or the recipe has the checksum of every image.", "type": "boolean" },
@@ -632,6 +634,76 @@
         "run": { "description": "The number of the run.", "type": "string" },
         "status": { "description": "The state of the run that ended.", "allOf": [{"$ref": "#/definitions/state"}] },
         "reason": { "description": "Why.", "type": "string" }
+      }
+    },
+    "connection": {
+      "description": "One reason to contact sites.",
+      "type": "object",
+      "required": ["purpose", "name", "sites", "stopped_by"],
+      "properties": {
+        "purpose": { "description": "What the sites are for. The value engine means Apple's container program.", "enum": ["engine", "image", "part", "step"] },
+        "name": { "description": "The image, the part or the step.", "type": "string" },
+        "sites": { "description": "The hosts. A name such as *.example.org stands for every host below it.", "type": "array", "items": {"type": "string"} },
+        "more_sites": { "description": "Whether the registry can send the download to a server that Harbour does not know.", "type": "boolean" },
+        "stopped_by": { "description": "How the owner avoids the connection.", "type": "string" }
+      }
+    },
+    "connections": {
+      "description": "The sites that Harbour can contact, from harbour connections --json.",
+      "type": "object",
+      "required": ["version", "engine", "projects"],
+      "properties": {
+        "version": { "description": "The version of this format. It changes only when a field is removed or gets another meaning.", "const": 1 },
+        "engine": {
+          "description": "What Apple's container program downloads when it starts for the first time.",
+          "allOf": [{"$ref": "#/definitions/connection"}]
+        },
+        "projects": {
+          "description": "The chosen project, and every project with a trigger.",
+          "type": "array",
+          "items": {
+            "description": "One project.",
+            "type": "object",
+            "required": ["project", "complete", "connections"],
+            "properties": {
+              "project": { "description": "Its root folder.", "type": "string" },
+              "triggers": { "description": "The numbers of its triggers.", "type": "array", "items": {"type": "integer", "minimum": 0} },
+              "complete": {
+                "description": "Whether these are all sites. They are not if a part is not on this computer yet, or if the recipe has a problem.",
+                "type": "boolean"
+              },
+              "problem": { "description": "Why the recipe cannot be read.", "type": "string" },
+              "connections": { "description": "The reasons.", "type": "array", "items": {"$ref": "#/definitions/connection"} }
+            }
+          }
+        }
+      }
+    },
+    "reached": {
+      "description": "The sites that the steps of saved runs reached, from harbour connections --runs --json.",
+      "type": "object",
+      "required": ["version", "reached"],
+      "properties": {
+        "version": { "description": "The version of this format. It changes only when a field is removed or gets another meaning.", "const": 1 },
+        "reached": {
+          "description": "The sites, by run and step, the oldest first.",
+          "type": "array",
+          "items": {
+            "description": "One site in one step.",
+            "type": "object",
+            "required": ["run", "step", "time", "site", "connections", "bytes_sent", "bytes_received"],
+            "properties": {
+              "run": { "description": "The number of the run.", "type": "string" },
+              "project": { "description": "The root folder of the project.", "type": "string" },
+              "step": { "description": "The step.", "type": "string" },
+              "time": { "description": "When the step started.", "type": "string", "format": "date-time" },
+              "site": { "description": "The host, with the port if it is not 80 or 443.", "type": "string" },
+              "connections": { "description": "The number of connections.", "type": "integer", "minimum": 0 },
+              "bytes_sent": { "description": "The data that the step sent, with the encryption.", "type": "integer", "minimum": 0 },
+              "bytes_received": { "description": "The data that the step received, with the encryption.", "type": "integer", "minimum": 0 }
+            }
+          }
+        }
       }
     }
   }

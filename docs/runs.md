@@ -124,6 +124,30 @@ The option applies to one run. Runs that a schedule starts do not have it.
 
 Apple's container program runs as a service of its own. Harbour asks it for no download during such a run. If that program has never started on this computer, `harbour fetch` must run first, because the program also downloads a Linux kernel.
 
+## Sites that Harbour contacts
+
+```sh
+harbour connections
+harbour connections --runs
+```
+
+Harbour has no telemetry, and no server of its own. `harbour connections` lists every site that it can contact for the current project and for each project with a trigger, with the reason. The command itself opens no connection.
+
+| Reason | When | How to avoid it |
+|---|---|---|
+| Apple's container program | When it starts for the first time on a computer | `harbour fetch` in advance, or `--offline` |
+| An image | Until this computer has it | The same |
+| A shared part | Until this computer has it | The same |
+| A step | In every run, only the sites under `network` in the recipe | Remove the site, or use `--offline` |
+
+`harbour trigger pause` stops all automatic runs.
+
+- A registry chooses the server for a download. The list names those that Docker Hub and GitHub use. For another registry, the list says that its download server is not known.
+- If a part has not been downloaded yet, its steps are unknown, and Harbour says that the list is not complete.
+- The addresses of the sites come from the DNS server of the computer.
+
+`harbour connections --runs` lists the sites that the steps of all saved runs reached, with the start of the step, the number of connections and the amount of data. Downloads of images and parts are in the log of a run.
+
 ## Environment of a run
 
 The `environment` of a result says what the run used beside the files of the project:

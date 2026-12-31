@@ -101,7 +101,7 @@ func matches(t *testing.T, name, definition string, out []byte) {
 // The texts that have only a few possible values.
 var chosenTexts = map[string]string{
 	"id": "20260101-000000-abcdef-01", "by": run.ByCommand, "outcome": "failed", "event": trigger.Started, "missed": trigger.Once,
-	"state": "waiting", "waiting_for": run.ForTurn, "type": "text", "checksum": "sha256:0", "sha256": strings.Repeat("0", 64), "source": "end",
+	"state": "waiting", "waiting_for": run.ForTurn, "type": "text", "checksum": "sha256:0", "sha256": strings.Repeat("0", 64), "source": "end", "purpose": run.ForStep,
 }
 
 // filled is a value in which every field has a content, so its JSON has every key.
@@ -174,6 +174,8 @@ func TestSchemaHasEveryField(t *testing.T) {
 		"triggers":      map[string]any{"version": 1, "paused": true, "service": true, "triggers": full[[]seen]()},
 		"trigger_times": map[string]any{"version": 1, "triggers": full[[]upcoming]()},
 		"trigger_log":   map[string]any{"version": 1, "entries": full[[]trigger.Entry]()},
+		"connections":   map[string]any{"version": 1, "engine": full[run.Connection](), "projects": full[[]projectSites]()},
+		"reached":       map[string]any{"version": 1, "reached": full[[]reached]()},
 	} {
 		text, err := json.Marshal(value)
 		if err != nil {
@@ -305,6 +307,8 @@ func TestSchemaOfCommands(t *testing.T) {
 		{"triggers", []string{"trigger", "--json"}, true},
 		{"trigger_times", []string{"trigger", "test", "--json"}, true},
 		{"trigger_log", []string{"trigger", "log", "--json"}, true},
+		{"connections", []string{"connections", "--json", good}, false},
+		{"reached", []string{"connections", "--runs", "--json"}, false},
 	} {
 		if test.macOnly && runtime.GOOS != "darwin" {
 			continue

@@ -58,6 +58,8 @@ Usage:
   harbour start                            Install and start the background service
   harbour stop [--wait time]               End the background service and all runs
   harbour status [--json]                  Show the service and the active runs
+  harbour connections [--json] [folder]    List every site that Harbour can contact, and why
+  harbour connections --runs [--json]      List the sites that the steps of saved runs reached
   harbour export <new folder>              Copy all runs, logs, files and settings, in open formats
   harbour awake [on or off]                Show or change whether runs keep the computer awake
   harbour trigger                          List all triggers
@@ -168,6 +170,8 @@ func command(args []string, stdout, stderr io.Writer) int {
 		return initCommand(args[1:], stdout, stderr)
 	case "check":
 		return checkCommand(args[1:], stdout, stderr)
+	case "connections":
+		return connectionsCommand(args[1:], stdout, stderr)
 	case "export":
 		return exportCommand(args[1:], stdout, stderr)
 	case "fetch":

@@ -143,7 +143,7 @@ These rules apply today:
 - The internet is off, except for the sites that a step names in the recipe.
 - Every run has limits on processors, memory, disk, log size and time.
 - Harbour never stops to ask. A run that wants more than half of the computer's memory, or more processors than it has, does not start.
-- Harbour contains no telemetry and needs no account. `harbour export` [copies all data](docs/runs.md#export-of-all-data) in open formats.
+- Harbour contains no telemetry and needs no account. `harbour connections` [lists every site](docs/runs.md#sites-that-harbour-contacts) that it can contact. `harbour export` [copies all data](docs/runs.md#export-of-all-data) in open formats.
 
 ## Planned design
 
